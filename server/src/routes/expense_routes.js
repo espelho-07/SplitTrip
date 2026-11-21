@@ -72,14 +72,18 @@ router.post('/', (req, res, next) => {
 // PUT /api/trips/:tripId/expenses/:expenseId
 router.put('/:expenseId', (req, res, next) => {
   try {
-    const { title, amountInPaise, category, paidById, paidByMap, splitType, splits, voiceTranscript, receiptUrl, updatedAt, baseExpense } = req.body;
+    const { title, amountInPaise, amount, category, paidById, paidByMap, splitType, splits, voiceTranscript, receiptUrl, updatedAt, baseExpense } = req.body;
+    const effectiveAmountInPaise = amountInPaise !== undefined
+      ? amountInPaise
+      : (amount !== undefined && !isNaN(Number(amount)) ? Math.round(Number(amount) * 100) : undefined);
     const result = expenseService.updateExpense(
       req.user,
       req.params.tripId,
       req.params.expenseId,
       {
         title,
-        amountInPaise,
+        amountInPaise: effectiveAmountInPaise,
+        amount,
         category,
         paidById,
         paidByMap,

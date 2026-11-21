@@ -164,14 +164,15 @@ class ReceiptReviewViewModel extends ChangeNotifier {
         ? itemsSum
         : (_receipt.summary.subtotalInPaise ?? 0);
 
-    // Recalculate grand total
+    // Recalculate grand total respecting tax-inclusivity
     final discount = _receipt.summary.discountInPaise ?? 0;
-    final taxes = _receipt.summary.totalTaxesInPaise;
+    // Strictly respect tax inclusivity: NEVER add tax if items are tax-inclusive
+    final effectiveTaxes = _receipt.isTaxInclusive ? 0 : _receipt.summary.totalTaxesInPaise;
     final charges = _receipt.summary.additionalChargesInPaise ?? 0;
     final tip = _receipt.summary.tipInPaise ?? 0;
     final roundOff = _receipt.summary.roundOffInPaise ?? 0;
 
-    final rawExpected = currentSubtotal - discount + taxes + charges + tip + roundOff;
+    final rawExpected = currentSubtotal - discount + effectiveTaxes + charges + tip + roundOff;
     final expectedTotal = rawExpected > 0 ? rawExpected : 0;
 
     _receipt = _receipt.copyWith(

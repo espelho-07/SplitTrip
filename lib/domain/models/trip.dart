@@ -188,11 +188,10 @@ class Trip {
           isVirtualMember: !isNowClaimed,
         );
 
-        // Deduplication self-healing: if otherMember is an unclaimed virtual member,
-        // collapse any other local unclaimed virtual members sharing the exact display name,
-        // unless they have a distinct claimToken matching another server member.
-        if (otherMember.isVirtual && !otherMember.isClaimed) {
-          final otherName = otherMember.displayName.trim().toLowerCase();
+        // Deduplication self-healing: collapse any other local unclaimed virtual members
+        // sharing the exact display name into otherMember.id (authoritative canonical member)
+        final otherName = otherMember.displayName.trim().toLowerCase();
+        if (otherName.isNotEmpty && otherName != 'member' && otherName != 'traveler') {
           final duplicateUnclaimed = mergedMembersMap.values
               .where((m) =>
                   m.id != otherMember.id &&

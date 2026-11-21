@@ -147,7 +147,7 @@ class ExpenseService {
 
     if (!Array.isArray(splits) || splits.length === 0) {
       // Auto-generate equal splits among current trip members if splits omitted
-      const tripMembers = db.filter('trip_members', (m) => m.tripId === tripId && !m.isDeleted && m.status !== 'merged');
+      const tripMembers = db.find('trip_members', (m) => m.tripId === tripId && !m.isDeleted && m.status !== 'merged');
       const targetMembers = tripMembers.length > 0 ? tripMembers : [payerMember];
       const count = targetMembers.length;
       const baseShare = Math.floor(amountInPaise / count);
@@ -168,6 +168,9 @@ class ExpenseService {
       }
 
       let member = findMemberInTrip(split.memberId);
+      if (!member && split.displayName) {
+        member = findMemberInTrip(split.displayName);
+      }
       if (!member) {
         member = {
           id: split.memberId,
@@ -288,7 +291,7 @@ class ExpenseService {
     return { expense, balanceSummary };
   }
 
-  updateExpense(user, tripId, expenseId, { title, amountInPaise, category = 'general', paidById, paidByMap = null, splitType = 'equal', splits = [], voiceTranscript, receiptUrl, updatedAt: clientUpdatedAt = null, baseExpense = null }, realtimeHub = null) {
+  updateExpense(user, tripId, expenseId, { title, amountInPaise, amount, category = 'general', paidById, paidByMap = null, splitType = 'equal', splits = [], voiceTranscript, receiptUrl, updatedAt: clientUpdatedAt = null, baseExpense = null }, realtimeHub = null) {
     const trip = db.get('trips', tripId);
     if (!trip) throw AppError.notFound('Trip not found');
 
@@ -317,8 +320,14 @@ class ExpenseService {
       // Graceful recovery: If the expense is not yet on the server, but client sent an expense creation/update payload
       // (as happens when local-only expenses were queued for sync or during out-of-order peer forward), auto-create with the original ID!
       let parsedAmount = amountInPaise !== undefined ? Number(amountInPaise) : undefined;
+      if ((parsedAmount === undefined || isNaN(parsedAmount)) && amount !== undefined) {
+        parsedAmount = Math.round(Number(amount) * 100);
+      }
       if ((parsedAmount === undefined || isNaN(parsedAmount)) && baseExpense?.amountInPaise !== undefined) {
         parsedAmount = Number(baseExpense.amountInPaise);
+      }
+      if ((parsedAmount === undefined || isNaN(parsedAmount)) && baseExpense?.amount !== undefined) {
+        parsedAmount = Math.round(Number(baseExpense.amount) * 100);
       }
       const effectiveTitle = (title && title.trim()) || baseExpense?.title || 'Expense';
       const effectiveCategory = category || baseExpense?.category || 'general';
@@ -327,11 +336,11 @@ class ExpenseService {
       const effectiveSplitType = splitType || baseExpense?.splitType || 'equal';
       let effectiveSplits = splits && splits.length > 0 ? splits : (baseExpense?.splits || []);
 
-      if (parsedAmount && Number.isInteger(parsedAmount) && parsedAmount > 0) {
+      if (parsedAmount && !isNaN(parsedAmount) && parsedAmount > 0) {
         return this.createExpense(user, tripId, {
           id: expenseId,
           title: effectiveTitle,
-          amountInPaise: parsedAmount,
+          amountInPaise: Math.round(parsedAmount),
           category: effectiveCategory,
           paidById: effectivePaidById,
           paidByMap: effectivePaidByMap,
@@ -511,7 +520,7 @@ class ExpenseService {
 
     if (!Array.isArray(splits) || splits.length === 0) {
       // Auto-generate equal splits among current trip members if splits omitted
-      const tripMembers = db.filter('trip_members', (m) => m.tripId === tripId && !m.isDeleted && m.status !== 'merged');
+      const tripMembers = db.find('trip_members', (m) => m.tripId === tripId && !m.isDeleted && m.status !== 'merged');
       const targetMembers = tripMembers.length > 0 ? tripMembers : [payerMember];
       const count = targetMembers.length;
       const baseShare = Math.floor(amountInPaise / count);

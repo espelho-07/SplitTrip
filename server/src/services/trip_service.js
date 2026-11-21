@@ -19,7 +19,24 @@ class TripService {
   }
 
   _getMembersForTrip(tripId) {
-    return db.find('trip_members', (m) => m.tripId === tripId && m.status !== 'merged');
+    const raw = db.find('trip_members', (m) => m.tripId === tripId && m.status !== 'merged');
+    const nameSet = new Set();
+    let hasDuplicates = false;
+    for (const m of raw) {
+      const n = (m.displayName || '').trim().toLowerCase();
+      if (n && n !== 'member' && n !== 'traveler') {
+        if (nameSet.has(n)) {
+          hasDuplicates = true;
+          break;
+        }
+        nameSet.add(n);
+      }
+    }
+    if (hasDuplicates) {
+      this.reconcileDuplicateMembers(tripId, false);
+      return db.find('trip_members', (m) => m.tripId === tripId && m.status !== 'merged');
+    }
+    return raw;
   }
 
   _enrichTrip(trip) {
@@ -523,11 +540,11 @@ class TripService {
       }
     }
 
-    // Check if an unclaimed member with the same display name already exists (idempotency)
+    // Check if a member with the same display name already exists (idempotency & duplicate prevention)
     const cleanName = displayName.trim().toLowerCase();
     const existingByName = db.findOne('trip_members', (m) => 
       m.tripId === tripId && 
-      (m.status === 'unclaimed' || (m.userId && m.userId.startsWith('unclaimed_'))) && 
+      m.status !== 'merged' &&
       (m.displayName || '').trim().toLowerCase() === cleanName
     );
     if (existingByName) {
@@ -1776,58 +1793,125 @@ class TripService {
     return history.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   }
 
-  reconcileDuplicateMembers(tripId) {
+  reconcileDuplicateMembers(tripId, enrichAtEnd = true) {
     const trip = db.get('trips', tripId);
     if (!trip) return null;
 
-    const members = this._getMembersForTrip(tripId);
-    const byUserId = new Map();
+    let changed = false;
 
-    for (const m of members) {
-      if (!m.userId || m.userId.startsWith('unclaimed_')) continue;
+    // Helper to merge duplicate member into primary member
+    const mergeDuplicate = (primary, dup) => {
+      if (primary.id === dup.id) return;
+
+      // Re-attach any expenses, paidByMap, or splits pointing to duplicate member
+      const expenses = db.find('expenses', (e) => e.tripId === tripId);
+      for (const exp of expenses) {
+        let expModified = false;
+        let updatedPayer = exp.paidById;
+        if (exp.paidById === dup.id) {
+          updatedPayer = primary.id;
+          expModified = true;
+        }
+
+        let updatedPaidByMap = exp.paidByMap;
+        if (exp.paidByMap && exp.paidByMap[dup.id] !== undefined) {
+          updatedPaidByMap = { ...exp.paidByMap };
+          const dupAmt = updatedPaidByMap[dup.id];
+          delete updatedPaidByMap[dup.id];
+          updatedPaidByMap[primary.id] = (updatedPaidByMap[primary.id] || 0) + dupAmt;
+          expModified = true;
+        }
+
+        const updatedSplits = (exp.splits || []).map((s) => {
+          if (s.memberId === dup.id) {
+            expModified = true;
+            return { ...s, memberId: primary.id };
+          }
+          return s;
+        });
+
+        if (expModified) {
+          db.update('expenses', exp.id, {
+            paidById: updatedPayer,
+            paidByMap: updatedPaidByMap,
+            splits: updatedSplits,
+          });
+        }
+      }
+
+      // Re-attach settlements
+      const settlements = db.find('settlements', (s) => s.tripId === tripId);
+      for (const set of settlements) {
+        let setModified = false;
+        let updatedFrom = set.fromMemberId;
+        let updatedTo = set.toMemberId;
+        if (set.fromMemberId === dup.id) {
+          updatedFrom = primary.id;
+          setModified = true;
+        }
+        if (set.toMemberId === dup.id) {
+          updatedTo = primary.id;
+          setModified = true;
+        }
+        if (setModified) {
+          db.update('settlements', set.id, {
+            fromMemberId: updatedFrom,
+            toMemberId: updatedTo,
+          });
+        }
+      }
+
+      // Delete the duplicate member record
+      db.delete('trip_members', dup.id);
+      changed = true;
+    };
+
+    // 1. Deduplicate by explicit authenticated userId
+    const membersByUid = db.find('trip_members', (m) => m.tripId === tripId && m.status !== 'merged');
+    const byUserId = new Map();
+    for (const m of membersByUid) {
+      if (!m.userId || m.userId.startsWith('unclaimed_') || m.userId.startsWith('virtual_')) continue;
       if (!byUserId.has(m.userId)) {
         byUserId.set(m.userId, []);
       }
       byUserId.get(m.userId).push(m);
     }
 
-    let changed = false;
     for (const [userId, userMembers] of byUserId.entries()) {
       if (userMembers.length > 1) {
-        // Keep the primary member (first joined or claimed)
+        userMembers.sort((a, b) => new Date(a.joinedAt || 0) - new Date(b.joinedAt || 0));
         const primary = userMembers[0];
         const duplicates = userMembers.slice(1);
-
         for (const dup of duplicates) {
-          // Re-attach any expenses or splits pointing to duplicate member
-          const expenses = db.find('expenses', (e) => e.tripId === tripId);
-          for (const exp of expenses) {
-            let expModified = false;
-            let updatedPayer = exp.paidById;
-            if (exp.paidById === dup.id) {
-              updatedPayer = primary.id;
-              expModified = true;
-            }
+          mergeDuplicate(primary, dup);
+        }
+      }
+    }
 
-            const updatedSplits = (exp.splits || []).map((s) => {
-              if (s.memberId === dup.id) {
-                expModified = true;
-                return { ...s, memberId: primary.id };
-              }
-              return s;
-            });
+    // 2. Deduplicate by normalized display name (claimed member takes priority over unclaimed placeholder)
+    const membersByName = db.find('trip_members', (m) => m.tripId === tripId && m.status !== 'merged');
+    const byName = new Map();
+    for (const m of membersByName) {
+      const cleanName = (m.displayName || '').trim().toLowerCase();
+      if (!cleanName || cleanName === 'member' || cleanName === 'traveler') continue;
+      if (!byName.has(cleanName)) {
+        byName.set(cleanName, []);
+      }
+      byName.get(cleanName).push(m);
+    }
 
-            if (expModified) {
-              db.update('expenses', exp.id, {
-                paidById: updatedPayer,
-                splits: updatedSplits,
-              });
-            }
-          }
-
-          // Delete the duplicate member record
-          db.delete('trip_members', dup.id);
-          changed = true;
+    for (const [cleanName, nameMembers] of byName.entries()) {
+      if (nameMembers.length > 1) {
+        nameMembers.sort((a, b) => {
+          const aClaimed = a.isClaimed && a.userId && !a.userId.startsWith('unclaimed_') && !a.userId.startsWith('virtual_') ? 1 : 0;
+          const bClaimed = b.isClaimed && b.userId && !b.userId.startsWith('unclaimed_') && !b.userId.startsWith('virtual_') ? 1 : 0;
+          if (aClaimed !== bClaimed) return bClaimed - aClaimed;
+          return new Date(a.joinedAt || 0) - new Date(b.joinedAt || 0);
+        });
+        const primary = nameMembers[0];
+        const duplicates = nameMembers.slice(1);
+        for (const dup of duplicates) {
+          mergeDuplicate(primary, dup);
         }
       }
     }
@@ -1836,7 +1920,7 @@ class TripService {
       db.update('trips', tripId, { updatedAt: new Date().toISOString() });
     }
 
-    return this._enrichTrip(db.get('trips', tripId));
+    return enrichAtEnd ? this._enrichTrip(db.get('trips', tripId)) : null;
   }
 }
 

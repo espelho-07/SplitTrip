@@ -319,7 +319,7 @@ class ExpenseMergeEngine {
     return true;
   }
 
-  static bool _areExpensesIdentical(Expense a, Expense b) {
+  static bool areExpensesIdentical(Expense a, Expense b) {
     return a.id == b.id &&
         a.title == b.title &&
         a.amountInPaise == b.amountInPaise &&
@@ -333,6 +333,8 @@ class ExpenseMergeEngine {
         _splitsEqual(a.splits, b.splits) &&
         _mapsEqual(a.paidByMap, b.paidByMap);
   }
+
+  static bool _areExpensesIdentical(Expense a, Expense b) => areExpensesIdentical(a, b);
 }
 
 /// Result of merging a local expense list with a successful server snapshot.
@@ -414,7 +416,8 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
         base: base,
       );
       merged[server.id] = mergedExpense;
-      if (mergedExpense.updatedAt.isAfter(server.updatedAt)) {
+      final bool hasRealChange = !ExpenseMergeEngine.areExpensesIdentical(mergedExpense, server);
+      if (hasRealChange && mergedExpense.updatedAt.isAfter(server.updatedAt)) {
         localUpdatedIds.add(server.id);
       }
       continue;
@@ -427,7 +430,8 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
         remote: server,
       );
       merged[server.id] = mergedExpense;
-      if (mergedExpense.updatedAt.isAfter(server.updatedAt)) {
+      final bool hasRealChange = !ExpenseMergeEngine.areExpensesIdentical(mergedExpense, server);
+      if (hasRealChange && mergedExpense.updatedAt.isAfter(server.updatedAt)) {
         localUpdatedIds.add(server.id);
       }
       continue;

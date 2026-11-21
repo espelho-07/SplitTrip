@@ -235,6 +235,8 @@ class SyncMutation {
     'hopCount': hopCount,
     'forwardedBy': forwardedBy,
     'outcome': outcome?.name,
+    if (tripId != null) 'tripId': tripId,
+    if (entityId != null) 'entityId': entityId,
   };
 
   factory SyncMutation.fromJson(Map<String, dynamic> json) => SyncMutation(

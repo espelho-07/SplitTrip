@@ -775,10 +775,17 @@ class LocalDatabaseService {
               payloadMap['expenseId'] ??
               payloadMap['debtId'] ??
               payloadMap['settlementId'];
+          final tripId = m['tripId'] ??
+              m['trip_id'] ??
+              payloadMap['tripId'] ??
+              payloadMap['trip_id'] ??
+              ((m['type']?.toString().contains('createTrip') == true)
+                  ? payloadMap['id']
+                  : null);
           outboxStmt.execute([
             m['id']?.toString() ?? '',
             m['type'] ?? m['mutation_type'] ?? '',
-            m['tripId'] ?? m['trip_id'],
+            tripId?.toString(),
             m['userId'] ?? m['user_id'],
             entityId?.toString(),
             m['idempotencyKey'] ?? m['idempotency_key'] ?? m['id']?.toString(),
@@ -925,10 +932,17 @@ class LocalDatabaseService {
             started_at, completed_at, completed_by, created_at, updated_at, raw_json
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         ''');
+        final memberStmt = db.prepare('''
+          INSERT OR REPLACE INTO trip_members (
+            id, trip_id, user_id, display_name, avatar_url, role, upi_id,
+            is_claimed, is_virtual, status, claim_token, merged_into_member_id, joined_at, raw_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        ''');
         try {
           for (final t in updatedTrips) {
+            final tripId = t['id']?.toString() ?? '';
             tripStmt.execute([
-              t['id']?.toString() ?? '',
+              tripId,
               t['name']?.toString() ?? 'Trip',
               t['description']?.toString(),
               t['emoji']?.toString() ?? '✈️',
@@ -948,9 +962,32 @@ class LocalDatabaseService {
               t['updatedAt'] ?? t['updated_at'] ?? nowIso,
               jsonEncode(t),
             ]);
+
+            final members = (t['members'] as List<dynamic>? ?? []);
+            for (final m in members) {
+              if (m is Map) {
+                memberStmt.execute([
+                  m['id']?.toString() ?? '',
+                  tripId,
+                  m['userId'] ?? m['user_id'] ?? '',
+                  m['displayName'] ?? m['display_name'] ?? 'Member',
+                  m['avatarUrl'] ?? m['avatar_url'],
+                  m['role'] ?? 'member',
+                  m['upiId'] ?? m['upi_id'],
+                  (m['isClaimed'] == false || m['is_claimed'] == false) ? 0 : 1,
+                  (m['isVirtual'] == true || m['is_virtual'] == true) ? 1 : 0,
+                  m['status']?.toString(),
+                  m['claimToken'] ?? m['claim_token'],
+                  m['mergedIntoMemberId'] ?? m['merged_into_member_id'],
+                  m['joinedAt'] ?? m['joined_at'] ?? nowIso,
+                  jsonEncode(m),
+                ]);
+              }
+            }
           }
         } finally {
           tripStmt.close();
+          memberStmt.close();
         }
       }
 
@@ -1346,15 +1383,16 @@ class LocalDatabaseService {
 
       // 3. Reconcile Mutation Outbox
       final outboxStmt = db.prepare(
-        'SELECT id, trip_id, payload, status, retry_count, error, raw_json FROM mutation_outbox WHERE trip_id = ?;',
+        "SELECT id, trip_id, payload, status, retry_count, error, raw_json FROM mutation_outbox WHERE trip_id = ? OR (trip_id IS NULL AND (json_extract(payload, '\$.tripId') = ? OR json_extract(payload, '\$.trip_id') = ?));",
       );
       final updateOutboxStmt = db.prepare(
-        'UPDATE mutation_outbox SET payload = ?, status = ?, retry_count = ?, error = ?, raw_json = ? WHERE id = ?;',
+        'UPDATE mutation_outbox SET trip_id = ?, payload = ?, status = ?, retry_count = ?, error = ?, raw_json = ? WHERE id = ?;',
       );
       try {
-        final outboxRows = outboxStmt.select([tripId]);
+        final outboxRows = outboxStmt.select([tripId, tripId, tripId]);
         for (final row in outboxRows) {
           final outboxId = row['id'] as String;
+          final currentTripId = row['trip_id'] as String?;
           final payloadStr = row['payload'] as String;
           final currentStatus = row['status'] as String;
           final rawJsonStr = row['raw_json'] as String;
@@ -1427,8 +1465,9 @@ class LocalDatabaseService {
             outboxModified = true;
           }
 
-          if (outboxModified) {
+          if (outboxModified || currentTripId == null || currentTripId.isEmpty) {
             rawJson['payload'] = payload;
+            rawJson['tripId'] = tripId;
 
             String newStatus = currentStatus;
             int newRetryCount = row['retry_count'] as int? ?? 0;
@@ -1437,7 +1476,10 @@ class LocalDatabaseService {
             if (currentStatus == 'quarantined' ||
                 currentStatus == 'failed' ||
                 rawJson['syncState'] == 'quarantined' ||
-                rawJson['syncState'] == 'failed') {
+                rawJson['syncState'] == 'failed' ||
+                (newError != null &&
+                    (newError.toLowerCase().contains('member not found') ||
+                     newError.toLowerCase().contains('expense not found')))) {
               newStatus = 'pending';
               newRetryCount = 0;
               newError = null;
@@ -1447,6 +1489,7 @@ class LocalDatabaseService {
             }
 
             updateOutboxStmt.execute([
+              tripId,
               jsonEncode(payload),
               newStatus,
               newRetryCount,

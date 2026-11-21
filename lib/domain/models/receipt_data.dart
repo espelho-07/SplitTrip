@@ -490,14 +490,40 @@ class ReceiptData {
     return items.fold<int>(0, (sum, item) => sum + item.totalPriceInPaise);
   }
 
+  /// Determines if the receipt items are tax-inclusive (common in India and Europe,
+  /// where item prices already include GST/VAT and taxes listed at the bottom are an informational breakdown).
+  bool get isTaxInclusive {
+    if (summary.totalInPaise == null || summary.totalInPaise! <= 0) return false;
+    final totalTaxes = summary.totalTaxesInPaise;
+    if (totalTaxes <= 0) return false;
+
+    final baseAmount = (summary.subtotalInPaise != null && summary.subtotalInPaise! > 0)
+        ? summary.subtotalInPaise!
+        : itemsSumInPaise;
+    final discount = summary.discountInPaise ?? 0;
+    final charges = summary.additionalChargesInPaise ?? 0;
+    final tip = summary.tipInPaise ?? 0;
+    final roundOff = summary.roundOffInPaise ?? 0;
+
+    final inclusiveCandidate = baseAmount - discount + charges + tip + roundOff;
+    final exclusiveCandidate = inclusiveCandidate + totalTaxes;
+
+    final inclusiveDiff = (inclusiveCandidate - summary.totalInPaise!).abs();
+    final exclusiveDiff = (exclusiveCandidate - summary.totalInPaise!).abs();
+
+    return inclusiveDiff <= 100 && inclusiveDiff < exclusiveDiff;
+  }
+
   /// Calculates expected grand total from components:
-  /// (Items sum or subtotal) - discounts + taxes + charges + tip + roundoff
+  /// (Items sum or subtotal) - discounts + taxes + charges + tip + roundoff.
+  /// Strictly respects tax-inclusive receipts so taxes are never added twice or fabricated.
   int get calculatedTotalInPaise {
     final baseAmount = (summary.subtotalInPaise != null && summary.subtotalInPaise! > 0)
         ? summary.subtotalInPaise!
         : itemsSumInPaise;
     final discount = summary.discountInPaise ?? 0;
-    final taxes = summary.totalTaxesInPaise;
+    // On tax-inclusive receipts, taxes are already embedded in the base amount
+    final taxes = isTaxInclusive ? 0 : summary.totalTaxesInPaise;
     final charges = summary.additionalChargesInPaise ?? 0;
     final tip = summary.tipInPaise ?? 0;
     final roundOff = summary.roundOffInPaise ?? 0;

@@ -1118,7 +1118,7 @@ class _ReceiptReviewViewState extends State<ReceiptReviewView> {
           if (summary.discountInPaise != null && summary.discountInPaise! > 0)
             _buildSummaryRow('Discount', '- ${CurrencyFormatter.formatPaise(summary.discountInPaise!)}', isGreen: true),
           for (int tIdx = 0; tIdx < summary.taxes.length; tIdx++)
-            _buildTaxRow(summary.taxes[tIdx], () => vm.removeTaxItem(tIdx)),
+            _buildTaxRow(summary.taxes[tIdx], () => vm.removeTaxItem(tIdx), isTaxInclusive: receipt.isTaxInclusive),
           if (summary.additionalChargesInPaise != null && summary.additionalChargesInPaise! > 0)
             _buildSummaryRow('Service / Extra Charges', '+ ${CurrencyFormatter.formatPaise(summary.additionalChargesInPaise!)}'),
           if (summary.roundOffInPaise != null && summary.roundOffInPaise != 0)
@@ -1195,7 +1195,7 @@ class _ReceiptReviewViewState extends State<ReceiptReviewView> {
     );
   }
 
-  Widget _buildTaxRow(ReceiptTaxItem tax, VoidCallback onRemove) {
+  Widget _buildTaxRow(ReceiptTaxItem tax, VoidCallback onRemove, {bool isTaxInclusive = false}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -1208,6 +1208,20 @@ class _ReceiptReviewViewState extends State<ReceiptReviewView> {
                 '${tax.name}${tax.rate != null ? " (${tax.rate}%)" : ""}',
                 style: const TextStyle(fontSize: 13, color: Colors.grey),
               ),
+              if (isTaxInclusive) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Text(
+                    'Included',
+                    style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: Colors.grey),
+                  ),
+                ),
+              ],
               const SizedBox(width: 4),
               InkWell(
                 onTap: onRemove,
@@ -1216,7 +1230,9 @@ class _ReceiptReviewViewState extends State<ReceiptReviewView> {
             ],
           ),
           Text(
-            '+ ${CurrencyFormatter.formatPaise(tax.amountInPaise)}',
+            isTaxInclusive
+                ? CurrencyFormatter.formatPaise(tax.amountInPaise)
+                : '+ ${CurrencyFormatter.formatPaise(tax.amountInPaise)}',
             style: const TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
