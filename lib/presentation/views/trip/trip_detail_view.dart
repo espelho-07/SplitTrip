@@ -2493,6 +2493,7 @@ class _TripDetailViewState extends State<TripDetailView> {
     }
 
     final filtered = vm.filteredExpenses;
+    final syncService = Provider.of<SyncService?>(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2638,9 +2639,28 @@ class _TripDetailViewState extends State<TripDetailView> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           const SizedBox(height: 2),
-                          Text(
-                            '${isPayerCurrentUser ? l10n.tripDetailYou : (payer?.displayName ?? 'Someone')} paid • ${DateFormatter.formatRelative(expense.createdAt)}',
-                            style: AppTypography.bodySmall(isDark: isDark),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${isPayerCurrentUser ? l10n.tripDetailYou : (payer?.displayName ?? 'Someone')} paid • ${DateFormatter.formatRelative(expense.createdAt)}',
+                                  style: AppTypography.bodySmall(isDark: isDark),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (syncService?.isExpensePendingSync(expense.id, tripId: trip.id) ?? false) ...[
+                                const SizedBox(width: 4),
+                                Tooltip(
+                                  message: 'Saved locally • Pending cloud sync',
+                                  child: Icon(
+                                    Icons.cloud_upload_outlined,
+                                    size: 13,
+                                    color: isDark ? AppColors.rauschGradientEnd : AppColors.rauschPrimary,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                           if (expense.splits.length < trip.members.length) ...[
                             const SizedBox(height: 2),

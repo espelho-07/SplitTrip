@@ -249,8 +249,8 @@ class SyncMutation {
       (e) => e.name == json['type'],
       orElse: () => MutationType.addExpense,
     ),
-    payload: json['payload'] is Map<String, dynamic>
-        ? json['payload'] as Map<String, dynamic>
+    payload: json['payload'] is Map
+        ? Map<String, dynamic>.from(json['payload'] as Map)
         : {},
     createdAt: json['createdAt'] != null
         ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
@@ -487,6 +487,31 @@ class SyncService {
   /// Returns true if there are pending un-synced operations for a trip.
   bool hasPendingMutationsForTrip(String tripId) {
     return getPendingCountForTrip(tripId) > 0;
+  }
+
+  /// Returns true if the specific expense has pending un-synced operations in the outbox.
+  bool isExpensePendingSync(String expenseId, {String? tripId}) {
+    final mutations = tripId != null ? getPendingMutationsForTrip(tripId) : getPendingMutations();
+    return mutations.any((m) {
+      final entityId = (m.payload['id'] ?? m.payload['expenseId'])?.toString();
+      return entityId == expenseId &&
+          (m.type == MutationType.addExpense ||
+           m.type == MutationType.updateExpense ||
+           m.type == MutationType.deleteExpense);
+    });
+  }
+
+  /// Returns true if the specific settlement has pending un-synced operations in the outbox.
+  bool isSettlementPendingSync(String settlementId, {String? tripId}) {
+    final mutations = tripId != null ? getPendingMutationsForTrip(tripId) : getPendingMutations();
+    return mutations.any((m) {
+      final entityId = (m.payload['id'] ?? m.payload['settlementId'])?.toString();
+      return entityId == settlementId &&
+          (m.type == MutationType.recordTripSettlement ||
+           m.type == MutationType.confirmTripSettlement ||
+           m.type == MutationType.disputeTripSettlement ||
+           m.type == MutationType.submitSettlementProof);
+    });
   }
 
   /// Reactively responds to network connectivity status changes detected by ApiClient or NetworkMonitor.

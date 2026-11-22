@@ -106,6 +106,22 @@ class ExpenseRepository {
         );
 
         await storage.saveExpenses(tripId, outcome.expenses.map((e) => e.toJson()).toList());
+        if (outcome.financialConflicts.isNotEmpty) {
+          final existingLogs = storage.getSavedActivityLogs(tripId);
+          for (final conflict in outcome.financialConflicts) {
+            existingLogs.insert(0, {
+              'id': 'conflict_${conflict.expenseId}_${conflict.detectedAt.millisecondsSinceEpoch}',
+              'tripId': tripId,
+              'type': 'financial_conflict_resolved',
+              'actorId': 'system',
+              'actorName': 'Sync Engine',
+              'description': conflict.resolutionDescription,
+              'metadata': conflict.toJson(),
+              'createdAt': conflict.detectedAt.toIso8601String(),
+            });
+          }
+          await storage.saveActivityLogs(tripId, existingLogs);
+        }
         for (final deletedId in outcome.remoteDeletedIds) {
           await storage.markExpenseTombstoned(tripId, deletedId);
         }

@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../../../data/services/sync_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/utils/currency_formatter.dart';
@@ -179,6 +181,55 @@ class ExpenseDetailSheet extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+
+          // Cloud Sync Status Badge
+          Builder(
+            builder: (ctx) {
+              final syncService = Provider.of<SyncService?>(ctx);
+              final isPending = syncService?.isExpensePendingSync(expense.id, tripId: trip.id) ?? false;
+              return Container(
+                margin: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: isPending
+                      ? (isDark ? AppColors.rauschGradientEnd.withValues(alpha: 0.12) : AppColors.rauschPrimary.withValues(alpha: 0.08))
+                      : (isDark ? AppColors.positiveGreenDark.withValues(alpha: 0.12) : AppColors.positiveGreenLight.withValues(alpha: 0.08)),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isPending
+                        ? (isDark ? AppColors.rauschGradientEnd.withValues(alpha: 0.3) : AppColors.rauschPrimary.withValues(alpha: 0.3))
+                        : (isDark ? AppColors.positiveGreenDark.withValues(alpha: 0.3) : AppColors.positiveGreenLight.withValues(alpha: 0.3)),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      isPending ? Icons.cloud_upload_outlined : Icons.cloud_done_rounded,
+                      size: 16,
+                      color: isPending
+                          ? (isDark ? AppColors.rauschGradientEnd : AppColors.rauschPrimary)
+                          : (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreenLight),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isPending
+                            ? 'Saved locally on device • Awaiting server sync'
+                            : 'Synchronized with Kith Cloud ✓',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: isPending
+                              ? (isDark ? AppColors.rauschGradientEnd : AppColors.rauschPrimary)
+                              : (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreenLight),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
 
           // Voice Transcript (if available)

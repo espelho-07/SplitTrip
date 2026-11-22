@@ -3,6 +3,50 @@ import '../enums/split_type.dart';
 import '../models/expense.dart';
 import '../models/expense_split.dart';
 
+/// Entity tracking a resolved concurrent financial modification between two devices/users.
+/// Preserves complete historical context and audit trail so financial edits are never silently lost.
+class FinancialConflictRecord {
+  final String expenseId;
+  final String tripId;
+  final int localAmountInPaise;
+  final String localPaidById;
+  final List<ExpenseSplit> localSplits;
+  final int remoteAmountInPaise;
+  final String remotePaidById;
+  final List<ExpenseSplit> remoteSplits;
+  final DateTime detectedAt;
+  final int resolvedAmountInPaise;
+  final String resolutionDescription;
+
+  const FinancialConflictRecord({
+    required this.expenseId,
+    required this.tripId,
+    required this.localAmountInPaise,
+    required this.localPaidById,
+    required this.localSplits,
+    required this.remoteAmountInPaise,
+    required this.remotePaidById,
+    required this.remoteSplits,
+    required this.detectedAt,
+    required this.resolvedAmountInPaise,
+    required this.resolutionDescription,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'expenseId': expenseId,
+    'tripId': tripId,
+    'localAmountInPaise': localAmountInPaise,
+    'localPaidById': localPaidById,
+    'localSplits': localSplits.map((s) => s.toJson()).toList(),
+    'remoteAmountInPaise': remoteAmountInPaise,
+    'remotePaidById': remotePaidById,
+    'remoteSplits': remoteSplits.map((s) => s.toJson()).toList(),
+    'detectedAt': detectedAt.toIso8601String(),
+    'resolvedAmountInPaise': resolvedAmountInPaise,
+    'resolutionDescription': resolutionDescription,
+  };
+}
+
 /// Engine responsible for deterministic 3-way and field-level merging of concurrent expense edits.
 class ExpenseMergeEngine {
   /// Merges non-conflicting field edits across concurrent versions of an expense.
@@ -20,6 +64,7 @@ class ExpenseMergeEngine {
     required Expense local,
     required Expense remote,
     Expense? base,
+    void Function(FinancialConflictRecord)? onConflict,
   }) {
     // 1. Tombstone / Deletion Invariant: Deletion strictly takes precedence
     if (local.isDeleted || remote.isDeleted || (base != null && base.isDeleted)) {
@@ -224,11 +269,30 @@ class ExpenseMergeEngine {
       } else if (localFinChanged && remoteFinChanged) {
         // Both sides concurrently edited financial math: resolve by newer timestamp
         final finWinner = isLocalNewer ? local : remote;
+        final finLoser = isLocalNewer ? remote : local;
         amountInPaise = finWinner.amountInPaise;
         paidById = finWinner.paidById;
         paidByMap = finWinner.paidByMap;
         splitType = finWinner.splitType;
         splits = finWinner.splits;
+        if (local.amountInPaise != remote.amountInPaise ||
+            local.paidById != remote.paidById ||
+            !_splitsEqual(local.splits, remote.splits)) {
+          onConflict?.call(FinancialConflictRecord(
+            expenseId: local.id,
+            tripId: local.tripId,
+            localAmountInPaise: local.amountInPaise,
+            localPaidById: local.paidById,
+            localSplits: local.splits,
+            remoteAmountInPaise: remote.amountInPaise,
+            remotePaidById: remote.paidById,
+            remoteSplits: remote.splits,
+            detectedAt: DateTime.now(),
+            resolvedAmountInPaise: finWinner.amountInPaise,
+            resolutionDescription:
+                'Resolved concurrent financial modification. Winner: ${isLocalNewer ? "local newer edit" : "server newer edit"} (Amount: ${finWinner.amountInPaise / 100}). Conflicting version preserved in audit history (Amount: ${finLoser.amountInPaise / 100}).',
+          ));
+        }
       } else {
         amountInPaise = base.amountInPaise;
         paidById = base.paidById;
@@ -245,11 +309,30 @@ class ExpenseMergeEngine {
         splits = local.splits;
       } else {
         final finWinner = isLocalNewer ? local : remote;
+        final finLoser = isLocalNewer ? remote : local;
         amountInPaise = finWinner.amountInPaise;
         paidById = finWinner.paidById;
         paidByMap = finWinner.paidByMap;
         splitType = finWinner.splitType;
         splits = finWinner.splits;
+        if (local.amountInPaise != remote.amountInPaise ||
+            local.paidById != remote.paidById ||
+            !_splitsEqual(local.splits, remote.splits)) {
+          onConflict?.call(FinancialConflictRecord(
+            expenseId: local.id,
+            tripId: local.tripId,
+            localAmountInPaise: local.amountInPaise,
+            localPaidById: local.paidById,
+            localSplits: local.splits,
+            remoteAmountInPaise: remote.amountInPaise,
+            remotePaidById: remote.paidById,
+            remoteSplits: remote.splits,
+            detectedAt: DateTime.now(),
+            resolvedAmountInPaise: finWinner.amountInPaise,
+            resolutionDescription:
+                'Resolved concurrent financial modification. Winner: ${isLocalNewer ? "local newer edit" : "server newer edit"} (Amount: ${finWinner.amountInPaise / 100}). Conflicting version preserved in audit history (Amount: ${finLoser.amountInPaise / 100}).',
+          ));
+        }
       }
     }
 
@@ -350,6 +433,9 @@ class ExpenseMergeOutcome {
   /// Local expenses that exist on the server but have newer local edits (need updateExpense / PUT).
   final Set<String> localUpdatedIds;
 
+  /// Financial conflict records capturing concurrent amount/split modifications.
+  final List<FinancialConflictRecord> financialConflicts;
+
   /// Backward-compatible combined set of local expenses needing synchronization.
   Set<String> get localNewerIds => {...localCreatedIds, ...localUpdatedIds};
 
@@ -358,6 +444,7 @@ class ExpenseMergeOutcome {
     required this.remoteDeletedIds,
     this.localCreatedIds = const {},
     this.localUpdatedIds = const {},
+    this.financialConflicts = const [],
     Set<String>? localNewerIds,
   });
 }
@@ -380,6 +467,7 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
   final remoteDeletedIds = <String>{};
   final localCreatedIds = <String>{};
   final localUpdatedIds = <String>{};
+  final financialConflicts = <FinancialConflictRecord>[];
 
   bool isBlocked(String id) =>
       pendingDeletedIds.contains(id) || tombstonedIds.contains(id);
@@ -414,6 +502,7 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
         local: pending,
         remote: server,
         base: base,
+        onConflict: (c) => financialConflicts.add(c),
       );
       merged[server.id] = mergedExpense;
       final bool hasRealChange = !ExpenseMergeEngine.areExpensesIdentical(mergedExpense, server);
@@ -428,6 +517,7 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
       final mergedExpense = ExpenseMergeEngine.merge3Way(
         local: local,
         remote: server,
+        onConflict: (c) => financialConflicts.add(c),
       );
       merged[server.id] = mergedExpense;
       final bool hasRealChange = !ExpenseMergeEngine.areExpensesIdentical(mergedExpense, server);
@@ -470,5 +560,6 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
     remoteDeletedIds: remoteDeletedIds,
     localCreatedIds: localCreatedIds,
     localUpdatedIds: localUpdatedIds,
+    financialConflicts: financialConflicts,
   );
 }

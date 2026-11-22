@@ -45,6 +45,22 @@ class ApiClient {
 
   static const Duration _defaultTimeout = Duration(seconds: 25);
 
+  /// Probes the backend server to distinguish between local Wi-Fi connectivity and actual server reachability.
+  Future<bool> checkServerReachability({Duration timeout = const Duration(seconds: 4)}) async {
+    try {
+      final uri = _buildUri('/health');
+      final response = await _httpClient
+          .get(uri, headers: _buildHeaders())
+          .timeout(timeout);
+      final isReachable = response.statusCode >= 200 && response.statusCode < 500;
+      onConnectivityChanged?.call(isReachable);
+      return isReachable;
+    } catch (_) {
+      onConnectivityChanged?.call(false);
+      return false;
+    }
+  }
+
   Future<dynamic> get(String path, {Map<String, dynamic>? queryParams}) async {
     try {
       final uri = _buildUri(path, queryParams);
