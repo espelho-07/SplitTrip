@@ -429,12 +429,14 @@ class LocalDatabaseService {
       }
     }
 
-    // Settlements by trip
+    // Settlements by trip (supports both kith_trip_settlements_ and legacy kith_settlements_ prefixes)
     final settlementsByTrip = <String, List<Map<String, dynamic>>>{};
     for (final k in allKeys.where(
-      (k) => k.startsWith('kith_trip_settlements_'),
+      (k) => k.startsWith('kith_trip_settlements_') || k.startsWith('kith_settlements_'),
     )) {
-      final tripId = k.substring('kith_trip_settlements_'.length);
+      final tripId = k.startsWith('kith_trip_settlements_')
+          ? k.substring('kith_trip_settlements_'.length)
+          : k.substring('kith_settlements_'.length);
       final raw = prefs.getString(k);
       if (raw != null && raw.isNotEmpty) {
         try {
@@ -636,11 +638,15 @@ class LocalDatabaseService {
         for (final entry in expensesByTrip.entries) {
           final tripId = entry.key;
           for (final exp in entry.value) {
+            final num? expPaise = exp['amountInPaise'] as num? ?? exp['amount_in_paise'] as num?;
+            final double expAmount = expPaise != null
+                ? expPaise.toDouble() / 100.0
+                : (exp['amount'] as num?)?.toDouble() ?? 0.0;
             expStmt.execute([
               exp['id']?.toString() ?? '',
               tripId,
               exp['title']?.toString() ?? 'Expense',
-              (exp['amount'] as num?)?.toDouble() ?? 0.0,
+              expAmount,
               exp['currency']?.toString() ?? 'INR',
               exp['category']?.toString() ?? 'general',
               exp['paidByMemberId'] ?? exp['paid_by_id'] ?? '',
@@ -668,12 +674,16 @@ class LocalDatabaseService {
         for (final entry in settlementsByTrip.entries) {
           final tripId = entry.key;
           for (final s in entry.value) {
+            final num? setPaise = s['amountInPaise'] as num? ?? s['amount_in_paise'] as num?;
+            final double setAmount = setPaise != null
+                ? setPaise.toDouble() / 100.0
+                : (s['amount'] as num?)?.toDouble() ?? 0.0;
             setStmt.execute([
               s['id']?.toString() ?? '',
               tripId,
               s['fromMemberId'] ?? s['from_member_id'] ?? '',
               s['toMemberId'] ?? s['to_member_id'] ?? '',
-              (s['amount'] as num?)?.toDouble() ?? 0.0,
+              setAmount,
               s['currency']?.toString() ?? 'INR',
               s['isSettled'] == true ? 1 : 0,
               s['createdAt'] ?? s['created_at'] ?? now.toIso8601String(),
@@ -1018,11 +1028,15 @@ class LocalDatabaseService {
             }
 
             for (final exp in entry.value) {
+              final num? expPaise = exp['amountInPaise'] as num? ?? exp['amount_in_paise'] as num?;
+              final double expAmount = expPaise != null
+                  ? expPaise.toDouble() / 100.0
+                  : (exp['amount'] as num?)?.toDouble() ?? 0.0;
               expStmt.execute([
                 exp['id']?.toString() ?? '',
                 tripId,
                 exp['title']?.toString() ?? 'Expense',
-                (exp['amount'] as num?)?.toDouble() ?? 0.0,
+                expAmount,
                 exp['currency']?.toString() ?? 'INR',
                 exp['category']?.toString() ?? 'general',
                 exp['paidById'] ?? exp['paidByMemberId'] ?? exp['paid_by_id'] ?? '',
@@ -1062,12 +1076,16 @@ class LocalDatabaseService {
             }
 
             for (final s in entry.value) {
+              final num? setPaise = s['amountInPaise'] as num? ?? s['amount_in_paise'] as num?;
+              final double setAmount = setPaise != null
+                  ? setPaise.toDouble() / 100.0
+                  : (s['amount'] as num?)?.toDouble() ?? 0.0;
               setStmt.execute([
                 s['id']?.toString() ?? '',
                 tripId,
                 s['fromMemberId'] ?? s['from_member_id'] ?? '',
                 s['toMemberId'] ?? s['to_member_id'] ?? '',
-                (s['amount'] as num?)?.toDouble() ?? 0.0,
+                setAmount,
                 s['currency']?.toString() ?? 'INR',
                 s['isSettled'] == true ? 1 : 0,
                 s['createdAt'] ?? s['created_at'] ?? nowIso,

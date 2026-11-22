@@ -1349,44 +1349,124 @@ class TripRepository {
     return updatedTrip;
   }
 
-  /// Removes an eligible member from a trip (blocked if financial activity exists).
+  /// Removes an eligible member from a trip (blocked if financial activity exists or unauthorized).
   Future<Trip> removeMember({
     required String tripId,
     required String memberId,
   }) async {
-    try {
-      final res = await apiClient.delete('/trips/$tripId/members/$memberId');
-      if (res is Map<String, dynamic>) {
-        final updatedTrip = Trip.fromJson(res);
-        final trips = await getTrips();
-        final idx = trips.indexWhere((t) => t.id == tripId);
-        if (idx != -1) {
-          trips[idx] = updatedTrip;
-          await _saveTripsAndCache(trips.map((t) => t.toJson()).toList());
-        }
-        eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));
-        return updatedTrip;
-      }
-    } on NetworkException {
-      rethrow;
-    } catch (_) {
-      // Offline fallback
-    }
-
     final trips = await getTrips();
     final index = trips.indexWhere((t) => t.id == tripId);
     if (index == -1) throw StateError('Trip not found');
 
-    final updatedMembers = trips[index].members
+    final targetTrip = trips[index];
+    final targetMember = targetTrip.members.cast<TripMember?>().firstWhere(
+      (m) => m?.id == memberId,
+      orElse: () => null,
+    );
+    if (targetMember == null) {
+      throw StateError('Member not found in trip');
+    }
+
+    // 1. Invariant: Trip creator cannot be removed
+    if (targetMember.isCreator || targetMember.id == targetTrip.creatorId) {
+      throw StateError('The trip creator cannot be removed from the trip.');
+    }
+
+    // 2. Authorization: Only the trip creator or the member themselves can perform removal
+    final currentUser = storage.getSavedUser();
+    final currentUserId = currentUser?['id'] as String? ?? currentUser?['accountId'] as String?;
+    final isTripCreator = currentUserId != null &&
+        (targetTrip.creatorId == currentUserId ||
+            targetTrip.members.any((m) => m.userId == currentUserId && m.isCreator));
+    final isSelf = currentUserId != null &&
+        (targetMember.userId == currentUserId || targetMember.id == currentUserId);
+
+    if (!isTripCreator && !isSelf) {
+      throw StateError('Only the trip creator or the member themselves can remove this member.');
+    }
+
+    // 3. Relational & Financial Invariant: Block removal if member has recorded financial activity
+    final cachedExpenses = storage.getSavedExpenses(tripId);
+    final hasExpenseActivity = cachedExpenses.any((expJson) {
+      final paidById = expJson['paidById'] ?? expJson['paidByMemberId'] ?? expJson['paid_by_id'];
+      if (paidById == memberId) return true;
+      final splits = expJson['splits'] as List<dynamic>?;
+      if (splits != null && splits.isNotEmpty) {
+        return splits.any((s) {
+          if (s is Map<String, dynamic>) {
+            final splitMemberId = s['memberId'] ?? s['member_id'];
+            return splitMemberId == memberId;
+          }
+          return false;
+        });
+      }
+      return false;
+    });
+
+    final cachedSettlements = storage.getSavedTripSettlements(tripId);
+    final hasSettlementActivity = cachedSettlements.any((setJson) {
+      final fromId = setJson['fromMemberId'] ?? setJson['from_member_id'];
+      final toId = setJson['toMemberId'] ?? setJson['to_member_id'];
+      return fromId == memberId || toId == memberId;
+    });
+
+    if (hasExpenseActivity || hasSettlementActivity) {
+      throw StateError('Cannot remove a member who has recorded financial activity in this trip. Settle their balances or merge them first.');
+    }
+
+    // 4. Optimistically update local trip state
+    final updatedMembers = targetTrip.members
         .where((m) => m.id != memberId)
         .toList();
-    final updatedTrip = trips[index].copyWith(
+    final updatedTrip = targetTrip.copyWith(
       members: updatedMembers,
       updatedAt: DateTime.now(),
     );
 
     trips[index] = updatedTrip;
     await _saveTripsAndCache(trips.map((t) => t.toJson()).toList());
+
+    // 5. Enqueue offline mutation for reliable outbox synchronization
+    final mutationPayload = {
+      'tripId': tripId,
+      'memberId': memberId,
+    };
+    final mutation = await syncService.enqueueMutation(
+      MutationType.removeMember,
+      mutationPayload,
+    );
+
+    // 6. Best-effort Supabase cloud mirror
+    try {
+      final accountId =
+          storage.getSavedUser()?['id']?.toString() ?? updatedTrip.creatorId;
+      await syncService.cloudSync.syncTrip(
+        updatedTrip.toJson(),
+        accountId: accountId,
+      );
+    } catch (e) {
+      debugPrint('[TripRepository] removeMember cloudSync fallback: $e');
+    }
+
+    // 7. Remote API call with graceful offline fallback
+    try {
+      final res = await apiClient.delete('/trips/$tripId/members/$memberId');
+      if (res is Map<String, dynamic>) {
+        await syncService.removeMutation(mutation.id);
+        final serverTrip = Trip.fromJson(res);
+        final currentTrips = getCachedTrips();
+        final idx = currentTrips.indexWhere((t) => t.id == tripId);
+        if (idx != -1) {
+          currentTrips[idx] = serverTrip;
+          await _saveTripsAndCache(currentTrips.map((t) => t.toJson()).toList());
+        }
+        eventBus?.emit(TripUpdatedEvent(trip: serverTrip));
+        return serverTrip;
+      }
+    } catch (e) {
+      debugPrint('[TripRepository] removeMember offline fallback: $e');
+    }
+
     eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));
     return updatedTrip;
   }

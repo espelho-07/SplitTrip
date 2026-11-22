@@ -24,6 +24,7 @@ enum MutationType {
   joinTrip,
   addMember,
   renameMember,
+  removeMember,
   updateTripLifecycle,
   addExpense,
   updateExpense,
@@ -565,8 +566,8 @@ class SyncService {
         }
       }
 
-      // Trip completion depends on ALL preceding pending mutations for this trip
-      if (type == MutationType.updateTripLifecycle) {
+      // Trip completion or member removal depends on preceding pending mutations for this trip
+      if (type == MutationType.updateTripLifecycle || type == MutationType.removeMember) {
         for (final pending in queue) {
           if (pending.tripId == targetTripId && pending.id != mutationId) {
             resolvedDependsOn.add(pending.id);
@@ -850,6 +851,7 @@ class SyncService {
         case MutationType.updateTripLifecycle:
         case MutationType.addMember:
         case MutationType.renameMember:
+        case MutationType.removeMember:
           final trips = storage.getSavedTrips();
           final tId =
               payload['id'] as String? ??
@@ -901,6 +903,10 @@ class SyncService {
                   if (m.id == mId) return m.copyWith(displayName: newName);
                   return m;
                 }).toList();
+                updatedTrip = existingTrip.copyWith(members: updatedMemberList, updatedAt: DateTime.now());
+              } else if (mutation.type == MutationType.removeMember && payload.containsKey('memberId')) {
+                final mId = payload['memberId'] as String;
+                final updatedMemberList = existingTrip.members.where((m) => m.id != mId).toList();
                 updatedTrip = existingTrip.copyWith(members: updatedMemberList, updatedAt: DateTime.now());
               } else {
                 trips[idx] = {...trips[idx], ...payload};
@@ -2107,6 +2113,7 @@ await _cloudSync.syncTrip(payload, accountId: accountId);
             break;
           case MutationType.addMember:
           case MutationType.renameMember:
+          case MutationType.removeMember:
             final tId = mutation.payload['tripId'] as String?;
             if (tId != null) {
               final tripJson = _storage
@@ -2206,6 +2213,13 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
           '/trips/$tripId/members/$memberId',
           body: payload,
         );
+        break;
+
+      case MutationType.removeMember:
+        final tripId = mutation.payload['tripId'] as String;
+        final memberId =
+            payload['memberId'] as String? ?? payload['id'] as String;
+        await apiClient.delete('/trips/$tripId/members/$memberId');
         break;
 
       case MutationType.updateTripLifecycle:
