@@ -42,6 +42,8 @@ class VoiceSpeechService {
   String? _userFacingError;
 
   final StreamController<double> _soundLevelController = StreamController<double>.broadcast();
+  bool _hasDetectedVoice = false;
+  double _noiseFloor = 0.05;
 
   bool get isListening => _isListening;
   bool get isAvailable => _isInitialized;
@@ -50,6 +52,44 @@ class VoiceSpeechService {
   VoiceInputState get voiceState => _voiceState;
   String? get userFacingError => _userFacingError;
   Stream<double> get soundLevelStream => _soundLevelController.stream;
+  bool get hasDetectedVoice => _hasDetectedVoice;
+
+  /// Returns list of available speech recognition locales on this device.
+  Future<List<String>> getAvailableLocales() async {
+    try {
+      if (!_isInitialized) await initialize();
+      final locales = await _speech.locales();
+      return locales.map((l) => l.localeId).toList();
+    } catch (_) {
+      return const ['en-IN', 'hi-IN', 'gu-IN'];
+    }
+  }
+
+  /// Normalizes hardware sound levels (-100 to 0 dB or 0 to 10.0) into smooth 0.0 to 1.0 values.
+  double _normalizeSoundLevel(double rawLevel) {
+    double normalized = 0.0;
+    if (rawLevel <= 0.0 && rawLevel >= -100.0) {
+      // dB scale: -60 dB (silence) to 0 dB (loud peak)
+      normalized = ((rawLevel + 60.0) / 60.0).clamp(0.0, 1.0);
+    } else if (rawLevel > 0.0) {
+      // Positive scale (0 to 10 or 0 to 100)
+      final maxVal = rawLevel > 10.0 ? 100.0 : 10.0;
+      normalized = (rawLevel / maxVal).clamp(0.0, 1.0);
+    }
+
+    // Adaptive noise floor tracking
+    if (normalized < _noiseFloor) {
+      _noiseFloor = (_noiseFloor * 0.95) + (normalized * 0.05);
+    } else {
+      _noiseFloor = (_noiseFloor * 0.99) + (normalized * 0.01);
+    }
+
+    if (normalized > (_noiseFloor + 0.15)) {
+      _hasDetectedVoice = true;
+    }
+
+    return normalized;
+  }
 
   Future<bool> initialize({
     Function(String status)? onStatus,
@@ -137,6 +177,7 @@ class VoiceSpeechService {
     if (!ok) return false;
 
     _lastWords = '';
+    _hasDetectedVoice = false;
     _isListening = true;
     _diagnosticStatus = VoiceDiagnosticStatus.listening;
     _voiceState = VoiceInputState.listening;
@@ -147,14 +188,24 @@ class VoiceSpeechService {
       if (chosenLocale == null) {
         final locales = await _speech.locales();
         if (locales.isNotEmpty) {
-          final indianOrHindi = locales.where(
+          final indianEng = locales.where((l) => l.localeId.toLowerCase().replaceAll('_', '-').contains('en-in')).firstOrNull;
+          final hindi = locales.where((l) => l.localeId.toLowerCase().replaceAll('_', '-').contains('hi-in')).firstOrNull;
+          final gujarati = locales.where((l) => l.localeId.toLowerCase().replaceAll('_', '-').contains('gu-in')).firstOrNull;
+
+          chosenLocale = indianEng?.localeId ?? hindi?.localeId ?? gujarati?.localeId ?? locales.first.localeId;
+        }
+      } else {
+        // If specific locale requested (e.g. 'gu-IN'), verify device support or fallback gracefully
+        final locales = await _speech.locales();
+        final requestedClean = chosenLocale.toLowerCase().replaceAll('_', '-');
+        final isSupported = locales.any((l) => l.localeId.toLowerCase().replaceAll('_', '-').contains(requestedClean));
+        if (!isSupported && locales.isNotEmpty) {
+          final fallback = locales.where(
             (l) =>
-                l.localeId.toLowerCase().contains('en-in') ||
-                l.localeId.toLowerCase().contains('en_in') ||
-                l.localeId.toLowerCase().contains('hi-in') ||
-                l.localeId.toLowerCase().contains('hi_in'),
+                l.localeId.toLowerCase().replaceAll('_', '-').contains('hi-in') ||
+                l.localeId.toLowerCase().replaceAll('_', '-').contains('en-in'),
           ).firstOrNull;
-          chosenLocale = indianOrHindi?.localeId ?? locales.first.localeId;
+          chosenLocale = fallback?.localeId ?? locales.first.localeId;
         }
       }
 
@@ -167,18 +218,19 @@ class VoiceSpeechService {
           onResult(result.recognizedWords, result.finalResult);
         },
         onSoundLevelChange: (level) {
+          final normalized = _normalizeSoundLevel(level);
           if (!_soundLevelController.isClosed) {
-            _soundLevelController.add(level);
+            _soundLevelController.add(normalized);
           }
-          onSoundLevelChange?.call(level);
+          onSoundLevelChange?.call(normalized);
         },
         listenOptions: stt.SpeechListenOptions(
           listenMode: stt.ListenMode.dictation,
           cancelOnError: false,
           partialResults: true,
           localeId: chosenLocale,
-          pauseFor: const Duration(seconds: 5),
-          listenFor: const Duration(seconds: 45),
+          pauseFor: const Duration(seconds: 7),
+          listenFor: const Duration(seconds: 60),
         ),
       );
 

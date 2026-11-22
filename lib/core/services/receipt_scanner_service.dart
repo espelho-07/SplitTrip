@@ -7,22 +7,27 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/models/receipt_data.dart';
+import 'receipt_image_preprocessor.dart';
 import 'receipt_parser_service.dart';
 
 /// Production-grade on-device Receipt Scanner Service.
 /// Handles image acquisition (Camera/Gallery), local persistence caching,
+/// computer vision preprocessing (blur detection, orientation, contrast),
 /// ML Kit on-device Text Recognition, and deterministic parsing.
 class ReceiptScannerService {
   final ImagePicker _picker;
   final ReceiptParserService _parser;
+  final ReceiptImagePreprocessor _preprocessor;
   final Uuid _uuid;
 
   ReceiptScannerService({
     ImagePicker? picker,
     ReceiptParserService? parser,
+    ReceiptImagePreprocessor? preprocessor,
     Uuid? uuid,
   })  : _picker = picker ?? ImagePicker(),
         _parser = parser ?? ReceiptParserService(),
+        _preprocessor = preprocessor ?? const ReceiptImagePreprocessor(),
         _uuid = uuid ?? const Uuid();
 
   /// Captures an image from the camera and stores a local cached copy.
@@ -107,7 +112,7 @@ class ReceiptScannerService {
     return false;
   }
 
-  /// Processes an image via ML Kit on-device OCR and parses it into [ReceiptData].
+  /// Processes an image via on-device preprocessing, ML Kit OCR, and parses it into [ReceiptData].
   Future<ReceiptData> processReceiptImage(
     String imagePath, {
     String? tripCurrencyCode,
@@ -130,7 +135,11 @@ class ReceiptScannerService {
         );
       }
 
-      final inputImage = InputImage.fromFilePath(imagePath);
+      // 1. Run Preprocessing: Blur detection, luminance check, orientation, and contrast stretch
+      final preprocessed = await _preprocessor.preprocess(imagePath);
+      final ocrInputPath = preprocessed.processedImagePath;
+
+      final inputImage = InputImage.fromFilePath(ocrInputPath);
       final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
 
       final RecognizedText recognizedText;
@@ -161,11 +170,29 @@ class ReceiptScannerService {
         }
       }
 
-      return _parser.parse(
+      final parsedData = _parser.parse(
         rawText: rawText,
         structuredLines: structuredLines,
         imagePath: imagePath,
         tripCurrencyCode: currency,
+      );
+
+      // Merge preprocessor quality warnings with parser warnings
+      final mergedWarnings = <String>[
+        ...preprocessed.qualityWarnings,
+        ...parsedData.ocr.warnings,
+      ];
+
+      var confidence = parsedData.ocr.confidence;
+      if (preprocessed.isBlurry && confidence == OcrConfidenceLevel.high) {
+        confidence = OcrConfidenceLevel.needsVerification;
+      }
+
+      return parsedData.copyWith(
+        ocr: parsedData.ocr.copyWith(
+          warnings: mergedWarnings,
+          confidence: confidence,
+        ),
       );
     } catch (e) {
       debugPrint('[ReceiptScannerService] OCR processing error: $e');

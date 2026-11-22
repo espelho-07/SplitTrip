@@ -11,22 +11,20 @@ class ExpenseDateExtractor {
     if (lower.isEmpty) return null;
     final now = referenceDate ?? DateTime.now();
 
-    // 1. Check for "Day before yesterday" / "parso"
-    if (RegExp(r'\b(?:parso|parson|day\s+before\s+yesterday)\b').hasMatch(lower)) {
+    // 1. Check for "Day before yesterday" / "parso" / "parame"
+    if (RegExp(r'\b(?:parso|parson|day\s+before\s+yesterday|parame|parme|gai\s+parame|gai\s+parme)\b').hasMatch(lower)) {
       return DateTime(now.year, now.month, now.day).subtract(const Duration(days: 2));
     }
 
-    // 2. Check for "Yesterday" / "kal" / "last night" / "kal raat"
-    // Note: In Hindi, "kal" can mean yesterday or tomorrow. For expense splitting,
-    // past tense indicators ("diye the", "kharch hue", "bhara tha", "paid") or absence
-    // of future markers reliably indicates yesterday.
-    if (RegExp(r'\b(?:yesterday|kal\s+raat|last\s+night|beeta\s+hua\s+kal)\b').hasMatch(lower) ||
-        (RegExp(r'\bkal\b').hasMatch(lower) && !RegExp(r'\b(?:aane\s+wala|kal\s+denge|kal\s+karenge)\b').hasMatch(lower))) {
+    // 2. Check for "Yesterday" / "kal" / "kaale" / "last night" / "kal raat" / "gai kaale"
+    if (RegExp(r'\b(?:yesterday|kal\s+raat|last\s+night|beeta\s+hua\s+kal|gai\s+kaale|gai\s+kale|gai\s+raate)\b').hasMatch(lower) ||
+        (RegExp(r'\b(?:kal|kaale|kale)\b').hasMatch(lower) &&
+            !RegExp(r'\b(?:aane\s+wala|kal\s+denge|kal\s+karenge|kale\s+aapishu|kale\s+kareeshu)\b').hasMatch(lower))) {
       return DateTime(now.year, now.month, now.day).subtract(const Duration(days: 1));
     }
 
-    // 3. Check for "Today" / "aaj" / "tonight" / "aaj raat"
-    if (RegExp(r'\b(?:today|aaj|tonight|aaj\s+raat)\b').hasMatch(lower)) {
+    // 3. Check for "Today" / "aaj" / "aaje" / "tonight" / "aaj raat" / "aaje raate"
+    if (RegExp(r'\b(?:today|aaj|aaje|tonight|aaj\s+raat|aaje\s+raat|aaje\s+raate)\b').hasMatch(lower)) {
       return DateTime(now.year, now.month, now.day);
     }
 
@@ -57,8 +55,8 @@ class ExpenseDateExtractor {
   static String cleanTemporalKeywords(String text) {
     return text.replaceAll(
       RegExp(
-        r'\b(?:today|aaj|yesterday|kal|parso|parson|tonight|aaj\s+raat|last\s+night|'
-        r'somwar|mangalwar|budhwar|guruwar|shukrawar|shaniwar|ravivar|itwar|'
+        r'\b(?:today|aaj|aaje|yesterday|kal|kaale|kale|parso|parson|parame|parme|tonight|aaj\s+raat|aaje\s+raate|last\s+night|gai\s+kaale|gai\s+raate|'
+        r'somwar|somvaar|mangalwar|mangalvaar|budhwar|budhvaar|guruwar|guruvaar|shukrawar|shukravaar|shaniwar|shanivaar|ravivar|ravivaar|itwar|itvaar|'
         r'monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b',
         caseSensitive: false,
       ),

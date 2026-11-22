@@ -27,6 +27,14 @@ class AdvancedVoiceExpenseParser {
     'liye', 'bheje', 'bheja', 'dala', 'dale', 'bhare', 'bhara',
     'tha', 'thi', 'the', 'hai', 'hain', 'ho', 'gaye', 'gaya', 'gayi',
     'laga', 'lage', 'lagi', 'thee', 'baaki', 'baki',
+    // Gujarati pronouns, postpositions & verbs
+    'mara', 'mari', 'maru', 'amara', 'amaru', 'potana',
+    'e', 'ae', 'chukavya', 'aapyi', 'aapiya', 'aapya', 'didha', 'kharcho',
+    'karyu', 'karyo', 'karya', 'thaya', 'thayo', 'thayu',
+    'ma', 'mate', 'no', 'ni', 'nu', 'na', 'vachhe',
+    'beu', 'banne', 'sau', 'badha', 'sivay', 'sivaay', 'vagar',
+    'hatoo', 'hata', 'hati', 'che', 'chhe',
+    'ane', 'sathe', 'pachi', 'tyar',
     // English pronouns & verbs
     'i', 'we', 'me', 'my', 'mine', 'our', 'us',
     'paid', 'spent', 'pay', 'spend', 'gave', 'given', 'bought', 'cost',
@@ -34,7 +42,7 @@ class AdvancedVoiceExpenseParser {
     'a', 'an', 'some', 'only', 'just', 'add',
     'yesterday', 'today', 'tonight', 'recently', 'last', 'night',
     // Currency markers
-    'rupee', 'rupees', 'rupaye', 'rupya', 'rs', 'inr', 'bucks', 'dollars',
+    'rupee', 'rupees', 'rupaye', 'rupya', 'rupiya', 'rupiyo', 'roopiya', 'rs', 'inr', 'bucks', 'dollars',
     // Conjunctions / group tokens
     'and', 'aur', 'plus', 'also', 'then', 'phir', 'baad', 'uske',
     'sabke', 'everyone', 'all', 'together', 'total', 'sirf', 'hum',
@@ -171,9 +179,9 @@ class AdvancedVoiceExpenseParser {
 
   /// Segments compound voice transcripts into individual expense clauses.
   static List<String> _segmentTranscript(String transcript) {
-    // Split on delimiters and conjunction markers
+    // Split on delimiters and conjunction markers (English, Hindi, Gujarati)
     final delimiterPattern = RegExp(
-      r'(?:[\r\n;,+]+|\s+(?:aur|and|plus|then|phir|uske\s+baad|after\s+that)\s+)',
+      r'(?:[\r\n;,+]+|\s+(?:aur|and|plus|then|phir|uske\s+baad|after\s+that|ane|pachi|tyar\s+baad)\s+)',
       caseSensitive: false,
     );
 
@@ -229,9 +237,9 @@ class AdvancedVoiceExpenseParser {
   /// Splits an unpunctuated segment if it contains multiple discrete amounts.
   static List<String> _splitMultiAmountSegment(String text) {
     final amountPattern = RegExp(
-      r'(?:₹|rs\.?|inr|\$)?\s*\b\d+(?:,\d+)*(?:\.\d+)?\s*(?:[kK]|thousand|hazar|hazaar|lakh|lac|crore|sau|hundred|rupees|rupee|rs)?\b|'
-      r'\b(?:dedh|dhai|sade|saade)\s+(?:hazar|sau|thousand)\b|'
-      r'\b(?:ek|do|teen|char|chaar|panch|paanch|chhe|che|saat|aath|nau|das|gyarah|barah|pandrah|bees|pachees|pachaas)\s+(?:sau|hundred|hazar|thousand|lakh)\b',
+      r'(?:₹|rs\.?|inr|\$)?\s*\b\d+(?:,\d+)*(?:\.\d+)?\s*(?:[kK]|thousand|hazar|hazaar|hajaar|lakh|laakh|lac|crore|sau|so|hundred|rupees|rupee|rs|rupiya)?\b|'
+      r'\b(?:dedh|dhed|dhai|adhee|adhi|sade|saade|sada|saada)\s+(?:hazar|hajaar|sau|so|thousand)\b|'
+      r'\b(?:ek|do|be|teen|tran|char|chaar|panch|paanch|chhe|che|chha|chho|saat|aath|nau|nav|das|gyarah|agiyar|barah|baar|pandrah|pandar|bees|vees|pachees|pachaas)\s+(?:sau|so|hundred|hazar|hajaar|thousand|lakh|laakh)\b',
       caseSensitive: false,
     );
 
@@ -299,37 +307,37 @@ class AdvancedVoiceExpenseParser {
 
   static bool _isMultiplier(String token) {
     final clean = token.toLowerCase().replaceAll(RegExp(r'[^\w]'), '');
-    return clean == 'sau' || clean == 'hundred' || clean == 'hazar' || clean == 'thousand' || clean == 'lakh' || clean == 'lac' || clean == 'crore';
+    return clean == 'sau' || clean == 'so' || clean == 'hundred' || clean == 'hazar' || clean == 'hajaar' || clean == 'thousand' || clean == 'lakh' || clean == 'laakh' || clean == 'lac' || clean == 'crore' || clean == 'karod';
   }
 
-  /// Classifies category from speech keywords.
+  /// Classifies category from speech keywords across English, Hindi, and Gujarati.
   static ExpenseCategory _extractCategory(String text) {
     // 1. Transport
-    if (RegExp(r'\b(?:train|flight|cab|taxi|uber|ola|auto|rickshaw|petrol|diesel|fuel|cng|bus|metro|toll|parking|fastag|bike|scooty|rental)\b').hasMatch(text)) {
+    if (RegExp(r'\b(?:train|flight|cab|taxi|uber|ola|auto|rickshaw|riksha|gadi|gaadi|bhadu|bhaadu|petrol|diesel|fuel|cng|bus|metro|toll|parking|fastag|bike|scooty|rental|javanu)\b').hasMatch(text)) {
       return ExpenseCategory.transport;
     }
     // 2. Food
-    if (RegExp(r'\b(?:dinner|lunch|breakfast|nasta|nashta|khana|food|restaurant|cafe|dhaba|pizza|burger|biryani|thali|snacks|swiggy|zomato|kfc|domino)\b').hasMatch(text)) {
+    if (RegExp(r'\b(?:dinner|lunch|breakfast|nasta|nashta|nashto|khana|food|restaurant|cafe|dhaba|pizza|burger|biryani|thali|dosa|pav|bhaji|jamvanu|jamva|khavanu|bhojan|snacks|swiggy|zomato|kfc|domino)\b').hasMatch(text)) {
       return ExpenseCategory.food;
     }
     // 3. Stay
-    if (RegExp(r'\b(?:hotel|stay|resort|room|airbnb|villa|hostel|homestay|lodge|camp|tent)\b').hasMatch(text)) {
+    if (RegExp(r'\b(?:hotel|stay|resort|room|airbnb|villa|hostel|homestay|lodge|camp|tent|kamro|rehavanu|rokaavanu)\b').hasMatch(text)) {
       return ExpenseCategory.stay;
     }
     // 4. Drinks
-    if (RegExp(r'\b(?:chai|tea|coffee|beer|drinks|bar|pub|club|alcohol|daru|wine|mocktail|cocktail|juice|lassi)\b').hasMatch(text)) {
+    if (RegExp(r'\b(?:chai|tea|coffee|beer|drinks|bar|pub|club|alcohol|daru|wine|mocktail|cocktail|juice|lassi|chhaash|chaash|sharbat|peevanu)\b').hasMatch(text)) {
       return ExpenseCategory.drinks;
     }
     // 5. Activities
-    if (RegExp(r'\b(?:scuba|trek|trekking|ticket|tickets|entry|movie|cinema|surf|surfing|boat|boating|safari|passes|museum|adventure|parasailing)\b').hasMatch(text)) {
+    if (RegExp(r'\b(?:scuba|trek|trekking|ticket|tickets|entry|movie|cinema|surf|surfing|boat|boating|safari|passes|museum|adventure|parasailing|darshan|ferva|fervanu|ramat)\b').hasMatch(text)) {
       return ExpenseCategory.activities;
     }
     // 6. Shopping
-    if (RegExp(r'\b(?:shopping|clothes|mall|market|souvenir|gift|gifts|tshirt|shoes)\b').hasMatch(text)) {
+    if (RegExp(r'\b(?:shopping|clothes|mall|market|souvenir|gift|gifts|tshirt|shoes|kharidi)\b').hasMatch(text)) {
       return ExpenseCategory.shopping;
     }
     // 7. Groceries
-    if (RegExp(r'\b(?:grocery|groceries|ration|supermarket|zepto|blinkit|instamart|milk|water|bisleri|chips|veggies|sabzi|fruits)\b').hasMatch(text)) {
+    if (RegExp(r'\b(?:grocery|groceries|ration|supermarket|zepto|blinkit|instamart|milk|dudh|water|pani|bisleri|chips|veggies|sabzi|shaak|shakbhaji|fruits|kirana)\b').hasMatch(text)) {
       return ExpenseCategory.groceries;
     }
 
@@ -344,12 +352,12 @@ class AdvancedVoiceExpenseParser {
     // 2. Strip amounts and numbers (replace with a space to preserve word separation)
     cleaned = cleaned
         .replaceAll(RegExp(r'\b\d+(?:\.\d+)?\s*[kK]\b'), ' ')
-        .replaceAll(RegExp(r'\b\d+(?:\.\d+)?\s*(?:lakh|lac|crore)\b'), ' ')
-        .replaceAll(RegExp(r'\b\d+(?:\.\d+)?\s*(?:hazar|hazaar|thousand)\b'), ' ')
-        .replaceAll(RegExp(r'\b\d+\s*(?:sau|hundred)\b'), ' ')
-        .replaceAll(RegExp(r'(?:₹|rs\.?|inr|\$)?\s*\b\d+(?:,\d+)*(?:\.\d{1,2})?\s*(?:rupees|rupee|rupaye|rupya|inr|rs|bucks)?\b'), ' ')
-        .replaceAll(RegExp(r'\b(?:dedh|dhai|sade|saade)\s+(?:hazar|sau|thousand|hundred)\b'), ' ')
-        .replaceAll(RegExp(r'\b(?:ek|do|teen|char|chaar|panch|paanch|chhe|che|saat|aath|nau|das|gyarah|barah|terah|pandrah|bees|pachees|pachaas|sau|hundred|hazar|thousand)\b'), ' ')
+        .replaceAll(RegExp(r'\b\d+(?:\.\d+)?\s*(?:lakh|laakh|lac|crore|karod)\b'), ' ')
+        .replaceAll(RegExp(r'\b\d+(?:\.\d+)?\s*(?:hazar|hazaar|hajaar|thousand)\b'), ' ')
+        .replaceAll(RegExp(r'\b\d+\s*(?:sau|so|hundred)\b'), ' ')
+        .replaceAll(RegExp(r'(?:₹|rs\.?|inr|\$)?\s*\b\d+(?:,\d+)*(?:\.\d{1,2})?\s*(?:rupees|rupee|rupaye|rupya|rupiya|rupiyo|roopiya|inr|rs|bucks)?\b'), ' ')
+        .replaceAll(RegExp(r'\b(?:dedh|dhed|dhai|adhee|adhi|sade|saade|sada|saada)\s+(?:hazar|hajaar|sau|so|thousand|hundred)\b'), ' ')
+        .replaceAll(RegExp(r'\b(?:ek|do|be|teen|tran|char|chaar|panch|paanch|chhe|che|chha|chho|saat|aath|nau|nav|das|gyarah|agiyar|barah|baar|terah|ter|pandrah|pandar|bees|vees|pachees|pachaas|sau|so|hundred|hazar|hajaar|thousand)\b'), ' ')
         .replaceAll(RegExp(r'[^\w\s]'), ' ');
 
     // 3. Tokenize and filter stop words
@@ -364,12 +372,13 @@ class AdvancedVoiceExpenseParser {
         if (single == 'train') return 'Train';
         if (single == 'flight') return 'Flight';
         if (single == 'taxi') return 'Taxi';
-        if (single == 'cab' || single == 'uber' || single == 'ola') return 'Cab';
-        if (single == 'auto' || single == 'rickshaw') return 'Auto';
+        if (single == 'cab' || single == 'uber' || single == 'ola' || single == 'gadi' || single == 'gaadi') return 'Cab';
+        if (single == 'auto' || single == 'rickshaw' || single == 'riksha') return 'Auto';
         if (single == 'hotel' || single == 'stay') return 'Hotel';
-        if (single == 'dinner') return 'Dinner';
-        if (single == 'lunch') return 'Lunch';
+        if (single == 'dinner' || single == 'jamvanu' || single == 'khana') return 'Dinner';
+        if (single == 'lunch' || single == 'bhojan') return 'Lunch';
         if (single == 'chai' || single == 'coffee') return 'Coffee & Snacks';
+        if (single == 'breakfast' || single == 'nasta' || single == 'nashta' || single == 'nashto') return 'Breakfast';
       }
 
       final capitalized = tokens
@@ -381,13 +390,13 @@ class AdvancedVoiceExpenseParser {
     // Fallback: Smart contextual title based on category keywords
     if (lower.contains('train')) return 'Train';
     if (lower.contains('flight')) return 'Flight';
-    if (lower.contains('cab') || lower.contains('taxi') || lower.contains('uber') || lower.contains('ola')) return 'Cab';
-    if (lower.contains('auto') || lower.contains('rickshaw')) return 'Auto';
+    if (lower.contains('cab') || lower.contains('taxi') || lower.contains('uber') || lower.contains('ola') || lower.contains('gadi')) return 'Cab';
+    if (lower.contains('auto') || lower.contains('rickshaw') || lower.contains('riksha')) return 'Auto';
     if (lower.contains('toll')) return 'Toll Tax';
     if (lower.contains('petrol') || lower.contains('fuel')) return 'Petrol';
-    if (lower.contains('dinner')) return 'Dinner';
-    if (lower.contains('lunch')) return 'Lunch';
-    if (lower.contains('breakfast') || lower.contains('nasta') || lower.contains('nashta')) return 'Breakfast';
+    if (lower.contains('dinner') || lower.contains('jamvanu')) return 'Dinner';
+    if (lower.contains('lunch') || lower.contains('bhojan')) return 'Lunch';
+    if (lower.contains('breakfast') || lower.contains('nasta') || lower.contains('nashta') || lower.contains('nashto')) return 'Breakfast';
     if (lower.contains('hotel') || lower.contains('stay') || lower.contains('resort')) return 'Hotel';
     if (lower.contains('chai') || lower.contains('coffee')) return 'Coffee & Snacks';
     if (lower.contains('drinks') || lower.contains('beer') || lower.contains('club')) return 'Drinks & Club';

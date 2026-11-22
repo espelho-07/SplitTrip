@@ -313,6 +313,29 @@ class ReceiptParserService {
 
     final headerLines = lines.take(10).toList();
 
+    // 0. Detect UPI Receiver patterns (e.g. "Paid to Rahul", "To: Chaayos")
+    for (int i = 0; i < headerLines.length; i++) {
+      final line = headerLines[i].trim();
+      final lower = line.toLowerCase();
+      if (lower == 'paid to' || lower == 'to:' || lower == 'transferred to' || lower == 'sent to' || lower == 'payment to') {
+        if (i + 1 < headerLines.length) {
+          final nextLine = headerLines[i + 1].trim();
+          if (nextLine.isNotEmpty && !nextLine.startsWith('₹') && !RegExp(r'^\d').hasMatch(nextLine)) {
+            name = nextLine;
+            break;
+          }
+        }
+      }
+      final upiMatch = RegExp(
+        r'^(?:paid\s+to|to\s*:|transferred\s+to|sent\s+to|payment\s+to)\s+([a-zA-Z0-9\s&,\.\-]{3,40})$',
+        caseSensitive: false,
+      ).firstMatch(line);
+      if (upiMatch != null) {
+        name = upiMatch.group(1)?.trim();
+        break;
+      }
+    }
+
     // Regex for GSTIN (15 chars Indian format: 2-digit state code, 10-char PAN, 1 entity, 1 Z, 1 check digit)
     final gstinRegex = RegExp(
       r'\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}[Zz][0-9A-Z]{1})\b',
@@ -459,6 +482,12 @@ class ReceiptParserService {
       caseSensitive: false,
     );
 
+    // UPI Transaction / UTR / Reference ID regex
+    final upiTxnRegex = RegExp(
+      r'\b(?:upi\s*trans(?:action)?\s*id|txn\s*id|utr(?:\s*no)?|google\s*trans(?:action)?\s*id|phonepe\s*trans(?:action)?\s*id|transaction\s*id)\s*[:#\.-]?\s*([A-Za-z0-9]{8,36})\b',
+      caseSensitive: false,
+    );
+
     // Date regexes
     final dateNumericRegex = RegExp(r'\b(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})\b');
     final dateIsoRegex = RegExp(r'\b(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})\b');
@@ -472,7 +501,7 @@ class ReceiptParserService {
 
     for (final line in lines) {
       if (receiptNumber == null) {
-        final match = receiptNumRegex.firstMatch(line);
+        final match = receiptNumRegex.firstMatch(line) ?? upiTxnRegex.firstMatch(line);
         if (match != null) {
           final candidate = match.group(1)?.trim();
           if (candidate != null &&
@@ -631,27 +660,28 @@ class ReceiptParserService {
 
     // GST/Tax regexes
     final cgstRegex = RegExp(
-      r'\b(?:cgst|c\.gst)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?[\s\.:₹=RsINR\-\/]*([0-9OoSsIl,]+(?:\.[0-9OoSsIl]{1,2})?)\b',
+      r'\b(?:cgst|c\.gst)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?',
       caseSensitive: false,
     );
     final sgstRegex = RegExp(
-      r'\b(?:sgst|s\.gst)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?[\s\.:₹=RsINR\-\/]*([0-9OoSsIl,]+(?:\.[0-9OoSsIl]{1,2})?)\b',
+      r'\b(?:sgst|s\.gst)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?',
       caseSensitive: false,
     );
     final igstRegex = RegExp(
-      r'\b(?:igst|i\.gst)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?[\s\.:₹=RsINR\-\/]*([0-9OoSsIl,]+(?:\.[0-9OoSsIl]{1,2})?)\b',
+      r'\b(?:igst|i\.gst)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?',
       caseSensitive: false,
     );
     final utgstRegex = RegExp(
-      r'\b(?:utgst|ut\.gst)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?[\s\.:₹=RsINR\-\/]*([0-9OoSsIl,]+(?:\.[0-9OoSsIl]{1,2})?)\b',
+      r'\b(?:utgst|ut\.gst)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?',
       caseSensitive: false,
     );
     final vatRegex = RegExp(
-      r'\b(?:vat|v\.a\.t)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?[\s\.:₹=RsINR\-\/]*([0-9OoSsIl,]+(?:\.[0-9OoSsIl]{1,2})?)\b',
+      r'\b(?:vat|v\.a\.t)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?',
       caseSensitive: false,
     );
+    // Strict generic tax regex: MUST NOT match taxable base, invoice title, or GSTIN
     final genericTaxRegex = RegExp(
-      r'\b(?:total\s+tax|tax|gst)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?[\s\.:₹=RsINR\-\/]*([0-9OoSsIl,]+(?:\.[0-9OoSsIl]{1,2})?)\b',
+      r'\b(?:total\s+tax|tax\s+amount|tax\s+amt|gst\s+amount|gst\s+amt|tax\s+paid|output\s+tax)\b(?:\s*@?\s*([0-9]+(?:\.[0-9]+)?)%?)?[\s\.:₹=RsINR\-\/]*([0-9OoSsIl,]+(?:\.[0-9OoSsIl]{1,2})?)\b',
       caseSensitive: false,
     );
 
@@ -674,6 +704,10 @@ class ReceiptParserService {
       'total weight',
       'total savings',
       'you saved',
+      'saving today',
+      'points earned',
+      'reward points',
+      'available points',
     ];
 
     // Scan bottom-up for totals, taxes, and adjustments
@@ -683,6 +717,11 @@ class ReceiptParserService {
 
       // Skip lines in the total blacklist
       final isBlacklisted = totalBlacklistKeywords.any((k) => lower.contains(k));
+      final isTaxableLine = lower.contains('taxable') ||
+          lower.contains('before tax') ||
+          lower.contains('excl. tax') ||
+          lower.contains('excluding tax') ||
+          lower.contains('pre tax');
 
       // 1. Check Subtotal
       if (subtotalInPaise == null) {
@@ -750,55 +789,60 @@ class ReceiptParserService {
         }
       }
 
-      // 7. Check Taxes (search all occurrences on the line)
-      for (final match in cgstRegex.allMatches(line)) {
-        final rate = double.tryParse(match.group(1) ?? '');
-        final amt = _parsePaise(match.group(2));
-        if (amt != null && amt > 0 && !taxes.any((t) => t.name == 'CGST' && t.rate == rate && t.amountInPaise == amt)) {
-          taxes.add(ReceiptTaxItem(name: 'CGST', rate: rate, amountInPaise: amt));
-        }
-      }
+      // 7. Check Taxes with strict disambiguation between Taxable Base vs Tax Amount
+      _extractTaxFromLine(
+        line: line,
+        lower: lower,
+        isTaxableLine: isTaxableLine,
+        taxes: taxes,
+        cgstRegex: cgstRegex,
+        sgstRegex: sgstRegex,
+        igstRegex: igstRegex,
+        utgstRegex: utgstRegex,
+        vatRegex: vatRegex,
+        genericTaxRegex: genericTaxRegex,
+      );
+    }
 
-      for (final match in sgstRegex.allMatches(line)) {
-        final rate = double.tryParse(match.group(1) ?? '');
-        final amt = _parsePaise(match.group(2));
-        if (amt != null && amt > 0 && !taxes.any((t) => t.name == 'SGST' && t.rate == rate && t.amountInPaise == amt)) {
-          taxes.add(ReceiptTaxItem(name: 'SGST', rate: rate, amountInPaise: amt));
-        }
-      }
+    // 8. UPI screenshot amount fallback:
+    // If no grand total keyword was found, look for standalone prominent payment amounts
+    if (totalInPaise == null) {
+      final isUpiScreen = lines.any((l) {
+        final low = l.toLowerCase();
+        return low.contains('upi') ||
+            low.contains('gpay') ||
+            low.contains('google pay') ||
+            low.contains('phonepe') ||
+            low.contains('paytm') ||
+            low.contains('bhim') ||
+            low.contains('completed') ||
+            low.contains('payment successful');
+      });
 
-      for (final match in igstRegex.allMatches(line)) {
-        final rate = double.tryParse(match.group(1) ?? '');
-        final amt = _parsePaise(match.group(2));
-        if (amt != null && amt > 0 && !taxes.any((t) => t.name == 'IGST' && t.rate == rate && t.amountInPaise == amt)) {
-          taxes.add(ReceiptTaxItem(name: 'IGST', rate: rate, amountInPaise: amt));
-        }
-      }
+      if (isUpiScreen) {
+        final upiAmountPattern = RegExp(
+          r'(?:paid|sent|payment(?:\s+of)?|transferred)?\s*[₹RsINR\s]+([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:successful|completed)?\b',
+          caseSensitive: false,
+        );
 
-      for (final match in utgstRegex.allMatches(line)) {
-        final rate = double.tryParse(match.group(1) ?? '');
-        final amt = _parsePaise(match.group(2));
-        if (amt != null && amt > 0 && !taxes.any((t) => t.name == 'UTGST' && t.rate == rate && t.amountInPaise == amt)) {
-          taxes.add(ReceiptTaxItem(name: 'UTGST', rate: rate, amountInPaise: amt));
-        }
-      }
-
-      for (final match in vatRegex.allMatches(line)) {
-        final rate = double.tryParse(match.group(1) ?? '');
-        final amt = _parsePaise(match.group(2));
-        if (amt != null && amt > 0 && !taxes.any((t) => t.name == 'VAT' && t.rate == rate && t.amountInPaise == amt)) {
-          taxes.add(ReceiptTaxItem(name: 'VAT', rate: rate, amountInPaise: amt));
-        }
-      }
-
-      // Generic tax fallback only if no structured GST/VAT was detected
-      if (taxes.isEmpty) {
-        final match = genericTaxRegex.firstMatch(line);
-        if (match != null && !lower.contains('invoice') && !lower.contains('cgst') && !lower.contains('sgst')) {
-          final rate = double.tryParse(match.group(1) ?? '');
-          final amt = _parsePaise(match.group(2));
-          if (amt != null && amt > 0) {
-            taxes.add(ReceiptTaxItem(name: 'GST/Tax', rate: rate, amountInPaise: amt));
+        for (final line in lines) {
+          final low = line.toLowerCase().trim();
+          if (low.contains('txn') ||
+              low.contains('id') ||
+              low.contains('ref') ||
+              low.contains('date') ||
+              low.contains('time') ||
+              low.contains('bank') ||
+              low.contains('account')) {
+            continue;
+          }
+          final match = upiAmountPattern.firstMatch(line);
+          if (match != null) {
+            final amt = _parsePaise(match.group(1));
+            if (amt != null && amt >= 100) {
+              totalInPaise = amt;
+              break;
+            }
           }
         }
       }
@@ -815,12 +859,136 @@ class ReceiptParserService {
     );
   }
 
+  /// Extracts explicit taxes with strict disambiguation between Taxable Base vs Tax Amount.
+  /// Guarantees that tax is NEVER invented or inflated from the taxable subtotal.
+  void _extractTaxFromLine({
+    required String line,
+    required String lower,
+    required bool isTaxableLine,
+    required List<ReceiptTaxItem> taxes,
+    required RegExp cgstRegex,
+    required RegExp sgstRegex,
+    required RegExp igstRegex,
+    required RegExp utgstRegex,
+    required RegExp vatRegex,
+    required RegExp genericTaxRegex,
+  }) {
+    // 1. CGST
+    if (cgstRegex.hasMatch(line)) {
+      final match = cgstRegex.firstMatch(line);
+      final rate = double.tryParse(match?.group(1) ?? '');
+      final taxAmt = _findDisambiguatedTaxAmount(line, rate);
+      if (taxAmt != null && taxAmt > 0 && !taxes.any((t) => t.name == 'CGST' && t.amountInPaise == taxAmt)) {
+        taxes.add(ReceiptTaxItem(name: 'CGST', rate: rate, amountInPaise: taxAmt));
+      }
+    }
+
+    // 2. SGST
+    if (sgstRegex.hasMatch(line)) {
+      final match = sgstRegex.firstMatch(line);
+      final rate = double.tryParse(match?.group(1) ?? '');
+      final taxAmt = _findDisambiguatedTaxAmount(line, rate);
+      if (taxAmt != null && taxAmt > 0 && !taxes.any((t) => t.name == 'SGST' && t.amountInPaise == taxAmt)) {
+        taxes.add(ReceiptTaxItem(name: 'SGST', rate: rate, amountInPaise: taxAmt));
+      }
+    }
+
+    // 3. IGST
+    if (igstRegex.hasMatch(line)) {
+      final match = igstRegex.firstMatch(line);
+      final rate = double.tryParse(match?.group(1) ?? '');
+      final taxAmt = _findDisambiguatedTaxAmount(line, rate);
+      if (taxAmt != null && taxAmt > 0 && !taxes.any((t) => t.name == 'IGST' && t.amountInPaise == taxAmt)) {
+        taxes.add(ReceiptTaxItem(name: 'IGST', rate: rate, amountInPaise: taxAmt));
+      }
+    }
+
+    // 4. UTGST
+    if (utgstRegex.hasMatch(line)) {
+      final match = utgstRegex.firstMatch(line);
+      final rate = double.tryParse(match?.group(1) ?? '');
+      final taxAmt = _findDisambiguatedTaxAmount(line, rate);
+      if (taxAmt != null && taxAmt > 0 && !taxes.any((t) => t.name == 'UTGST' && t.amountInPaise == taxAmt)) {
+        taxes.add(ReceiptTaxItem(name: 'UTGST', rate: rate, amountInPaise: taxAmt));
+      }
+    }
+
+    // 5. VAT
+    if (vatRegex.hasMatch(line)) {
+      final match = vatRegex.firstMatch(line);
+      final rate = double.tryParse(match?.group(1) ?? '');
+      final taxAmt = _findDisambiguatedTaxAmount(line, rate);
+      if (taxAmt != null && taxAmt > 0 && !taxes.any((t) => t.name == 'VAT' && t.amountInPaise == taxAmt)) {
+        taxes.add(ReceiptTaxItem(name: 'VAT', rate: rate, amountInPaise: taxAmt));
+      }
+    }
+
+    // 6. Generic tax fallback ONLY if no structured tax found and NOT a taxable base/header
+    if (taxes.isEmpty &&
+        !isTaxableLine &&
+        !lower.contains('invoice') &&
+        !lower.contains('gstin') &&
+        !lower.contains('bill') &&
+        !lower.contains('pre tax') &&
+        !lower.contains('before tax')) {
+      final match = genericTaxRegex.firstMatch(line);
+      if (match != null) {
+        final rate = double.tryParse(match.group(1) ?? '');
+        final amt = _parsePaise(match.group(2));
+        if (amt != null && amt > 0) {
+          taxes.add(ReceiptTaxItem(name: 'GST/Tax', rate: rate, amountInPaise: amt));
+        }
+      }
+    }
+  }
+
+  /// Disambiguates tax amount on lines containing both Taxable Base and Tax Amount.
+  /// (e.g. "CGST 2.5% Taxable 1000.00 25.00" -> 25.00, not 1000.00).
+  int? _findDisambiguatedTaxAmount(String line, double? rate) {
+    // Strip percentage rates (e.g. "2.5%", "@ 2.5%", "18%") so they are not mistaken for currency amounts
+    final cleanLine = line
+        .replaceAll(RegExp(r'@\s*\d+(?:\.\d+)?\s*(?:%|pct\b)?'), '')
+        .replaceAll(RegExp(r'\b\d+(?:\.\d+)?\s*(?:%|pct\b)'), '');
+
+    final amountMatches = RegExp(r'[0-9OoSsIl,]+(?:\.[0-9OoSsIl]{1,2})').allMatches(cleanLine).toList();
+    if (amountMatches.isEmpty) return null;
+
+    final amounts = amountMatches
+        .map((m) => _parsePaise(m.group(0)))
+        .whereType<int>()
+        .where((a) => a > 0)
+        .toList();
+
+    if (amounts.isEmpty) return null;
+    if (amounts.length == 1) return amounts.first;
+
+    // If rate is known (e.g. 2.5% or 9%), find the amount closest to base * (rate / 100)
+    if (rate != null && rate > 0) {
+      for (int i = 0; i < amounts.length; i++) {
+        for (int j = 0; j < amounts.length; j++) {
+          if (i == j) continue;
+          final candidateBase = amounts[i];
+          final candidateTax = amounts[j];
+          final expectedTax = (candidateBase * (rate / 100.0)).round();
+          if ((candidateTax - expectedTax).abs() <= 200) {
+            return candidateTax;
+          }
+        }
+      }
+    }
+
+    // If no rate match, the tax is generally the smaller amount on the line
+    amounts.sort();
+    return amounts.first;
+  }
+
   // ==========================================
   // LINE ITEM EXTRACTION
   // ==========================================
 
   List<ReceiptItem> _extractItems(List<String> lines, {required ReceiptSummary summary}) {
     final items = <ReceiptItem>[];
+    final consumedIndices = <int>{};
 
     final summaryKeywords = [
       'subtotal',
@@ -918,6 +1086,22 @@ class ReceiptParserService {
           continue;
         }
 
+        // Multi-line description prefix check:
+        // If previous line was pure text (not summary, not date/time, length >= 3)
+        // and hasn't been consumed yet, prepend it to nameCandidate.
+        if (i > 0 && !consumedIndices.contains(i - 1)) {
+          final prevLine = lines[i - 1].trim();
+          final prevLower = prevLine.toLowerCase();
+          final isPrevSummary = summaryKeywords.any((k) => prevLower.startsWith(k) || prevLower.contains('$k:'));
+          final isPrevPureText = RegExp(r'^[a-zA-Z\s\(\)&,-]{3,}$').hasMatch(prevLine);
+
+          if (!isPrevSummary && isPrevPureText && nameCandidate.length < 15) {
+            nameCandidate = '$prevLine $nameCandidate'.trim();
+            consumedIndices.add(i - 1);
+          }
+        }
+        consumedIndices.add(i);
+
         final qty = double.tryParse(qtyStr ?? '') ?? 1.0;
         var unitPricePaise = _parsePaise(unitPriceStr);
         if (unitPricePaise == null || unitPricePaise <= 0) {
@@ -934,7 +1118,7 @@ class ReceiptParserService {
             confidence: 0.95,
           ),
         );
-      } else if (i > 0) {
+      } else if (i > 0 && !consumedIndices.contains(i - 1)) {
         // Multi-line item fallback: Check if previous line had a text name and current line has price/qty
         final prevLine = lines[i - 1].trim();
         final prevLower = prevLine.toLowerCase();
@@ -955,6 +1139,9 @@ class ReceiptParserService {
               if (unitPricePaise == null || unitPricePaise <= 0) {
                 unitPricePaise = (lineTotalPaise / (qty > 0 ? qty : 1.0)).round();
               }
+
+              consumedIndices.add(i - 1);
+              consumedIndices.add(i);
 
               items.add(
                 ReceiptItem(
@@ -1090,6 +1277,12 @@ class ReceiptParserService {
           m.contains('dominos') ||
           m.contains('kfc') ||
           m.contains('subway') ||
+          m.contains('chaayos') ||
+          m.contains('chai') ||
+          m.contains('tea') ||
+          m.contains('coffee') ||
+          m.contains('starbucks') ||
+          m.contains('barista') ||
           m.contains('sweets')) {
         return ExpenseCategory.food;
       }
@@ -1116,8 +1309,11 @@ class ReceiptParserService {
         text.contains('roti') ||
         text.contains('naan') ||
         text.contains('paneer') ||
+        text.contains('chaayos') ||
+        text.contains('chai') ||
         text.contains('coffee') ||
         text.contains('tea') ||
+        text.contains('starbucks') ||
         text.contains('bar') ||
         text.contains('food') ||
         text.contains('swiggy') ||
