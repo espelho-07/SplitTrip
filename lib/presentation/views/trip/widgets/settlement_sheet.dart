@@ -1595,113 +1595,124 @@ class _SettlementSheetState extends State<SettlementSheet> {
             ),
 
             // Expanded content: Outgoing & Incoming breakdowns with "View in detail" button
-            if (isExpanded) ...[
-              const Divider(height: 1, thickness: 0.8),
-              Padding(
-                padding: const EdgeInsets.all(14.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (toPay.isEmpty && toReceive.isEmpty) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8.0),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.check_circle_rounded, size: 18, color: AppColors.positiveGreenLight),
-                            const SizedBox(width: 8),
-                            Text(
-                              '${member.displayName} has settled all expenses!',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: isDark ? AppColors.darkTextSecondary : const Color(0xFF334155),
+            AnimatedCrossFade(
+              firstChild: const SizedBox(width: double.infinity, height: 0),
+              secondChild: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Divider(height: 1, thickness: 0.8),
+                  Padding(
+                    padding: const EdgeInsets.all(14.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (toPay.isEmpty && toReceive.isEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8.0),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.check_circle_rounded, size: 18, color: AppColors.positiveGreenLight),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${member.displayName} has settled all expenses!',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDark ? AppColors.darkTextSecondary : const Color(0xFF334155),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+
+                        // SECTION: OWES / TO PAY
+                        if (toPay.isNotEmpty) ...[
+                          Row(
+                            children: [
+                              Container(
+                                width: 3,
+                                height: 13,
+                                decoration: BoxDecoration(
+                                  color: AppColors.negativeRedLight,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
                               ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'OWES / TO PAY (${toPay.length})',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.5,
+                                  color: AppColors.negativeRedLight,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          for (final s in toPay) ...[
+                            _buildMemberSubTransferCard(
+                              context: context,
+                              isDark: isDark,
+                              s: s,
+                              member: member,
+                              isOutgoing: true,
+                              cachedSettlements: cachedSettlements,
                             ),
+                            const SizedBox(height: 8),
                           ],
-                        ),
-                      ),
-                    ],
-
-                    // SECTION: OWES / TO PAY
-                    if (toPay.isNotEmpty) ...[
-                      Row(
-                        children: [
-                          Container(
-                            width: 3,
-                            height: 13,
-                            decoration: BoxDecoration(
-                              color: AppColors.negativeRedLight,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            'OWES / TO PAY (${toPay.length})',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5,
-                              color: AppColors.negativeRedLight,
-                            ),
-                          ),
                         ],
-                      ),
-                      const SizedBox(height: 8),
-                      for (final s in toPay) ...[
-                        _buildMemberSubTransferCard(
-                          context: context,
-                          isDark: isDark,
-                          s: s,
-                          member: member,
-                          isOutgoing: true,
-                          cachedSettlements: cachedSettlements,
-                        ),
-                        const SizedBox(height: 8),
-                      ],
-                    ],
 
-                    // SECTION: WILL RECEIVE / IS OWED
-                    if (toReceive.isNotEmpty) ...[
-                      if (toPay.isNotEmpty) const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Container(
-                            width: 3,
-                            height: 13,
-                            decoration: BoxDecoration(
-                              color: AppColors.positiveGreenLight,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
+                        // SECTION: WILL RECEIVE / IS OWED
+                        if (toReceive.isNotEmpty) ...[
+                          if (toPay.isNotEmpty) const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Container(
+                                width: 3,
+                                height: 13,
+                                decoration: BoxDecoration(
+                                  color: AppColors.positiveGreenLight,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'WILL RECEIVE / IS OWED (${toReceive.length})',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.5,
+                                  color: AppColors.positiveGreenLight,
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 6),
-                          Text(
-                            'WILL RECEIVE / IS OWED (${toReceive.length})',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5,
-                              color: AppColors.positiveGreenLight,
+                          const SizedBox(height: 8),
+                          for (final s in toReceive) ...[
+                            _buildMemberSubTransferCard(
+                              context: context,
+                              isDark: isDark,
+                              s: s,
+                              member: member,
+                              isOutgoing: false,
+                              cachedSettlements: cachedSettlements,
                             ),
-                          ),
+                            const SizedBox(height: 8),
+                          ],
                         ],
-                      ),
-                      const SizedBox(height: 8),
-                      for (final s in toReceive) ...[
-                        _buildMemberSubTransferCard(
-                          context: context,
-                          isDark: isDark,
-                          s: s,
-                          member: member,
-                          isOutgoing: false,
-                          cachedSettlements: cachedSettlements,
-                        ),
-                        const SizedBox(height: 8),
                       ],
-                    ],
-                  ],
-                ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+              crossFadeState: isExpanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+              duration: const Duration(milliseconds: 240),
+              firstCurve: Curves.easeOutCubic,
+              secondCurve: Curves.easeOutCubic,
+              sizeCurve: Curves.easeOutCubic,
+            ),
           ],
         ),
       ),

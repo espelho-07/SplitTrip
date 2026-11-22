@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/services/receipt_scanner_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -715,32 +716,71 @@ class _AddExpenseViewState extends State<AddExpenseView> {
   ) {
     if (_isProcessingReceipt) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(
-              valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF14B8A6)),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              _receiptProcessingStatus.isNotEmpty
-                  ? _receiptProcessingStatus
-                  : 'Processing receipt...',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: isDark ? Colors.white : const Color(0xFF0F172A),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 140,
+                height: 140,
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF141C24) : Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: const Color(0xFF14B8A6).withValues(alpha: 0.4),
+                    width: 1.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF14B8A6).withValues(alpha: 0.15),
+                      blurRadius: 16,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(15),
+                  child: const Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Icon(
+                        Icons.receipt_long_rounded,
+                        size: 56,
+                        color: Color(0xFF14B8A6),
+                      ),
+                      Positioned.fill(
+                        child: KithScannerLaser(
+                          height: 140,
+                          laserColor: Color(0xFF14B8A6),
+                          isScanning: true,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Running 100% on-device OCR for maximum privacy',
-              style: TextStyle(
-                fontSize: 12,
-                color: isDark ? Colors.white60 : Colors.grey[600],
+              const SizedBox(height: 24),
+              Text(
+                _receiptProcessingStatus.isNotEmpty
+                    ? _receiptProcessingStatus
+                    : 'Processing receipt...',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Text(
+                'Running 100% on-device OCR for maximum privacy',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? Colors.white60 : Colors.grey[600],
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -1129,31 +1169,35 @@ class _AddExpenseViewState extends State<AddExpenseView> {
           child: Column(
             children: [
               // Animated / Pulsing Microphone Button
-              GestureDetector(
-                onTap: () => _handleVoiceMicToggle(addVm, trip),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 250),
-                  width: 80,
-                  height: 80,
-                  decoration: BoxDecoration(
-                    color: _isVoiceListening
-                        ? const Color(0xFFE11D48).withValues(alpha: 0.15)
-                        : (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.15),
-                    shape: BoxShape.circle,
-                    border: Border.all(
+              KithPulseGlow(
+                isPulsing: _isVoiceListening,
+                glowColor: const Color(0xFFE11D48),
+                child: GestureDetector(
+                  onTap: () => _handleVoiceMicToggle(addVm, trip),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 250),
+                    width: 80,
+                    height: 80,
+                    decoration: BoxDecoration(
                       color: _isVoiceListening
-                          ? const Color(0xFFE11D48)
-                          : (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary),
-                      width: _isVoiceListening ? 3 : 2,
+                          ? const Color(0xFFE11D48).withValues(alpha: 0.15)
+                          : (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.15),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: _isVoiceListening
+                            ? const Color(0xFFE11D48)
+                            : (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary),
+                        width: _isVoiceListening ? 3 : 2,
+                      ),
                     ),
-                  ),
-                  child: Center(
-                    child: Icon(
-                      _isVoiceListening ? Icons.stop_rounded : Icons.mic_rounded,
-                      size: 40,
-                      color: _isVoiceListening
-                          ? const Color(0xFFE11D48)
-                          : (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary),
+                    child: Center(
+                      child: Icon(
+                        _isVoiceListening ? Icons.stop_rounded : Icons.mic_rounded,
+                        size: 40,
+                        color: _isVoiceListening
+                            ? const Color(0xFFE11D48)
+                            : (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary),
+                      ),
                     ),
                   ),
                 ),
@@ -2561,9 +2605,13 @@ class _AddExpenseViewState extends State<AddExpenseView> {
         ? (addVm.amountInPaise / selectedCount).round()
         : 0;
 
-    return Row(
-      children: [
-        // Tappable Checkbox & Member Identity
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOutCubic,
+      opacity: isChecked ? 1.0 : 0.65,
+      child: Row(
+        children: [
+          // Tappable Checkbox & Member Identity
         Expanded(
           child: InkWell(
             onTap: () {
@@ -2752,8 +2800,9 @@ class _AddExpenseViewState extends State<AddExpenseView> {
             ],
           ),
       ],
-    );
-  }
+    ),
+  );
+}
 
   void _showMemberSplitKeypad(
     BuildContext context,

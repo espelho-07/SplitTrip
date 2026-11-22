@@ -121,6 +121,15 @@ class _SurfaceCardState extends State<SurfaceCard> with SingleTickerProviderStat
     );
 
     if (widget.onTap != null) {
+      if (MediaQuery.maybeOf(context)?.disableAnimations == true) {
+        return GestureDetector(
+          onTap: () {
+            HapticHelper.light();
+            widget.onTap!();
+          },
+          child: card,
+        );
+      }
       return ScaleTransition(
         scale: _scaleAnimation ?? const AlwaysStoppedAnimation<double>(1.0),
         child: GestureDetector(

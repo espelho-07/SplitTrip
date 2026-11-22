@@ -181,10 +181,11 @@ class _KithButtonState extends State<KithButton> {
     );
 
     final effectiveWidth = widget.isFullWidth ? double.infinity : widget.width;
+    final isReducedMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
 
     return AnimatedScale(
-      scale: _isPressed ? 0.97 : 1.0,
-      duration: const Duration(milliseconds: 120),
+      scale: (_isPressed && !isReducedMotion) ? 0.97 : 1.0,
+      duration: isReducedMotion ? Duration.zero : const Duration(milliseconds: 120),
       curve: Curves.easeOutCubic,
       child: SizedBox(
         width: effectiveWidth,
@@ -230,7 +231,7 @@ class _KithButtonState extends State<KithButton> {
 }
 
 /// Standardized, high-end list tile for transactions, categories, debts, and settings.
-class KithListItem extends StatelessWidget {
+class KithListItem extends StatefulWidget {
   final Widget leading;
   final String title;
   final String? subtitle;
@@ -255,11 +256,18 @@ class KithListItem extends StatelessWidget {
   });
 
   @override
+  State<KithListItem> createState() => _KithListItemState();
+}
+
+class _KithListItemState extends State<KithListItem> {
+  bool _isPressed = false;
+
+  @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final tile = Container(
-      padding: contentPadding,
+      padding: widget.contentPadding,
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurfaceCard : AppColors.lightSurfaceCard,
         borderRadius: AppRadius.mdBorder,
@@ -270,7 +278,7 @@ class KithListItem extends StatelessWidget {
       ),
       child: Row(
         children: [
-          leading,
+          widget.leading,
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -278,7 +286,7 @@ class KithListItem extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  title,
+                  widget.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -288,10 +296,10 @@ class KithListItem extends StatelessWidget {
                     letterSpacing: -0.2,
                   ),
                 ),
-                if (subtitle != null) ...[
+                if (widget.subtitle != null) ...[
                   const SizedBox(height: 2),
                   Text(
-                    subtitle!,
+                    widget.subtitle!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -304,25 +312,25 @@ class KithListItem extends StatelessWidget {
               ],
             ),
           ),
-          if (trailingAmount != null) ...[
+          if (widget.trailingAmount != null) ...[
             const SizedBox(width: 10),
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  trailingAmount!,
+                  widget.trailingAmount!,
                   style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w800,
-                    color: trailingAmountColor ?? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
+                    color: widget.trailingAmountColor ?? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
                     letterSpacing: -0.3,
                   ),
                 ),
-                if (trailingSubtext != null) ...[
+                if (widget.trailingSubtext != null) ...[
                   const SizedBox(height: 1),
                   Text(
-                    trailingSubtext!,
+                    widget.trailingSubtext!,
                     style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w500,
@@ -332,24 +340,34 @@ class KithListItem extends StatelessWidget {
                 ],
               ],
             ),
-          ] else if (trailing != null) ...[
+          ] else if (widget.trailing != null) ...[
             const SizedBox(width: 10),
-            trailing!,
+            widget.trailing!,
           ],
         ],
       ),
     );
 
-    if (onTap != null) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: () {
-            HapticHelper.light();
-            onTap!();
-          },
+    if (widget.onTap != null) {
+      final isReducedMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+      return AnimatedScale(
+        scale: (_isPressed && !isReducedMotion) ? 0.985 : 1.0,
+        duration: isReducedMotion ? Duration.zero : const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
+        child: Material(
+          color: Colors.transparent,
           borderRadius: AppRadius.mdBorder,
-          child: tile,
+          child: InkWell(
+            onTapDown: (_) => setState(() => _isPressed = true),
+            onTapUp: (_) {
+              setState(() => _isPressed = false);
+              HapticHelper.light();
+              widget.onTap!();
+            },
+            onTapCancel: () => setState(() => _isPressed = false),
+            borderRadius: AppRadius.mdBorder,
+            child: tile,
+          ),
         ),
       );
     }
@@ -679,9 +697,11 @@ class _KithCardState extends State<KithCard> {
       return cardContent;
     }
 
+    final isReducedMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+
     return AnimatedScale(
-      scale: (_isPressed && widget.enableScale) ? 0.985 : 1.0,
-      duration: const Duration(milliseconds: 120),
+      scale: (_isPressed && widget.enableScale && !isReducedMotion) ? 0.985 : 1.0,
+      duration: isReducedMotion ? Duration.zero : const Duration(milliseconds: 120),
       curve: Curves.easeOutCubic,
       child: GestureDetector(
         onTapDown: (_) => setState(() => _isPressed = true),
@@ -1112,19 +1132,35 @@ class KithBottomSheet extends StatelessWidget {
     EdgeInsetsGeometry padding = AppSpacing.bottomSheetPadding,
     bool isScrollControlled = true,
     Color? backgroundColor,
+    bool isDismissible = true,
+    bool enableDrag = true,
   }) {
     return showModalBottomSheet<T>(
       context: context,
       isScrollControlled: isScrollControlled,
+      isDismissible: isDismissible,
+      enableDrag: enableDrag,
+      useSafeArea: true,
+      sheetAnimationStyle: const AnimationStyle(
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+        duration: Duration(milliseconds: 280),
+        reverseDuration: Duration(milliseconds: 220),
+      ),
       backgroundColor: backgroundColor ?? Colors.transparent,
       elevation: 0,
-      builder: (modalContext) => KithBottomSheet(
-        title: title,
-        subtitle: subtitle,
-        bottomAction: bottomAction,
-        onClose: onClose,
-        padding: padding,
-        child: child,
+      builder: (modalContext) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(modalContext).bottom,
+        ),
+        child: KithBottomSheet(
+          title: title,
+          subtitle: subtitle,
+          bottomAction: bottomAction,
+          onClose: onClose,
+          padding: padding,
+          child: child,
+        ),
       ),
     );
   }
@@ -1771,14 +1807,18 @@ class _CategoryItemWidget extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
-            AnimatedContainer(
+            AnimatedScale(
+              scale: isSelected ? 1.0 : 0.0,
               duration: const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
-              height: 2.0,
-              width: isSelected ? 28.0 : 0.0,
-              decoration: BoxDecoration(
-                color: isSelected ? underlineColor : Colors.transparent,
-                borderRadius: BorderRadius.circular(1),
+              alignment: Alignment.center,
+              child: Container(
+                height: 2.0,
+                width: 28.0,
+                decoration: BoxDecoration(
+                  color: underlineColor,
+                  borderRadius: BorderRadius.circular(1),
+                ),
               ),
             ),
           ],
@@ -1825,10 +1865,11 @@ class _KithCircleButtonState extends State<KithCircleButton> {
         : (widget.backgroundColor ?? (isDark ? AppColors.darkSurfaceCard : Colors.white));
 
     final border = widget.borderColor ?? (isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong);
+    final isReducedMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
 
     return AnimatedScale(
-      scale: _isPressed ? 0.92 : 1.0,
-      duration: const Duration(milliseconds: 120),
+      scale: (_isPressed && !isReducedMotion) ? 0.92 : 1.0,
+      duration: isReducedMotion ? Duration.zero : const Duration(milliseconds: 120),
       curve: Curves.easeOutCubic,
       child: GestureDetector(
         onTapDown: widget.onTap == null ? null : (_) => setState(() => _isPressed = true),

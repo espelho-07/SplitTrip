@@ -43,24 +43,46 @@ class AppRouter {
       transitionDuration: const Duration(milliseconds: 240),
       reverseTransitionDuration: const Duration(milliseconds: 200),
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        final curvedAnimation = CurvedAnimation(
+        if (MediaQuery.maybeOf(context)?.disableAnimations == true) {
+          return child;
+        }
+
+        final primaryCurved = CurvedAnimation(
           parent: animation,
           curve: Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
         );
+
+        final secondaryCurved = CurvedAnimation(
+          parent: secondaryAnimation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+
+        // Subtly push back and dim outgoing screen when a new screen is layered on top
+        Widget transitionChild = child;
+        if (!isModal) {
+          transitionChild = ScaleTransition(
+            scale: Tween<double>(begin: 1.0, end: 0.97).animate(secondaryCurved),
+            child: FadeTransition(
+              opacity: Tween<double>(begin: 1.0, end: 0.88).animate(secondaryCurved),
+              child: child,
+            ),
+          );
+        }
 
         if (isModal) {
           return SlideTransition(
             position: Tween<Offset>(
               begin: const Offset(0.0, 0.08),
               end: Offset.zero,
-            ).animate(curvedAnimation),
+            ).animate(primaryCurved),
             child: FadeTransition(
               opacity: CurvedAnimation(
                 parent: animation,
                 curve: const Interval(0.0, 0.8, curve: Curves.easeOut),
               ),
-              child: child,
+              child: transitionChild,
             ),
           );
         }
@@ -69,13 +91,13 @@ class AppRouter {
           position: Tween<Offset>(
             begin: const Offset(0.04, 0.0),
             end: Offset.zero,
-          ).animate(curvedAnimation),
+          ).animate(primaryCurved),
           child: FadeTransition(
             opacity: CurvedAnimation(
               parent: animation,
               curve: const Interval(0.0, 0.8, curve: Curves.easeOut),
             ),
-            child: child,
+            child: transitionChild,
           ),
         );
       },
@@ -103,11 +125,17 @@ class AppRouter {
     routes: [
       GoRoute(
         path: '/',
-        builder: (context, state) => const SplashView(),
+        pageBuilder: (context, state) => _smoothPage(
+          state: state,
+          child: const SplashView(),
+        ),
       ),
       GoRoute(
         path: '/splash',
-        builder: (context, state) => const SplashView(),
+        pageBuilder: (context, state) => _smoothPage(
+          state: state,
+          child: const SplashView(),
+        ),
       ),
       GoRoute(
         path: '/update-required',

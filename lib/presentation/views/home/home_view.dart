@@ -419,9 +419,14 @@ class _HomeViewState extends State<HomeView> {
             Expanded(
               child: Stack(
                 children: [
-                  IndexedStack(
-                    index: activeIndex,
-                    children: pages,
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    child: KeyedSubtree(
+                      key: ValueKey(activeIndex),
+                      child: pages[activeIndex],
+                    ),
                   ),
                   const Positioned(
                     left: 0,
