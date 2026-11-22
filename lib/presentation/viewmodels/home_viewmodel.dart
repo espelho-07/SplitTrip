@@ -63,6 +63,8 @@ class HomeViewModel extends ChangeNotifier {
         addTripLocally(event.trip, userId);
       } else if (event is TripJoinedEvent) {
         addTripLocally(event.trip, userId);
+      } else if (event is TripUpdatedEvent) {
+        addTripLocally(event.trip, userId);
       }
     });
   }

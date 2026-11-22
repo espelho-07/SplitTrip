@@ -67,13 +67,19 @@ class DashboardTab extends StatelessWidget {
           KithSearchBar(
             title: activeTrip != null ? activeTrip.name : 'Start your search',
             subtitle: activeTrip != null ? 'Expenses · Members · Settlements' : 'Any trip · Any member · Add expense',
-            onTap: () {
+            onTap: () async {
               if (activeTrip != null) {
-                context.push('/trip/${activeTrip.id}');
+                await context.push('/trip/${activeTrip.id}');
               } else if (trips.isNotEmpty) {
-                context.push('/trip/${trips.first.id}');
+                await context.push('/trip/${trips.first.id}');
               } else {
-                context.push('/create-trip');
+                await context.push('/create-trip');
+              }
+              if (context.mounted) {
+                final authVm = context.read<AuthViewModel>();
+                if (authVm.currentUser != null) {
+                  homeVm.refresh(authVm.currentUser!.id);
+                }
               }
             },
           ),
@@ -295,9 +301,15 @@ class DashboardTab extends StatelessWidget {
     return KithCard(
       padding: const EdgeInsets.all(18.0),
       borderRadius: BorderRadius.circular(20),
-      onTap: () {
+      onTap: () async {
         HapticHelper.light();
-        context.push('/trip/${trip.id}');
+        await context.push('/trip/${trip.id}');
+        if (context.mounted) {
+          final authVm = context.read<AuthViewModel>();
+          if (authVm.currentUser != null) {
+            context.read<HomeViewModel>().refresh(authVm.currentUser!.id);
+          }
+        }
       },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -407,9 +419,15 @@ class DashboardTab extends StatelessWidget {
                     icon: Icons.handshake_outlined,
                     variant: KithButtonVariant.primary,
                     height: 40,
-                    onPressed: () {
+                    onPressed: () async {
                       HapticHelper.medium();
-                      context.push('/trip/${trip.id}?tab=1');
+                      await context.push('/trip/${trip.id}?tab=1');
+                      if (context.mounted) {
+                        final authVm = context.read<AuthViewModel>();
+                        if (authVm.currentUser != null) {
+                          context.read<HomeViewModel>().refresh(authVm.currentUser!.id);
+                        }
+                      }
                     },
                   )
                 else
@@ -644,7 +662,13 @@ class DashboardTab extends StatelessWidget {
                 HapticHelper.medium();
                 final scannedCode = await context.push<String>('/qr-scanner');
                 if (scannedCode != null && scannedCode.isNotEmpty && context.mounted) {
-                  context.push('/trip-preview?code=$scannedCode');
+                  final joined = await context.push('/trip-preview?code=$scannedCode');
+                  if (joined == true && context.mounted) {
+                    final authVm = context.read<AuthViewModel>();
+                    if (authVm.currentUser != null) {
+                      homeVm.refresh(authVm.currentUser!.id);
+                    }
+                  }
                 }
               },
             ),
@@ -654,7 +678,7 @@ class DashboardTab extends StatelessWidget {
     );
   }
 
-  void _handleSmartAddExpense(BuildContext context, HomeViewModel homeVm, {int tab = 0}) {
+  void _handleSmartAddExpense(BuildContext context, HomeViewModel homeVm, {int tab = 0}) async {
     HapticHelper.medium();
     final trips = homeVm.trips;
     final activeTrips = trips.where((t) => t.lifecycleState.isActive || t.lifecycleState.isCompleting).toList();
@@ -662,9 +686,15 @@ class DashboardTab extends StatelessWidget {
     if (activeTrips.isEmpty) {
       _showNoActiveTripSheet(context);
     } else if (activeTrips.length == 1) {
-      context.push('/trip/${activeTrips.first.id}/add-expense?tab=$tab');
+      final res = await context.push('/trip/${activeTrips.first.id}/add-expense?tab=$tab');
+      if (res == true && context.mounted) {
+        final authVm = context.read<AuthViewModel>();
+        if (authVm.currentUser != null) {
+          homeVm.refresh(authVm.currentUser!.id);
+        }
+      }
     } else {
-      _showActiveTripPickerSheet(context, activeTrips, tab);
+      _showActiveTripPickerSheet(context, homeVm, activeTrips, tab);
     }
   }
 
@@ -764,6 +794,7 @@ class DashboardTab extends StatelessWidget {
 
   void _showActiveTripPickerSheet(
     BuildContext context,
+    HomeViewModel homeVm,
     List<Trip> trips,
     int tab,
   ) {
@@ -780,9 +811,15 @@ class DashboardTab extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 8.0),
               child: KithCard(
                 padding: const EdgeInsets.all(14.0),
-                onTap: () {
+                onTap: () async {
                   Navigator.pop(context);
-                  context.push('/trip/${trip.id}/add-expense?tab=$tab');
+                  final res = await context.push('/trip/${trip.id}/add-expense?tab=$tab');
+                  if (res == true && context.mounted) {
+                    final authVm = context.read<AuthViewModel>();
+                    if (authVm.currentUser != null) {
+                      homeVm.refresh(authVm.currentUser!.id);
+                    }
+                  }
                 },
                 child: Row(
                   children: [

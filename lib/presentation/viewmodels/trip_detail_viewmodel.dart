@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/events/app_event_bus.dart';
+import '../../core/events/app_events.dart';
 import '../../core/network/realtime_client.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../data/repositories/expense_repository.dart';
@@ -20,6 +22,7 @@ class TripDetailViewModel extends ChangeNotifier {
   final ExpenseRepository expenseRepo;
   final RealtimeClient? realtimeClient;
   final LocalStorageService? storage;
+  final AppEventBus? eventBus;
 
   Trip? _trip;
   List<Expense> _expenses = [];
@@ -39,6 +42,7 @@ class TripDetailViewModel extends ChangeNotifier {
   String? _selectedCategory;
 
   StreamSubscription<RealtimeTripEvent>? _realtimeSubscription;
+  StreamSubscription<AppEvent>? _eventBusSubscription;
   final StreamController<Map<String, dynamic>> _notificationEventController =
       StreamController<Map<String, dynamic>>.broadcast();
 
@@ -49,9 +53,49 @@ class TripDetailViewModel extends ChangeNotifier {
     required this.expenseRepo,
     this.storage,
     this.realtimeClient,
+    this.eventBus,
   }) {
     storage?.addOnClearDataListener(clearData);
     _subscribeToRealtimeEvents();
+    _subscribeToEventBus();
+  }
+
+  void _subscribeToEventBus() {
+    if (eventBus == null) return;
+    _eventBusSubscription = eventBus!.on<AppEvent>().listen((event) {
+      if (_isDisposed || _trip == null) return;
+      final currentUserId = _currentUserId ?? storage?.getSavedUser()?['id'] as String? ?? '';
+
+      bool isMatch = false;
+      if (event is ExpenseCreatedEvent && event.tripId == _trip!.id) {
+        isMatch = true;
+      } else if (event is ExpenseUpdatedEvent && event.tripId == _trip!.id) {
+        isMatch = true;
+      } else if (event is ExpenseDeletedEvent && event.tripId == _trip!.id) {
+        isMatch = true;
+      } else if (event is SettlementRecordedEvent && event.tripId == _trip!.id) {
+        isMatch = true;
+      } else if (event is TripUpdatedEvent && event.trip.id == _trip!.id) {
+        _trip = event.trip;
+        final cachedSettlements = expenseRepo.getCachedSettlements(_trip!.id);
+        _balanceSummary = BalanceEngine.calculateBalances(
+          members: _trip!.members,
+          expenses: _expenses,
+          settlements: cachedSettlements,
+          currentUserId: currentUserId,
+        );
+        if (!_isDisposed) notifyListeners();
+        return;
+      } else if (event is TripJoinedEvent && event.trip.id == _trip!.id) {
+        _trip = event.trip;
+        isMatch = true;
+      }
+
+      if (isMatch) {
+        hydrateLocally(_trip!.id, currentUserId);
+        refresh(currentUserId);
+      }
+    });
   }
 
   void clearData() {
@@ -837,6 +881,7 @@ class TripDetailViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _eventBusSubscription?.cancel();
     stopHeartbeat();
     storage?.removeOnClearDataListener(clearData);
     if (_trip != null) {

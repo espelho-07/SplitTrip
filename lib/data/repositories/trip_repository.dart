@@ -823,6 +823,7 @@ class TripRepository {
       payload,
     );
 
+    eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));
     return updatedTrip;
   }
 
@@ -908,6 +909,7 @@ class TripRepository {
       backgroundApiClient: apiClient,
     );
 
+    eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));
     return updatedTrip;
   }
 
@@ -1148,6 +1150,7 @@ class TripRepository {
           }
         } catch (_) {}
 
+        eventBus?.emit(TripUpdatedEvent(trip: completedTrip));
         return completedTrip;
       }
     } on NetworkException {
@@ -1260,12 +1263,14 @@ class TripRepository {
             translationMap: mergeResult.memberIdMap,
           );
         }
+        eventBus?.emit(TripUpdatedEvent(trip: finalTrip));
         return finalTrip;
       }
     } catch (_) {
       // Offline fallback: already saved and enqueued
     }
 
+    eventBus?.emit(TripUpdatedEvent(trip: localTrip));
     return localTrip;
   }
 
@@ -1333,12 +1338,14 @@ class TripRepository {
             translationMap: mergeResult.memberIdMap,
           );
         }
+        eventBus?.emit(TripUpdatedEvent(trip: finalTrip));
         return finalTrip;
       }
     } catch (_) {
       // Offline fallback
     }
 
+    eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));
     return updatedTrip;
   }
 
@@ -1357,6 +1364,7 @@ class TripRepository {
           trips[idx] = updatedTrip;
           await _saveTripsAndCache(trips.map((t) => t.toJson()).toList());
         }
+        eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));
         return updatedTrip;
       }
     } on NetworkException {
@@ -1379,6 +1387,7 @@ class TripRepository {
 
     trips[index] = updatedTrip;
     await _saveTripsAndCache(trips.map((t) => t.toJson()).toList());
+    eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));
     return updatedTrip;
   }
 
@@ -1454,6 +1463,7 @@ class TripRepository {
           await _saveTripsAndCache(trips.map((t) => t.toJson()).toList());
         }
 
+        eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));
         return updatedTrip;
       }
     } on NetworkException {
@@ -1516,6 +1526,7 @@ class TripRepository {
 
     trips[index] = updatedTrip;
     await _saveTripsAndCache(trips.map((t) => t.toJson()).toList());
+    eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));
     return updatedTrip;
   }
 

@@ -46,6 +46,12 @@ class TripJoinedEvent extends AppEvent {
   TripJoinedEvent({required this.trip});
 }
 
+/// Emitted after an existing trip's metadata or membership is updated locally.
+class TripUpdatedEvent extends AppEvent {
+  final Trip trip;
+  TripUpdatedEvent({required this.trip});
+}
+
 /// Emitted after a settlement is recorded locally.
 class SettlementRecordedEvent extends AppEvent {
   final String tripId;

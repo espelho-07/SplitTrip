@@ -525,6 +525,9 @@ class _TripDetailViewState extends State<TripDetailView> {
           if (updated == true && mounted) {
             await tripDetailVm.refresh(currentUserId);
             if (mounted) {
+              try {
+                context.read<HomeViewModel>().loadTrips(currentUserId);
+              } catch (_) {}
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text('Updated "${expense.title}"')),
               );
@@ -534,6 +537,9 @@ class _TripDetailViewState extends State<TripDetailView> {
         onDelete: () async {
           await tripDetailVm.deleteExpense(expense.id, currentUserId);
           if (mounted) {
+            try {
+              context.read<HomeViewModel>().loadTrips(currentUserId);
+            } catch (_) {}
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(content: Text('Deleted "${expense.title}"')),
             );
@@ -1511,9 +1517,13 @@ class _TripDetailViewState extends State<TripDetailView> {
                   const SizedBox(width: 6),
                   if (isCreator) ...[
                     InkWell(
-                      onTap: () {
+                      onTap: () async {
                         HapticHelper.light();
-                        context.push('/trip/${trip.id}/members/manage');
+                        await context.push('/trip/${trip.id}/members/manage');
+                        if (mounted) {
+                          vm.hydrateLocally(trip.id, currentUserId);
+                          vm.refresh(currentUserId);
+                        }
                       },
                       borderRadius: BorderRadius.circular(8),
                       child: Container(
@@ -2826,6 +2836,11 @@ class _TripDetailViewState extends State<TripDetailView> {
   void _showMemberOptions(BuildContext context, TripMember member, Trip trip) {
     HapticHelper.light();
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tripDetailVm = context.read<TripDetailViewModel>();
+    final homeVm = context.read<HomeViewModel>();
+    final authVm = context.read<AuthViewModel>();
+    final currentUserId = authVm.currentUser?.id ?? '';
+    final expenses = tripDetailVm.expenses;
 
     showModalBottomSheet(
       context: context,
@@ -2888,14 +2903,20 @@ class _TripDetailViewState extends State<TripDetailView> {
                       color: (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Icon(Icons.chat_bubble_outline_rounded, color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary, size: 20),
+                    child: Icon(Icons.pie_chart_outline_rounded, color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary, size: 20),
                   ),
-                  title: const Text('View Person Ledger & Chat', style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('See all lends, borrows & splits with ${member.displayName}', style: const TextStyle(fontSize: 12)),
+                  title: const Text('View Member Spending Breakdown', style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text('See all expense shares & balance for ${member.displayName}', style: const TextStyle(fontSize: 12)),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   onTap: () {
                     Navigator.pop(ctx);
-                    context.push('/person-ledger?name=${Uri.encodeComponent(member.displayName)}&userId=${member.userId}');
+                    MemberSpendBreakdownSheet.show(
+                      context,
+                      trip: trip,
+                      member: member,
+                      expenses: expenses,
+                      currentUserId: currentUserId,
+                    );
                   },
                 ),
                 const SizedBox(height: 8),
@@ -2911,9 +2932,16 @@ class _TripDetailViewState extends State<TripDetailView> {
                   title: Text('Add Expense with ${member.displayName}', style: TextStyle(fontWeight: FontWeight.w700)),
                   subtitle: const Text('Pre-selects 1-on-1 split on this trip', style: TextStyle(fontSize: 12)),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  onTap: () {
+                  onTap: () async {
                     Navigator.pop(ctx);
-                    context.push('/trip/${trip.id}/add-expense?memberId=${member.id}&person=${Uri.encodeComponent(member.displayName)}');
+                    final result = await context.push('/trip/${trip.id}/add-expense?memberId=${member.id}&person=${Uri.encodeComponent(member.displayName)}');
+                    if (result == true && mounted) {
+                      tripDetailVm.hydrateLocally(trip.id, currentUserId);
+                      tripDetailVm.refresh(currentUserId);
+                      try {
+                        homeVm.loadTrips(currentUserId);
+                      } catch (_) {}
+                    }
                   },
                 ),
               ],

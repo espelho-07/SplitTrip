@@ -249,6 +249,7 @@ void main() async {
             expenseRepo: expenseRepo,
             storage: storageService,
             realtimeClient: realtimeClient,
+            eventBus: appEventBus,
           ),
         ),
         ChangeNotifierProvider(create: (_) => CreateTripViewModel(tripRepo: tripRepo)),

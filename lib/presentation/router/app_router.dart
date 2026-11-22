@@ -455,6 +455,9 @@ class AppRouter {
 
       // Direct relative routes (e.g. /trip/trip_123?expenseId=exp_456)
       if (cleanUri.startsWith('/') && !cleanUri.startsWith('//')) {
+        if (cleanUri.startsWith('/person-ledger') || cleanUri.startsWith('/personal/debts') || cleanUri.startsWith('/balances')) {
+          return '/home';
+        }
         return cleanUri;
       }
 
@@ -535,6 +538,12 @@ class AppRouter {
       if (firstSegment == 'auth' || firstSegment == 'onboarding') return '/onboarding';
       if (firstSegment == 'notifications') return '/notifications';
       if (firstSegment == 'settings') return '/settings';
+      if (firstSegment == 'payment-methods') return '/payment-methods';
+      if (firstSegment == 'profile') return '/profile/edit';
+      if (firstSegment == 'privacy-policy') return '/privacy-policy';
+      if (firstSegment == 'language-select') return '/language-select$query';
+      if (firstSegment == 'qr-scanner') return '/qr-scanner';
+      if (firstSegment == 'trip-preview') return '/trip-preview$query';
       if (firstSegment == 'home') return '/home';
 
       return '/home';

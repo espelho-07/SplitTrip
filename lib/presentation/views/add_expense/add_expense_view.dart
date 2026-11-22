@@ -696,13 +696,13 @@ class _AddExpenseViewState extends State<AddExpenseView> {
       _amountController.text = rupees % 1 == 0 ? rupees.toInt().toString() : rupees.toStringAsFixed(2);
     }
     if (confirmedReceipt.receipt.date != null) {
-      setState(() {
-        _selectedDate = confirmedReceipt.receipt.date!;
-      });
+      _selectedDate = confirmedReceipt.receipt.date!;
     }
     if (confirmedReceipt.merchant.address != null && confirmedReceipt.merchant.address!.trim().isNotEmpty) {
       _locationController.text = confirmedReceipt.merchant.address!.trim();
     }
+    setState(() {});
+    addVm.setTab(2);
     HapticHelper.medium();
     KithSuccessToast.show(context, 'Receipt details applied! Choose split & save. ✓');
   }
