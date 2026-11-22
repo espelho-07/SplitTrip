@@ -144,7 +144,7 @@ class KithPulseGlow extends StatefulWidget {
     super.key,
     required this.child,
     this.isPulsing = true,
-    this.glowColor = const Color(0xFFFF5A5F),
+    this.glowColor = const Color(0xFF0F766E),
     this.minScale = 1.0,
     this.maxScale = 1.10,
     this.period = const Duration(milliseconds: 1400),

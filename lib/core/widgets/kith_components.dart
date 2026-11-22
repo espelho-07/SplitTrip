@@ -121,7 +121,7 @@ class _KithButtonState extends State<KithButton> {
           gradient = const LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFFFF5A5F), Color(0xFFE0484E)],
+            colors: [AppColors.emeraldPrimary, AppColors.emeraldDark],
           );
         } else {
           gradient = AppColors.rauschGradient;

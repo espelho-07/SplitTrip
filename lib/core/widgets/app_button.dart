@@ -91,7 +91,7 @@ class _AppButtonState extends State<AppButton> with SingleTickerProviderStateMix
         if (isEnabled) {
           gradient = isDark
               ? const LinearGradient(
-                  colors: [Color(0xFFFF5A5F), Color(0xFFE0484E)],
+                  colors: [AppColors.emeraldPrimary, AppColors.emeraldDark],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 )

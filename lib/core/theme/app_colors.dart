@@ -5,11 +5,19 @@ import 'package:flutter/material.dart';
 class AppColors {
   AppColors._();
 
-  // --- Airbnb Design Spec Tokens (Primary Mobile Inspiration) ---
-  static const Color rauschPrimary = Color(0xFFFF5A5F); // Iconic Rausch Coral-Red
-  static const Color rauschGradientEnd = Color(0xFFFC642D); // Warm Sunset Tangerine
-  static const Color rauschBorder = Color(0xFFE0484E);
-  static const Color rauschHover = Color(0xFFE94B50);
+  // --- Brand Colors (Original Signature Teal-Emerald Palette Restored) ---
+  static const Color emeraldPrimary = Color(0xFF0F766E); // Deep Teal-Emerald (Original Kith Brand)
+  static const Color emeraldLight = Color(0xFF14B8A6);   // Luminous Mint
+  static const Color emeraldDark = Color(0xFF0D534D);    // Deep Forest
+  static const Color emeraldContainer = Color(0xFFCCFBF1); // Soft Emerald Container
+  static const Color emeraldGlow = Color(0x3314B8A6);
+  static const Color emeraldGlowDark = Color(0x4014B8A6);
+
+  // Primary Brand Accent Tokens (Restored to Original Deep Teal-Emerald)
+  static const Color rauschPrimary = emeraldPrimary; // Restored from Coral-Pink back to Deep Teal-Emerald
+  static const Color rauschGradientEnd = emeraldLight; // Restored from Sunset Tangerine back to Mint
+  static const Color rauschBorder = emeraldDark; // Deep Forest #0D534D
+  static const Color rauschHover = Color(0xFF115E59);
   static const Color babuTeal = Color(0xFF00A699); // Babu Confirmation Accent
   static const Color goldStar = Color(0xFFFFB400); // Rating & Star Highlights
 
@@ -38,22 +46,14 @@ class AppColors {
   static const LinearGradient rauschGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [rauschPrimary, rauschGradientEnd],
+    colors: [emeraldPrimary, emeraldLight],
     transform: GradientRotation(95 * 3.141592653589793 / 180),
   );
 
-  // --- Brand Colors (Preserved for compatibility) ---
-  static const Color emeraldPrimary = Color(0xFFFF5A5F); // Unified with Rausch Coral
-  static const Color emeraldLight = Color(0xFF14B8A6);   // Luminous Mint
-  static const Color emeraldDark = Color(0xFF0D534D);    // Deep Forest
-  static const Color emeraldContainer = Color(0xFFFFE8E8); // Soft Coral Container
-  static const Color emeraldGlow = Color(0x33FF5A5F);
-  static const Color emeraldGlowDark = Color(0x40FF5A5F);
-
   static const Color indigoAccent = Color(0xFF6366F1);
-  static const Color tealAccent = Color(0xFF00A699); // Aligned with Babu
-  static const Color amberAccent = Color(0xFFFFB400); // Aligned with Gold Star
-  static const Color roseAccent = Color(0xFFFF5A5F);
+  static const Color tealAccent = Color(0xFF00A699);
+  static const Color amberAccent = Color(0xFFFFB400);
+  static const Color roseAccent = Color(0xFFF43F5E); // Original Rose Accent
   static const Color violetAccent = Color(0xFF8B5CF6);
 
   // --- Semantic Financial Colors ---
