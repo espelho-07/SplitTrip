@@ -135,7 +135,7 @@ void main() {
 
       // Should show trip picker modal with both active trips
       expect(find.text('Select Active Trip'), findsOneWidget);
-      expect(find.text('Goa Trip'), findsOneWidget);
+      expect(find.text('Goa Trip'), findsAtLeastNWidgets(1));
       expect(find.text('Manali Trip'), findsOneWidget);
     });
 

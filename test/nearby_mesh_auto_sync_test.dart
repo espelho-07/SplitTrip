@@ -29,16 +29,16 @@ void main() {
       'currency': 'INR',
       'lifecycleState': 'active',
       'members': [
-        {'id': 'u1', 'displayName': 'Rahul', 'role': 'admin', 'joinedAt': DateTime.now().toIso8601String()},
-        {'id': 'u2', 'displayName': 'Priya', 'role': 'member', 'joinedAt': DateTime.now().toIso8601String()},
-        {'id': 'u3', 'displayName': 'Aditya', 'role': 'member', 'joinedAt': DateTime.now().toIso8601String()},
-        {'id': 'u4', 'displayName': 'Sneha', 'role': 'member', 'joinedAt': DateTime.now().toIso8601String()},
-        {'id': 'u5', 'displayName': 'Vikram', 'role': 'member', 'joinedAt': DateTime.now().toIso8601String()},
-        {'id': 'u6', 'displayName': 'Ananya', 'role': 'member', 'joinedAt': DateTime.now().toIso8601String()},
-        {'id': 'u7', 'displayName': 'Rohan', 'role': 'member', 'joinedAt': DateTime.now().toIso8601String()},
-        {'id': 'u8', 'displayName': 'Tanvi', 'role': 'member', 'joinedAt': DateTime.now().toIso8601String()},
-        {'id': 'u9', 'displayName': 'Kunal', 'role': 'member', 'joinedAt': DateTime.now().toIso8601String()},
-        {'id': 'u10', 'displayName': 'Meera', 'role': 'member', 'joinedAt': DateTime.now().toIso8601String()},
+        {'id': 'u1', 'userId': 'u1', 'displayName': 'Rahul', 'role': 'admin', 'isClaimed': true, 'joinedAt': DateTime.now().toIso8601String()},
+        {'id': 'u2', 'userId': 'u2', 'displayName': 'Priya', 'role': 'member', 'isClaimed': true, 'joinedAt': DateTime.now().toIso8601String()},
+        {'id': 'u3', 'userId': 'u3', 'displayName': 'Aditya', 'role': 'member', 'isClaimed': true, 'joinedAt': DateTime.now().toIso8601String()},
+        {'id': 'u4', 'userId': 'u4', 'displayName': 'Sneha', 'role': 'member', 'isClaimed': true, 'joinedAt': DateTime.now().toIso8601String()},
+        {'id': 'u5', 'userId': 'u5', 'displayName': 'Vikram', 'role': 'member', 'isClaimed': true, 'joinedAt': DateTime.now().toIso8601String()},
+        {'id': 'u6', 'userId': 'u6', 'displayName': 'Ananya', 'role': 'member', 'isClaimed': true, 'joinedAt': DateTime.now().toIso8601String()},
+        {'id': 'u7', 'userId': 'u7', 'displayName': 'Rohan', 'role': 'member', 'isClaimed': true, 'joinedAt': DateTime.now().toIso8601String()},
+        {'id': 'u8', 'userId': 'u8', 'displayName': 'Tanvi', 'role': 'member', 'isClaimed': true, 'joinedAt': DateTime.now().toIso8601String()},
+        {'id': 'u9', 'userId': 'u9', 'displayName': 'Kunal', 'role': 'member', 'isClaimed': true, 'joinedAt': DateTime.now().toIso8601String()},
+        {'id': 'u10', 'userId': 'u10', 'displayName': 'Meera', 'role': 'member', 'isClaimed': true, 'joinedAt': DateTime.now().toIso8601String()},
       ],
       'creatorId': 'u1',
       'createdAt': DateTime.now().toIso8601String(),
@@ -168,15 +168,15 @@ void main() {
       // Verify Radar title, trip name, member count
       expect(find.text('Nearby Trip Friends'), findsOneWidget);
       expect(find.text('Himalayan Trek 2026 • 0 in range'), findsOneWidget);
-      expect(find.text('ELIGIBLE KITH MEMBERS (10)'), findsOneWidget);
+      expect(find.text('ELIGIBLE TRIP FRIENDS (9)'), findsOneWidget);
 
       // Verify members are displayed
-      expect(find.text('Rahul'), findsOneWidget);
       expect(find.text('Priya'), findsOneWidget);
       expect(find.text('Aditya'), findsOneWidget);
+      expect(find.text('Sneha'), findsOneWidget);
 
       // Verify bottom button
-      expect(find.text('No Friends in Range'), findsOneWidget);
+      expect(find.text('Sync Trip with Cloud & Friends'), findsOneWidget);
     });
   });
 }

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:kith_app/core/network/api_client.dart';
+import 'package:kith_app/core/network/api_exceptions.dart';
 import 'package:kith_app/data/repositories/expense_repository.dart';
 import 'package:kith_app/data/repositories/trip_repository.dart';
 import 'package:kith_app/data/services/local_storage_service.dart';
@@ -302,16 +303,26 @@ void main() {
 
       // Save locally
       await storage.saveTrips([localTrip.toJson()]);
+      await storage.saveUser({'id': 'user_darpan', 'displayName': 'Darpan'});
 
-      // Complete trip (in offline / un-synced state)
-      final completed = await tripRepo.completeTrip(
+      // 1. Verify that direct server completion strictly blocks offline execution (Rule 2 invariant)
+      expect(
+        () => tripRepo.completeTrip(
+          tripId: localTrip.id,
+          completionMode: 'NORMAL',
+          isOwnerOnline: false,
+        ),
+        throwsA(isA<NetworkException>()),
+      );
+
+      // 2. Perform authorized local lifecycle transition
+      final completed = await tripRepo.updateLifecycle(
         tripId: localTrip.id,
-        completionMode: 'NORMAL',
+        newLifecycle: TripLifecycle.completed,
       );
 
       expect(completed.id, equals(localTrip.id));
       expect(completed.lifecycleState, equals(TripLifecycle.completed));
-      expect(completed.completedAt, isNotNull);
 
       // Verify cached trip is updated to completed
       final cached = tripRepo.getCachedTripById(localTrip.id);

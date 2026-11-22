@@ -319,6 +319,7 @@ void main() {
         inviteCodeOrId: trip.inviteCode,
         user: rahulUser, // rahulUser.displayName is 'Rahul Sharma'
         claimMemberId: null,
+        autoClaimByName: true,
       );
 
       // Members count remains 2 - NO duplicate member created!
@@ -362,6 +363,7 @@ void main() {
         inviteCodeOrId: trip.inviteCode,
         user: rahulUser,
         claimMemberId: null,
+        autoClaimByName: true,
       );
 
       // The placeholder ID is preserved on joinedTrip

@@ -428,6 +428,7 @@ class TripRepository {
     String? claimMemberId,
     String? claimToken,
     String? p2pTripSecret,
+    bool autoClaimByName = false,
   }) async {
     final cleanCode = inviteCodeOrId.trim().toUpperCase().replaceAll(
       RegExp(r'[\s\-]'),
@@ -503,6 +504,7 @@ class TripRepository {
           user,
           claimMemberId: claimMemberId,
           claimToken: claimToken,
+          autoClaimByName: autoClaimByName,
         );
         final idx = trips.indexWhere((t) => t.id == match.id);
         if (idx != -1) {
@@ -541,6 +543,7 @@ class TripRepository {
           user,
           claimMemberId: claimMemberId,
           claimToken: claimToken,
+          autoClaimByName: autoClaimByName,
         );
         final idx = trips.indexWhere((t) => t.id == match.id);
         if (idx != -1) {
@@ -583,6 +586,7 @@ class TripRepository {
           user,
           claimMemberId: claimMemberId,
           claimToken: claimToken,
+          autoClaimByName: autoClaimByName,
         );
         final idx = trips.indexWhere((t) => t.id == match.id);
         if (idx != -1) {
@@ -618,6 +622,7 @@ class TripRepository {
           user,
           claimMemberId: claimMemberId,
           claimToken: claimToken,
+          autoClaimByName: autoClaimByName,
         );
         final idx = trips.indexWhere((t) => t.id == match.id);
         if (idx != -1) {
@@ -649,12 +654,14 @@ class TripRepository {
     GuestUser user, {
     String? claimMemberId,
     String? claimToken,
+    bool autoClaimByName = false,
   }) {
     return processLocalParticipantClaim(
       match,
       user,
       claimMemberId: claimMemberId,
       claimToken: claimToken,
+      autoClaimByName: autoClaimByName,
     );
   }
 
@@ -663,6 +670,7 @@ class TripRepository {
     GuestUser user, {
     String? claimMemberId,
     String? claimToken,
+    bool autoClaimByName = false,
   }) {
     // 1. Idempotency Check: if this user is already a member of this trip
     final existingUserMember = match.members.where((m) => m.userId == user.id).firstOrNull;
@@ -730,37 +738,38 @@ class TripRepository {
       );
     }
 
-    // 3. Auto-claim matching unclaimed virtual placeholder by display name
-    // When no claimMemberId is specified, check if there is an unclaimed virtual placeholder
-    // matching user.displayName (case-insensitive) to prevent duplicate member creation and
-    // preserve existing expense splits and balance history.
-    final userTrimmedName = user.displayName.trim().toLowerCase();
-    if (userTrimmedName.isNotEmpty) {
-      final candidateVirtualIndex = updatedMembers.indexWhere((m) =>
-          m.isUnclaimed &&
-          m.displayName.trim().isNotEmpty &&
-          m.displayName.trim().toLowerCase() == userTrimmedName);
+    // 3. Auto-claim matching unclaimed virtual placeholder by display name (optional, disabled by default)
+    // When autoClaimByName is enabled and no claimMemberId is specified, check if there is an
+    // unclaimed virtual placeholder matching user.displayName (case-insensitive).
+    if (autoClaimByName) {
+      final userTrimmedName = user.displayName.trim().toLowerCase();
+      if (userTrimmedName.isNotEmpty) {
+        final candidateVirtualIndex = updatedMembers.indexWhere((m) =>
+            m.isUnclaimed &&
+            m.displayName.trim().isNotEmpty &&
+            m.displayName.trim().toLowerCase() == userTrimmedName);
 
-      if (candidateVirtualIndex != -1) {
-        final targetMember = updatedMembers[candidateVirtualIndex];
-        updatedMembers[candidateVirtualIndex] = targetMember.copyWith(
-          userId: user.id,
-          displayName: user.displayName.trim().isNotEmpty
-              ? user.displayName.trim()
-              : targetMember.displayName,
-          avatarUrl: user.avatarUrl ?? targetMember.avatarUrl,
-          isVirtualMember: false,
-          isClaimed: true,
-          status: 'claimed',
-          role: 'member',
-          joinedAt: DateTime.now(),
-          upiId: user.upiId ?? targetMember.upiId,
-        );
+        if (candidateVirtualIndex != -1) {
+          final targetMember = updatedMembers[candidateVirtualIndex];
+          updatedMembers[candidateVirtualIndex] = targetMember.copyWith(
+            userId: user.id,
+            displayName: user.displayName.trim().isNotEmpty
+                ? user.displayName.trim()
+                : targetMember.displayName,
+            avatarUrl: user.avatarUrl ?? targetMember.avatarUrl,
+            isVirtualMember: false,
+            isClaimed: true,
+            status: 'claimed',
+            role: 'member',
+            joinedAt: DateTime.now(),
+            upiId: user.upiId ?? targetMember.upiId,
+          );
 
-        return match.copyWith(
-          members: updatedMembers,
-          updatedAt: DateTime.now(),
-        );
+          return match.copyWith(
+            members: updatedMembers,
+            updatedAt: DateTime.now(),
+          );
+        }
       }
     }
 

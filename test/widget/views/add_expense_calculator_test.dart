@@ -64,13 +64,21 @@ void main() {
     tripRepo = TripRepository(storage: storage, syncService: syncService, apiClient: apiClient);
     expenseRepo = ExpenseRepository(storage: storage, syncService: syncService, apiClient: apiClient);
     homeVm = HomeViewModel(tripRepo: tripRepo, expenseRepo: expenseRepo);
-    tripDetailVm = TripDetailViewModel(tripRepo: tripRepo, expenseRepo: expenseRepo);
+    tripDetailVm = TripDetailViewModel(
+      tripRepo: tripRepo,
+      expenseRepo: expenseRepo,
+      enablePeriodicHeartbeat: false,
+    );
     addVm = AddExpenseViewModel(expenseRepo: expenseRepo);
     widgetService = KithWidgetService(storage: storage);
     currencyVm = CurrencyViewModel(storage: storage);
 
     await authVm.createGuestSession('Darpan Parmar');
     await storage.saveTrips([testTrip.toJson()]);
+  });
+
+  tearDown(() {
+    tripDetailVm.dispose();
   });
 
   Widget createAddExpenseScreen({Expense? existingExpense}) {

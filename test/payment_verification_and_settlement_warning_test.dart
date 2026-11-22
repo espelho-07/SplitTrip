@@ -281,6 +281,10 @@ void main() {
       );
 
       await storage.saveTrips([trip.toJson()]);
+      await storage.saveUser({
+        'id': 'user_1',
+        'displayName': 'Darpan',
+      });
 
       // Add an expense of 1000 paid by Darpan, split equally with Rohan (Rohan owes Darpan 500)
       final expense = Expense(
@@ -341,6 +345,10 @@ void main() {
         lifecycleState: TripLifecycle.active,
       );
       await storage.saveTrips([trip.toJson()]);
+      await storage.saveUser({
+        'id': 'user_1',
+        'displayName': 'Darpan',
+      });
 
       // Step 1: Payer X records settlement of Rs. 300 (marked_paid)
       await expenseRepo.recordSettlement(

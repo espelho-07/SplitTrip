@@ -138,6 +138,7 @@ void main() {
         anonymousToken: 'token',
         createdAt: DateTime.now(),
       );
+      await storage.saveUser(creator.toJson());
 
       final trip = await tripRepo.createTrip(
         name: 'Goa Holiday',
@@ -189,6 +190,7 @@ void main() {
         anonymousToken: 'token',
         createdAt: DateTime.now(),
       );
+      await storage.saveUser(creator.toJson());
 
       final trip = await tripRepo.createTrip(
         name: 'Ladakh Bike Trip',

@@ -222,64 +222,102 @@ class DashboardTab extends StatelessWidget {
             ),
           ],
         ),
-        // Notifications Button (Enforces 48x48dp target)
-        Semantics(
-          button: true,
-          label: 'Notifications',
-          child: Tooltip(
-            message: 'Notifications',
-            child: InkWell(
-              onTap: () {
-                HapticHelper.light();
-                context.push('/notifications');
-              },
-              borderRadius: AppRadius.pillBorder,
-              child: Container(
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1,
-                  border: Border.all(
-                    color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
-                    width: 1,
-                  ),
-                ),
-                child: Builder(
-                  builder: (ctx) {
-                    LocalStorageService? storage;
-                    try {
-                      storage = ctx.watch<LocalStorageService>();
-                    } catch (_) {}
-                    final unreadCount = storage?.getUnreadNotificationCount() ?? 0;
-                    return Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Icon(
-                          Icons.notifications_outlined,
-                          size: 22,
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
-                        ),
-                        if (unreadCount > 0)
-                          Positioned(
-                            top: 8,
-                            right: 10,
-                            child: Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: AppColors.rauschPrimary,
-                              ),
-                            ),
-                          ),
-                      ],
-                    );
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // QR Scanner Button (Adjacent to Notifications)
+            Semantics(
+              button: true,
+              label: 'Scan QR Code',
+              child: Tooltip(
+                message: 'Scan QR Code',
+                child: InkWell(
+                  onTap: () {
+                    HapticHelper.light();
+                    context.push('/qr-scanner');
                   },
+                  borderRadius: AppRadius.pillBorder,
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1,
+                      border: Border.all(
+                        color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+                        width: 1,
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.qr_code_scanner_rounded,
+                      size: 20,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
+            const SizedBox(width: 8),
+            // Notifications Button (Enforces 48x48dp target)
+            Semantics(
+              button: true,
+              label: 'Notifications',
+              child: Tooltip(
+                message: 'Notifications',
+                child: InkWell(
+                  onTap: () {
+                    HapticHelper.light();
+                    context.push('/notifications');
+                  },
+                  borderRadius: AppRadius.pillBorder,
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1,
+                      border: Border.all(
+                        color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+                        width: 1,
+                      ),
+                    ),
+                    child: Builder(
+                      builder: (ctx) {
+                        LocalStorageService? storage;
+                        try {
+                          storage = ctx.watch<LocalStorageService>();
+                        } catch (_) {}
+                        final unreadCount = storage?.getUnreadNotificationCount() ?? 0;
+                        return Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Icon(
+                              Icons.notifications_outlined,
+                              size: 22,
+                              color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+                            ),
+                            if (unreadCount > 0)
+                              Positioned(
+                                top: 8,
+                                right: 10,
+                                child: Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: AppColors.rauschPrimary,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );

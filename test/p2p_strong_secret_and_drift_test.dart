@@ -294,6 +294,9 @@ void main() {
 
       final prefs = await SharedPreferences.getInstance();
 
+      // Clear pre-seeded in-memory flag so fresh migration is executed
+      dbService.rawDb.execute("DELETE FROM migration_metadata WHERE key = 'shared_prefs_migrated_v1';");
+
       // Run migration
       final result = await dbService.migrateFromSharedPreferences(prefs);
       expect(result.isCompleted, isTrue);

@@ -1903,13 +1903,15 @@ class LocalStorageService {
         getSavedUser()?['accountId'] as String?;
     if (databaseService != null) {
       databaseService!.clearAllData(
-        preserveOutbox: false,
-        purgeUserId: activeUserId,
+        preserveOutbox: !isAccountDeletion,
+        purgeUserId: isAccountDeletion ? activeUserId : null,
       );
     }
     await clearUser();
     await clearRecoveryVault();
-    await clearMutationQueue();
+    if (isAccountDeletion) {
+      await clearMutationQueue();
+    }
 
     // Preserve strictly global device & app settings (e.g. theme, language, device ID)
     final preservedKeys = {

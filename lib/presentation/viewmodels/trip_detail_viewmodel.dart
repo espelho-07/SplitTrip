@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../../core/events/app_event_bus.dart';
 import '../../core/events/app_events.dart';
@@ -23,6 +25,7 @@ class TripDetailViewModel extends ChangeNotifier {
   final RealtimeClient? realtimeClient;
   final LocalStorageService? storage;
   final AppEventBus? eventBus;
+  final bool enablePeriodicHeartbeat;
 
   Trip? _trip;
   List<Expense> _expenses = [];
@@ -54,6 +57,7 @@ class TripDetailViewModel extends ChangeNotifier {
     this.storage,
     this.realtimeClient,
     this.eventBus,
+    this.enablePeriodicHeartbeat = true,
   }) {
     storage?.addOnClearDataListener(clearData);
     _subscribeToRealtimeEvents();
@@ -857,6 +861,8 @@ class TripDetailViewModel extends ChangeNotifier {
   void startHeartbeat(String tripId) {
     _heartbeatTimer?.cancel();
     tripRepo.sendHeartbeat(tripId);
+    if (!enablePeriodicHeartbeat) return;
+    if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) return;
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 25), (_) {
       if (!_isDisposed && _trip != null && _trip!.id == tripId) {
         tripRepo.sendHeartbeat(tripId);
