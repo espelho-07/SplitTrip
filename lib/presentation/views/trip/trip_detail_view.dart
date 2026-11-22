@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import '../../../core/design_system/components/liquid_glass_card.dart';
-import '../../../core/design_system/tokens/glass_tokens.dart';
 import '../../../core/services/permission_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
@@ -1462,9 +1460,9 @@ class _TripDetailViewState extends State<TripDetailView> {
 
       children: [
         // Trip Crew Card (Clean, focused, no duplicate trip name)
-        LiquidGlassCard(
+        KithCard(
           padding: const EdgeInsets.all(18),
-          borderRadius: GlassRadii.lgBorder,
+          borderRadius: AppRadius.cardBorder,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

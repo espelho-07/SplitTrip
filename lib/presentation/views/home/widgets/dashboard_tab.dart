@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import '../../../../core/design_system/components/liquid_glass_button.dart';
-import '../../../../core/design_system/components/liquid_glass_card.dart';
-import '../../../../core/design_system/components/liquid_glass_modal_sheet.dart';
-import '../../../../core/design_system/tokens/glass_tokens.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_radius.dart';
+import '../../../../core/theme/app_typography.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/utils/haptic_feedback_helper.dart';
@@ -17,8 +15,8 @@ import '../../../viewmodels/auth_viewmodel.dart';
 import '../../../viewmodels/currency_viewmodel.dart';
 import '../../../viewmodels/home_viewmodel.dart';
 
-/// Pilot Screen: Main Trip Management Dashboard elevated with the Liquid Glass Design System.
-/// Features frosted optical depth, 10th-power chamfered bevels, zero-jitter tabular figures,
+/// Main Trip Management Dashboard elevated with Airbnb design system tokens.
+/// Features clean 12px cards, 8px CTA buttons, zero-jitter tabular figures,
 /// strict 48x48dp interactive touch targets, and responsive light/dark themes.
 class DashboardTab extends StatelessWidget {
   const DashboardTab({super.key});
@@ -205,7 +203,7 @@ class DashboardTab extends StatelessWidget {
               children: [
                 Text(
                   l10n.dashGreeting(displayName),
-                  style: GlassTypography.titleLarge(isDark: isDark),
+                  style: AppTypography.titleLarge(isDark: isDark),
                 ),
                 const SizedBox(width: 6),
                 const Text('👋', style: TextStyle(fontSize: 20)),
@@ -214,7 +212,7 @@ class DashboardTab extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               l10n.dashGreetingSub,
-              style: GlassTypography.bodySmall(isDark: isDark),
+              style: AppTypography.bodySmall(isDark: isDark),
             ),
           ],
         ),
@@ -229,15 +227,15 @@ class DashboardTab extends StatelessWidget {
                 HapticHelper.light();
                 context.push('/notifications');
               },
-              borderRadius: GlassRadii.pillBorder,
+              borderRadius: AppRadius.pillBorder,
               child: Container(
-                constraints: GlassSpacing.touchTargetConstraints,
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: isDark ? GlassColors.darkSurfaceSubtle : GlassColors.lightSurfaceSubtle,
+                  color: isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1,
                   border: Border.all(
-                    color: isDark ? GlassColors.darkBorderSubtle : GlassColors.lightBorderSubtle,
+                    color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                     width: 1,
                   ),
                 ),
@@ -254,7 +252,7 @@ class DashboardTab extends StatelessWidget {
                         Icon(
                           Icons.notifications_outlined,
                           size: 22,
-                          color: isDark ? GlassColors.darkTextPrimary : const Color(0xFF334155),
+                          color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                         ),
                         if (unreadCount > 0)
                           Positioned(
@@ -265,7 +263,7 @@ class DashboardTab extends StatelessWidget {
                               height: 8,
                               decoration: const BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: GlassColors.brandLight,
+                                color: AppColors.rauschPrimary,
                               ),
                             ),
                           ),
@@ -607,7 +605,7 @@ class DashboardTab extends StatelessWidget {
       children: [
         Text(
           l10n.dashQuickActions,
-          style: GlassTypography.titleMedium(isDark: isDark),
+          style: AppTypography.titleMedium(isDark: isDark),
         ),
         const SizedBox(height: 14),
         Row(
@@ -681,10 +679,10 @@ class DashboardTab extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF141A21) : Colors.white,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            color: isDark ? const Color(0xFF141A21) : AppColors.canvas,
+            borderRadius: AppRadius.topSheetBorder,
             border: Border.all(
-              color: isDark ? GlassColors.darkBorderSubtle : GlassColors.lightBorderSubtle,
+              color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
               width: 0.8,
             ),
           ),
@@ -704,13 +702,13 @@ class DashboardTab extends StatelessWidget {
                 width: 64,
                 height: 64,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF14B8A6).withValues(alpha: 0.12),
+                  color: AppColors.rauschPrimary.withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
                   Icons.explore_off_rounded,
                   size: 32,
-                  color: Color(0xFF14B8A6),
+                  color: AppColors.rauschPrimary,
                 ),
               ),
               const SizedBox(height: 16),
@@ -719,7 +717,7 @@ class DashboardTab extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
-                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  color: isDark ? Colors.white : AppColors.inkPrimary,
                 ),
               ),
               const SizedBox(height: 8),
@@ -731,27 +729,27 @@ class DashboardTab extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13.5,
                     height: 1.45,
-                    color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                    color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
                   ),
                 ),
               ),
               const SizedBox(height: 24),
-              LiquidGlassButton(
-                text: 'Create New Trip',
+              KithButton(
+                label: 'Create New Trip',
                 icon: Icons.add_rounded,
                 isFullWidth: true,
-                variant: LiquidGlassButtonVariant.primary,
+                variant: KithButtonVariant.primary,
                 onPressed: () {
                   Navigator.pop(ctx);
                   context.push('/create-trip');
                 },
               ),
               const SizedBox(height: 10),
-              LiquidGlassButton(
-                text: 'Join with Invite Code',
+              KithButton(
+                label: 'Join with Invite Code',
                 icon: Icons.group_add_outlined,
                 isFullWidth: true,
-                variant: LiquidGlassButtonVariant.secondary,
+                variant: KithButtonVariant.secondary,
                 onPressed: () {
                   Navigator.pop(ctx);
                   context.push('/join-trip');
@@ -770,7 +768,7 @@ class DashboardTab extends StatelessWidget {
     int tab,
   ) {
     final l10n = context.l10n;
-    LiquidGlassModalSheet.show(
+    KithBottomSheet.show(
       context: context,
       title: l10n.dashSelectActiveTrip,
       subtitle: l10n.dashSelectTripSub,
@@ -780,7 +778,7 @@ class DashboardTab extends StatelessWidget {
           ...trips.map((trip) {
             return Padding(
               padding: const EdgeInsets.only(bottom: 8.0),
-              child: LiquidGlassCard(
+              child: KithCard(
                 padding: const EdgeInsets.all(14.0),
                 onTap: () {
                   Navigator.pop(context);
@@ -793,7 +791,7 @@ class DashboardTab extends StatelessWidget {
                     Expanded(
                       child: Text(
                         trip.name,
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
                       ),
                     ),
                     const Icon(Icons.arrow_forward_ios_rounded, size: 14),
@@ -819,7 +817,7 @@ class DashboardTab extends StatelessWidget {
       label: label,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: AppRadius.cardBorder,
         child: Container(
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           width: 76,
@@ -830,17 +828,17 @@ class DashboardTab extends StatelessWidget {
                 width: 52,
                 height: 52,
                 decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
-                  borderRadius: BorderRadius.circular(16),
+                  color: isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1,
+                  borderRadius: AppRadius.buttonBorder,
                   border: Border.all(
-                    color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
+                    color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                     width: 0.8,
                   ),
                 ),
                 alignment: Alignment.center,
                 child: Icon(
                   icon,
-                  color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                  color: isDark ? AppColors.rauschPrimary : AppColors.rauschPrimary,
                   size: 24,
                 ),
               ),
@@ -853,7 +851,7 @@ class DashboardTab extends StatelessWidget {
                   fontSize: 11.5,
                   letterSpacing: -0.1,
                   height: 1.15,
-                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                  color: isDark ? AppColors.darkTextSecondary : AppColors.inkPrimary,
                 ),
               ),
             ],

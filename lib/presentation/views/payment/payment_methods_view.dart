@@ -6,6 +6,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/kith_components.dart';
 import '../../../data/services/local_storage_service.dart';
@@ -410,16 +411,16 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
     final l10n = context.l10n;
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+      backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
       appBar: AppBar(
-        title: Text(l10n.paymentMethodsTitle, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+        title: Text(l10n.paymentMethodsTitle, style: AppTypography.titleMedium(isDark: isDark)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.pop(context),
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.add_rounded, color: AppColors.emeraldPrimary),
+            icon: const Icon(Icons.add_rounded, color: AppColors.rauschPrimary),
             tooltip: l10n.paymentAddBtn,
             onPressed: () => _showAddUpiSheet(context, isDark),
           ),
@@ -434,19 +435,12 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
               width: double.infinity,
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF0F1418) : Colors.white,
-                borderRadius: BorderRadius.circular(24),
+                color: isDark ? AppColors.darkSurfaceCard : AppColors.canvas,
+                borderRadius: AppRadius.cardBorder,
                 border: Border.all(
-                  color: isDark ? AppColors.emeraldPrimary.withValues(alpha: 0.3) : AppColors.emeraldPrimary.withValues(alpha: 0.25),
-                  width: 1.5,
+                  color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+                  width: 1.0,
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.emeraldPrimary.withValues(alpha: isDark ? 0.08 : 0.05),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
               ),
               child: Column(
                 children: [
@@ -454,23 +448,19 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                     width: 64,
                     height: 64,
                     decoration: BoxDecoration(
-                      color: AppColors.emeraldPrimary.withValues(alpha: 0.12),
+                      color: AppColors.rauschPrimary.withValues(alpha: 0.12),
                       shape: BoxShape.circle,
                     ),
                     child: const Icon(
                       Icons.account_balance_wallet_outlined,
                       size: 32,
-                      color: AppColors.emeraldPrimary,
+                      color: AppColors.rauschPrimary,
                     ),
                   ),
                   const SizedBox(height: 16),
                   Text(
                     'No Payment Method Added',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: isDark ? Colors.white : const Color(0xFF0F172A),
-                    ),
+                    style: AppTypography.titleMedium(isDark: isDark),
                   ),
                   const SizedBox(height: 8),
                   Text(
@@ -479,22 +469,15 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                     style: TextStyle(
                       fontSize: 13,
                       height: 1.4,
-                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                      color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
                     ),
                   ),
                   const SizedBox(height: 20),
-                  FilledButton.icon(
+                  KithButton(
                     onPressed: () => _showAddUpiSheet(context, isDark),
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text(
-                      'Add Receiving UPI ID',
-                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                    ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.emeraldPrimary,
-                      minimumSize: const Size(double.infinity, 48),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
+                    icon: Icons.add_rounded,
+                    label: 'Add Receiving UPI ID',
+                    isFullWidth: true,
                   ),
                 ],
               ),
@@ -504,14 +487,14 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF141A20) : const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
+                color: isDark ? AppColors.darkSurfaceElevated : AppColors.surface1,
+                borderRadius: AppRadius.cardBorder,
+                border: Border.all(color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.lock_outline_rounded, size: 18, color: AppColors.emeraldPrimary),
+                  const Icon(Icons.lock_outline_rounded, size: 18, color: AppColors.rauschPrimary),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -519,7 +502,7 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                       style: TextStyle(
                         fontSize: 12,
                         height: 1.4,
-                        color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                        color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                       ),
                     ),
                   ),
@@ -531,25 +514,12 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: isDark
-                      ? [const Color(0xFF10171D), const Color(0xFF0C1216)]
-                      : [Colors.white, const Color(0xFFF8FAFC)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(24),
+                color: isDark ? AppColors.darkSurfaceCard : AppColors.canvas,
+                borderRadius: AppRadius.cardBorder,
                 border: Border.all(
-                  color: isDark ? AppColors.emeraldPrimary.withValues(alpha: 0.25) : AppColors.emeraldPrimary.withValues(alpha: 0.35),
-                  width: 1.5,
+                  color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+                  width: 1.0,
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.emeraldPrimary.withValues(alpha: isDark ? 0.1 : 0.08),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
               ),
               child: Column(
                 children: [
@@ -561,17 +531,17 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                           Container(
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              color: AppColors.emeraldPrimary.withValues(alpha: 0.15),
+                              color: AppColors.rauschPrimary.withValues(alpha: 0.12),
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(Icons.qr_code_2_rounded, color: AppColors.emeraldPrimary, size: 20),
+                            child: const Icon(Icons.qr_code_2_rounded, color: AppColors.rauschPrimary, size: 20),
                           ),
                           const SizedBox(width: 10),
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(l10n.paymentReceivingQr, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                              Text(_primaryUpi!.appName, style: TextStyle(fontSize: 12, color: isDark ? Colors.white60 : Colors.black54)),
+                              Text(l10n.paymentReceivingQr, style: AppTypography.titleSmall(isDark: isDark)),
+                              Text(_primaryUpi!.appName, style: TextStyle(fontSize: 12, color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted)),
                             ],
                           ),
                         ],
@@ -579,10 +549,10 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: AppColors.emeraldPrimary.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(20),
+                          color: AppColors.rauschPrimary.withValues(alpha: 0.12),
+                          borderRadius: AppRadius.pillBorder,
                         ),
-                        child: const Text('LIVE UPI', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.emeraldPrimary)),
+                        child: const Text('LIVE UPI', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppColors.rauschPrimary)),
                       ),
                     ],
                   ),
@@ -593,10 +563,8 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 10),
-                      ],
+                      borderRadius: AppRadius.cardBorder,
+                      border: Border.all(color: AppColors.borderSubtle),
                     ),
                     child: QrImageView(
                       data: _dynamicUpiUri,
@@ -614,14 +582,14 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                     style: TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: isDark ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     _primaryUpi!.name,
-                    style: TextStyle(fontSize: 12, color: isDark ? Colors.white60 : Colors.black54),
+                    style: TextStyle(fontSize: 12, color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted),
                   ),
                   const SizedBox(height: 16),
 
@@ -629,13 +597,13 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF080C0E) : const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: isDark ? Colors.white12 : Colors.black12),
+                      color: isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1,
+                      borderRadius: AppRadius.buttonBorder,
+                      border: Border.all(color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle),
                     ),
                     child: Row(
                       children: [
-                        const Text('₹', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.emeraldPrimary)),
+                        const Text('₹', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.rauschPrimary)),
                         const SizedBox(width: 8),
                         Expanded(
                           child: TextField(
@@ -672,7 +640,8 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                       final isSelected = _customAmount == amt.toDouble();
                       return ActionChip(
                         label: Text('₹$amt', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: isSelected ? Colors.white : null)),
-                        backgroundColor: isSelected ? AppColors.emeraldPrimary : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
+                        backgroundColor: isSelected ? AppColors.rauschPrimary : (isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1),
+                        shape: const RoundedRectangleBorder(borderRadius: AppRadius.pillBorder),
                         onPressed: () {
                           HapticHelper.selection();
                           setState(() {
@@ -695,7 +664,8 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                           icon: const Icon(Icons.copy_rounded, size: 16),
                           label: Text(l10n.paymentCopyId),
                           style: OutlinedButton.styleFrom(
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            shape: const RoundedRectangleBorder(borderRadius: AppRadius.buttonBorder),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
                           ),
                         ),
                       ),
@@ -706,8 +676,9 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                           icon: const Icon(Icons.share_rounded, size: 16),
                           label: Text(l10n.paymentShareLink),
                           style: FilledButton.styleFrom(
-                            backgroundColor: AppColors.emeraldPrimary,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            backgroundColor: AppColors.rauschPrimary,
+                            shape: const RoundedRectangleBorder(borderRadius: AppRadius.buttonBorder),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
                           ),
                         ),
                       ),
@@ -728,18 +699,18 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                   fontSize: 11,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 0.8,
-                  color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                  color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                 ),
               ),
             ),
 
             Material(
-              color: isDark ? const Color(0xFF0F1418) : Colors.white,
+              color: isDark ? AppColors.darkSurfaceCard : AppColors.canvas,
               clipBehavior: Clip.antiAlias,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: AppRadius.cardBorder,
                 side: BorderSide(
-                  color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+                  color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                 ),
               ),
               child: Column(
@@ -759,7 +730,7 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                         Flexible(
                           child: Text(
                             upi.vpa,
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -768,15 +739,15 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
-                              color: AppColors.emeraldPrimary.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(6),
+                              color: AppColors.rauschPrimary.withValues(alpha: 0.12),
+                              borderRadius: AppRadius.buttonBorder,
                             ),
-                            child: Text(l10n.paymentPrimaryBadge, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: AppColors.emeraldPrimary)),
+                            child: Text(l10n.paymentPrimaryBadge, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: AppColors.rauschPrimary)),
                           ),
                         ],
                       ],
                     ),
-                    subtitle: Text(upi.appName, style: const TextStyle(fontSize: 12)),
+                    subtitle: Text(upi.appName, style: TextStyle(fontSize: 12, color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted)),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [

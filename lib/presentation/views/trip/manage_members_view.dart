@@ -4,9 +4,12 @@ import 'package:provider/provider.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/services/kith_contacts_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/kith_components.dart';
 import '../../../core/widgets/member_avatar.dart';
 import '../../../data/repositories/trip_repository.dart';
 import '../../../domain/models/trip.dart';
@@ -41,12 +44,12 @@ class _ManageMembersViewState extends State<ManageMembersView> {
 
     if (trip == null) {
       return Scaffold(
-        backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+        backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
         appBar: AppBar(leading: const BackButton()),
         body: const Center(
           child: CircularProgressIndicator(
             strokeWidth: 2.5,
-            color: Color(0xFF14B8A6),
+            color: AppColors.rauschPrimary,
           ),
         ),
       );
@@ -60,16 +63,16 @@ class _ManageMembersViewState extends State<ManageMembersView> {
 
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+      backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
       appBar: AppBar(
-        title: const Text('Manage Members', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+        title: Text('Manage Members', style: AppTypography.titleMedium(isDark: isDark)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.pop(context),
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.person_add_alt_1_rounded, color: AppColors.emeraldPrimary),
+            icon: const Icon(Icons.person_add_alt_1_rounded, color: AppColors.rauschPrimary),
             tooltip: 'Add Member',
             onPressed: isCreator ? () => _showAddMemberDialog(context, tripDetailVm, currentUserId) : null,
           ),
@@ -82,16 +85,10 @@ class _ManageMembersViewState extends State<ManageMembersView> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: isDark
-                    ? [const Color(0xFF101B1E), const Color(0xFF0F1418)]
-                    : [const Color(0xFFE6F4EA), Colors.white],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(18),
+              color: isDark ? AppColors.darkSurfaceCard : AppColors.surface1,
+              borderRadius: AppRadius.cardBorder,
               border: Border.all(
-                color: isDark ? AppColors.emeraldPrimary.withValues(alpha: 0.3) : AppColors.emeraldPrimary.withValues(alpha: 0.2),
+                color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                 width: 1,
               ),
             ),
@@ -100,10 +97,10 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: AppColors.emeraldPrimary.withValues(alpha: 0.15),
+                    color: AppColors.rauschPrimary.withValues(alpha: 0.12),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.admin_panel_settings_rounded, color: AppColors.emeraldPrimary, size: 22),
+                  child: const Icon(Icons.admin_panel_settings_rounded, color: AppColors.rauschPrimary, size: 22),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -112,11 +109,7 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                     children: [
                       Text(
                         isCreator ? 'Trip Admin Access' : 'Participant View',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
-                        ),
+                        style: AppTypography.titleSmall(isDark: isDark),
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -125,7 +118,7 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                             : '${kithMembers.length} KITH Members • ${virtualMembers.length} Virtual Participants\nOnly the trip creator can manage, rename, or merge participants.',
                         style: TextStyle(
                           fontSize: 12,
-                          color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                          color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                         ),
                       ),
                     ],
@@ -142,20 +135,19 @@ class _ManageMembersViewState extends State<ManageMembersView> {
             Row(
               children: [
                 Expanded(
-                  child: AppButton(
-                    text: 'Add Member',
+                  child: KithButton(
+                    label: 'Add Member',
                     icon: Icons.person_add_rounded,
-                    variant: AppButtonVariant.primary,
                     onPressed: () => _showAddMemberDialog(context, tripDetailVm, currentUserId),
                   ),
                 ),
                 if (trip.members.where((m) => !m.isMerged).length >= 2) ...[
                   const SizedBox(width: 10),
                   Expanded(
-                    child: AppButton(
-                      text: 'Merge Members',
+                    child: KithButton(
+                      label: 'Merge Members',
                       icon: Icons.merge_type_rounded,
-                      variant: AppButtonVariant.outline,
+                      variant: KithButtonVariant.secondary,
                       onPressed: () => MergeMembersSheet.show(context, trip: trip),
                     ),
                   ),
@@ -205,10 +197,10 @@ class _ManageMembersViewState extends State<ManageMembersView> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF161D24) : const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(18),
+              color: isDark ? AppColors.darkSurfaceElevated : AppColors.surface1,
+              borderRadius: AppRadius.cardBorder,
               border: Border.all(
-                color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+                color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                 width: 1,
               ),
             ),
@@ -220,19 +212,15 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                     children: [
                       Text(
                         'Invite via Code',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
-                        ),
+                        style: AppTypography.titleSmall(isDark: isDark),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         'Trip Code: ${trip.inviteCode}',
                         style: const TextStyle(
                           fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.emeraldPrimary,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.rauschPrimary,
                           letterSpacing: 0.5,
                         ),
                       ),
@@ -240,7 +228,7 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.copy_rounded, color: AppColors.emeraldPrimary),
+                  icon: const Icon(Icons.copy_rounded, color: AppColors.rauschPrimary),
                   onPressed: () {
                     HapticHelper.light();
                     Clipboard.setData(ClipboardData(text: trip.inviteCode));
@@ -265,7 +253,7 @@ class _ManageMembersViewState extends State<ManageMembersView> {
         fontSize: 11,
         fontWeight: FontWeight.w800,
         letterSpacing: 1.0,
-        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+        color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
       ),
     );
   }
@@ -274,10 +262,10 @@ class _ManageMembersViewState extends State<ManageMembersView> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418) : Colors.white,
-        borderRadius: BorderRadius.circular(14),
+        color: isDark ? AppColors.darkSurfaceCard : AppColors.canvas,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
-          color: isDark ? const Color(0x14FFFFFF) : const Color(0xFFE2E8F0),
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
         ),
       ),
       child: Center(
@@ -285,7 +273,7 @@ class _ManageMembersViewState extends State<ManageMembersView> {
           text,
           style: TextStyle(
             fontSize: 13,
-            color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+            color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
           ),
         ),
       ),
@@ -306,10 +294,10 @@ class _ManageMembersViewState extends State<ManageMembersView> {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: isDark ? AppColors.darkSurfaceCard : AppColors.canvas,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
-          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
           width: 1,
         ),
       ),
@@ -328,11 +316,7 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                         Flexible(
                           child: Text(
                             member.displayName,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
-                            ),
+                            style: AppTypography.titleSmall(isDark: isDark),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -342,7 +326,7 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
                               color: isDark ? Colors.white12 : Colors.black12,
-                              borderRadius: BorderRadius.circular(6),
+                              borderRadius: AppRadius.buttonBorder,
                             ),
                             child: const Text('You', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
                           ),
@@ -356,7 +340,7 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                           : (member.isCreator ? 'Trip Creator • Verified Account' : 'Joined with KITH account • Sync Active'),
                       style: TextStyle(
                         fontSize: 12,
-                        color: member.isVirtual ? Colors.amber.shade700 : (isDark ? AppColors.darkTextMuted : const Color(0xFF64748B)),
+                        color: member.isVirtual ? const Color(0xFFD97706) : (isDark ? AppColors.darkTextMuted : AppColors.inkMuted),
                       ),
                     ),
                   ],
@@ -366,29 +350,29 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: AppColors.emeraldPrimary.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
+                    color: AppColors.rauschPrimary.withValues(alpha: 0.12),
+                    borderRadius: AppRadius.buttonBorder,
                   ),
                   child: const Text(
                     'Creator',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.emeraldPrimary),
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.rauschPrimary),
                   ),
                 )
               else if (!member.isVirtual)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: AppColors.emeraldPrimary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
+                    color: AppColors.babuTeal.withValues(alpha: 0.12),
+                    borderRadius: AppRadius.buttonBorder,
                   ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.check_circle_rounded, size: 12, color: AppColors.emeraldPrimary),
+                      Icon(Icons.check_circle_rounded, size: 12, color: AppColors.babuTeal),
                       SizedBox(width: 4),
                       Text(
                         'KITH Member',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.emeraldPrimary),
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.babuTeal),
                       ),
                     ],
                   ),
@@ -397,17 +381,17 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
+                    color: AppColors.goldStar.withValues(alpha: 0.15),
+                    borderRadius: AppRadius.buttonBorder,
                   ),
-                  child: Row(
+                  child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.hourglass_top_rounded, size: 12, color: Colors.amber.shade700),
-                      const SizedBox(width: 4),
+                      Icon(Icons.hourglass_top_rounded, size: 12, color: Color(0xFFD97706)),
+                      SizedBox(width: 4),
                       Text(
                         'Virtual',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.amber.shade700),
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFD97706)),
                       ),
                     ],
                   ),
@@ -418,7 +402,7 @@ class _ManageMembersViewState extends State<ManageMembersView> {
           // Admin Actions for this specific member
           if (isCreatorUser && !member.isCreator) ...[
             const SizedBox(height: 10),
-            Divider(height: 1, color: isDark ? Colors.white10 : Colors.black12),
+            Divider(height: 1, color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle),
             const SizedBox(height: 8),
             Wrap(
               spacing: 6,
@@ -433,8 +417,8 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                       minimumSize: Size.zero,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    icon: Icon(Icons.share_outlined, size: 14, color: Colors.amber.shade700),
-                    label: Text('Share', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.amber.shade700)),
+                    icon: const Icon(Icons.share_outlined, size: 14, color: Color(0xFFD97706)),
+                    label: const Text('Share', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFD97706))),
                     onPressed: () {
                       HapticHelper.light();
                       final claimLink = (member.claimToken != null && member.claimToken!.isNotEmpty)
@@ -457,8 +441,8 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                       minimumSize: Size.zero,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    icon: const Icon(Icons.edit_outlined, size: 14, color: AppColors.emeraldPrimary),
-                    label: const Text('Rename', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.emeraldPrimary)),
+                    icon: const Icon(Icons.edit_outlined, size: 14, color: AppColors.rauschPrimary),
+                    label: const Text('Rename', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.rauschPrimary)),
                     onPressed: () => _showRenameDialog(context, member, tripDetailVm, currentUserId),
                   ),
                 ],
@@ -468,8 +452,8 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  icon: const Icon(Icons.merge_type_rounded, size: 14, color: AppColors.indigoAccent),
-                  label: const Text('Merge', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.indigoAccent)),
+                  icon: const Icon(Icons.merge_type_rounded, size: 14, color: AppColors.babuTeal),
+                  label: const Text('Merge', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.babuTeal)),
                   onPressed: () => MergeMembersSheet.show(context, trip: trip, preselectedMemberA: member),
                 ),
                 TextButton.icon(
@@ -478,8 +462,8 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  icon: const Icon(Icons.person_remove_outlined, size: 14, color: AppColors.roseAccent),
-                  label: const Text('Remove', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.roseAccent)),
+                  icon: const Icon(Icons.person_remove_outlined, size: 14, color: AppColors.airbnbNegative),
+                  label: const Text('Remove', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.airbnbNegative)),
                   onPressed: () => _showRemoveConfirmation(context, member, trip, tripDetailVm, currentUserId),
                 ),
               ],
@@ -514,7 +498,7 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                 hintText: 'e.g. Rahul',
                 prefixIcon: const Icon(Icons.person_outline_rounded),
                 suffixIcon: IconButton(
-                  icon: const Icon(Icons.contacts_rounded, color: AppColors.emeraldPrimary),
+                  icon: const Icon(Icons.contacts_rounded, color: AppColors.rauschPrimary),
                   tooltip: 'Pick from contacts',
                   onPressed: () async {
                     HapticHelper.light();

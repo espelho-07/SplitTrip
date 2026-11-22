@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/member_avatar.dart';
 import '../../../data/repositories/trip_repository.dart';
@@ -44,12 +46,12 @@ class _TripMembersViewState extends State<TripMembersView> {
 
     if (trip == null) {
       return Scaffold(
-        backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+        backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
         appBar: AppBar(leading: const BackButton()),
         body: const Center(
           child: CircularProgressIndicator(
             strokeWidth: 2.5,
-            color: Color(0xFF14B8A6),
+            color: AppColors.rauschPrimary,
           ),
         ),
       );
@@ -77,11 +79,11 @@ class _TripMembersViewState extends State<TripMembersView> {
     }
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+      backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           'Trip Participants',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+          style: AppTypography.titleMedium(isDark: isDark),
         ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
@@ -98,7 +100,7 @@ class _TripMembersViewState extends State<TripMembersView> {
               },
             ),
           IconButton(
-            icon: const Icon(Icons.share_outlined, color: AppColors.emeraldPrimary),
+            icon: const Icon(Icons.share_outlined, color: AppColors.rauschPrimary),
             tooltip: 'Share Invite Code',
             onPressed: () => _copyInviteCode(trip.inviteCode),
           ),
@@ -163,10 +165,10 @@ class _TripMembersViewState extends State<TripMembersView> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418) : Colors.white,
-        borderRadius: BorderRadius.circular(20),
+        color: isDark ? AppColors.darkSurfaceCard : AppColors.canvas,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
-          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
           width: 1,
         ),
       ),
@@ -178,12 +180,12 @@ class _TripMembersViewState extends State<TripMembersView> {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: AppColors.emeraldPrimary.withValues(alpha: 0.15),
+                  color: AppColors.rauschPrimary.withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
                   Icons.groups_rounded,
-                  color: AppColors.emeraldPrimary,
+                  color: AppColors.rauschPrimary,
                   size: 22,
                 ),
               ),
@@ -194,22 +196,14 @@ class _TripMembersViewState extends State<TripMembersView> {
                   children: [
                     Text(
                       trip.name,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
-                      ),
+                      style: AppTypography.titleMedium(isDark: isDark),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 2),
                     Text(
                       '$allCount Participants • $kithCount KITH, $virtualCount Virtual',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
-                      ),
+                      style: AppTypography.bodySmall(isDark: isDark),
                     ),
                   ],
                 ),
@@ -227,10 +221,10 @@ class _TripMembersViewState extends State<TripMembersView> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
-                    color: AppColors.emeraldPrimary.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(14),
+                    color: AppColors.babuTeal.withValues(alpha: 0.10),
+                    borderRadius: AppRadius.buttonBorder,
                     border: Border.all(
-                      color: AppColors.emeraldPrimary.withValues(alpha: 0.25),
+                      color: AppColors.babuTeal.withValues(alpha: 0.25),
                       width: 1,
                     ),
                   ),
@@ -238,7 +232,7 @@ class _TripMembersViewState extends State<TripMembersView> {
                     children: [
                       const Icon(
                         Icons.check_circle_rounded,
-                        color: AppColors.emeraldPrimary,
+                        color: AppColors.babuTeal,
                         size: 18,
                       ),
                       const SizedBox(width: 8),
@@ -250,8 +244,8 @@ class _TripMembersViewState extends State<TripMembersView> {
                               '$kithCount KITH',
                               style: const TextStyle(
                                 fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.emeraldPrimary,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.babuTeal,
                               ),
                             ),
                             Text(
@@ -259,7 +253,7 @@ class _TripMembersViewState extends State<TripMembersView> {
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w500,
-                                color: isDark ? Colors.white70 : const Color(0xFF475569),
+                                color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
                               ),
                             ),
                           ],
@@ -276,18 +270,18 @@ class _TripMembersViewState extends State<TripMembersView> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(14),
+                    color: AppColors.goldStar.withValues(alpha: 0.12),
+                    borderRadius: AppRadius.buttonBorder,
                     border: Border.all(
-                      color: Colors.amber.withValues(alpha: 0.28),
+                      color: AppColors.goldStar.withValues(alpha: 0.35),
                       width: 1,
                     ),
                   ),
                   child: Row(
                     children: [
-                      Icon(
+                      const Icon(
                         Icons.hourglass_top_rounded,
-                        color: Colors.amber.shade700,
+                        color: Color(0xFFD97706),
                         size: 18,
                       ),
                       const SizedBox(width: 8),
@@ -297,10 +291,10 @@ class _TripMembersViewState extends State<TripMembersView> {
                           children: [
                             Text(
                               '$virtualCount Virtual',
-                              style: TextStyle(
+                              style: const TextStyle(
                                 fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.amber.shade700,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFD97706),
                               ),
                             ),
                             Text(
@@ -308,7 +302,7 @@ class _TripMembersViewState extends State<TripMembersView> {
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w500,
-                                color: isDark ? Colors.white70 : const Color(0xFF475569),
+                                color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
                               ),
                             ),
                           ],
@@ -329,7 +323,7 @@ class _TripMembersViewState extends State<TripMembersView> {
             style: TextStyle(
               fontSize: 11,
               height: 1.4,
-              color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+              color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
             ),
           ),
         ],
@@ -347,10 +341,10 @@ class _TripMembersViewState extends State<TripMembersView> {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418) : const Color(0xFFF1F5F9),
-        borderRadius: BorderRadius.circular(14),
+        color: isDark ? AppColors.darkSurfaceElevated : AppColors.surface1,
+        borderRadius: AppRadius.pillBorder,
         border: Border.all(
-          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
           width: 1,
         ),
       ),
@@ -384,7 +378,7 @@ class _TripMembersViewState extends State<TripMembersView> {
     final isSelected = _selectedTabIndex == index;
     return Expanded(
       child: InkWell(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: AppRadius.pillBorder,
         onTap: () {
           HapticHelper.selection();
           setState(() => _selectedTabIndex = index);
@@ -394,28 +388,19 @@ class _TripMembersViewState extends State<TripMembersView> {
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
             color: isSelected
-                ? AppColors.emeraldPrimary
+                ? (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary)
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: AppColors.emeraldPrimary.withValues(alpha: 0.3),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
+            borderRadius: AppRadius.pillBorder,
           ),
           child: Center(
             child: Text(
               title,
               style: TextStyle(
                 fontSize: 12,
-                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                 color: isSelected
-                    ? Colors.white
-                    : (isDark ? AppColors.darkTextMuted : const Color(0xFF64748B)),
+                    ? (isDark ? Colors.black : Colors.white)
+                    : (isDark ? AppColors.darkTextMuted : AppColors.inkMuted),
               ),
             ),
           ),
@@ -439,12 +424,12 @@ class _TripMembersViewState extends State<TripMembersView> {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: isDark ? AppColors.darkSurfaceCard : AppColors.canvas,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
           color: isVirtual
-              ? (isDark ? Colors.amber.withValues(alpha: 0.25) : Colors.amber.withValues(alpha: 0.35))
-              : (isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0)),
+              ? (isDark ? AppColors.goldStar.withValues(alpha: 0.3) : AppColors.goldStar.withValues(alpha: 0.45))
+              : (isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle),
           width: 1,
         ),
       ),
@@ -467,11 +452,7 @@ class _TripMembersViewState extends State<TripMembersView> {
                         Flexible(
                           child: Text(
                             member.displayName,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
-                            ),
+                            style: AppTypography.titleSmall(isDark: isDark),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -481,7 +462,7 @@ class _TripMembersViewState extends State<TripMembersView> {
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
                               color: isDark ? Colors.white12 : Colors.black12,
-                              borderRadius: BorderRadius.circular(6),
+                              borderRadius: AppRadius.buttonBorder,
                             ),
                             child: const Text(
                               'You',
@@ -499,8 +480,8 @@ class _TripMembersViewState extends State<TripMembersView> {
                       style: TextStyle(
                         fontSize: 12,
                         color: isVirtual
-                            ? Colors.amber.shade700
-                            : (isDark ? AppColors.darkTextMuted : const Color(0xFF64748B)),
+                            ? const Color(0xFFD97706)
+                            : (isDark ? AppColors.darkTextMuted : AppColors.inkMuted),
                       ),
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -513,15 +494,15 @@ class _TripMembersViewState extends State<TripMembersView> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: AppColors.emeraldPrimary.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
+                    color: AppColors.rauschPrimary.withValues(alpha: 0.12),
+                    borderRadius: AppRadius.buttonBorder,
                   ),
                   child: const Text(
                     'Creator',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.emeraldPrimary,
+                      color: AppColors.rauschPrimary,
                     ),
                   ),
                 )
@@ -529,8 +510,8 @@ class _TripMembersViewState extends State<TripMembersView> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: AppColors.emeraldPrimary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
+                    color: AppColors.babuTeal.withValues(alpha: 0.12),
+                    borderRadius: AppRadius.buttonBorder,
                   ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
@@ -538,7 +519,7 @@ class _TripMembersViewState extends State<TripMembersView> {
                       Icon(
                         Icons.check_circle_rounded,
                         size: 12,
-                        color: AppColors.emeraldPrimary,
+                        color: AppColors.babuTeal,
                       ),
                       SizedBox(width: 4),
                       Text(
@@ -546,7 +527,7 @@ class _TripMembersViewState extends State<TripMembersView> {
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
-                          color: AppColors.emeraldPrimary,
+                          color: AppColors.babuTeal,
                         ),
                       ),
                     ],
@@ -556,24 +537,24 @@ class _TripMembersViewState extends State<TripMembersView> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
+                    color: AppColors.goldStar.withValues(alpha: 0.15),
+                    borderRadius: AppRadius.buttonBorder,
                   ),
-                  child: Row(
+                  child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
                         Icons.hourglass_top_rounded,
                         size: 12,
-                        color: Colors.amber.shade700,
+                        color: Color(0xFFD97706),
                       ),
-                      const SizedBox(width: 4),
+                      SizedBox(width: 4),
                       Text(
                         'Virtual',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
-                          color: Colors.amber.shade700,
+                          color: Color(0xFFD97706),
                         ),
                       ),
                     ],
@@ -587,7 +568,7 @@ class _TripMembersViewState extends State<TripMembersView> {
             const SizedBox(height: 10),
             Divider(
               height: 1,
-              color: isDark ? Colors.white10 : Colors.black12,
+              color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
             ),
             const SizedBox(height: 8),
             Row(
@@ -597,11 +578,11 @@ class _TripMembersViewState extends State<TripMembersView> {
                   'Unclaimed profile',
                   style: TextStyle(
                     fontSize: 11,
-                    color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                    color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                   ),
                 ),
                 InkWell(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.buttonBorder,
                   onTap: () {
                     HapticHelper.light();
                     final claimLink = (member.claimToken != null && member.claimToken!.isNotEmpty)
@@ -621,23 +602,23 @@ class _TripMembersViewState extends State<TripMembersView> {
                       ),
                     );
                   },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
                           Icons.copy_rounded,
                           size: 13,
-                          color: Colors.amber.shade700,
+                          color: Color(0xFFD97706),
                         ),
-                        const SizedBox(width: 4),
+                        SizedBox(width: 4),
                         Text(
                           'Share Invite Code',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color: Colors.amber.shade700,
+                            color: Color(0xFFD97706),
                           ),
                         ),
                       ],
@@ -666,10 +647,10 @@ class _TripMembersViewState extends State<TripMembersView> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: isDark ? AppColors.darkSurfaceCard : AppColors.canvas,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
-          color: isDark ? const Color(0x14FFFFFF) : const Color(0xFFE2E8F0),
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
         ),
       ),
       child: Center(
@@ -678,7 +659,7 @@ class _TripMembersViewState extends State<TripMembersView> {
             Icon(
               _selectedTabIndex == 2 ? Icons.check_circle_outline_rounded : Icons.people_outline_rounded,
               size: 36,
-              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+              color: isDark ? AppColors.darkTextMuted : AppColors.inkDim,
             ),
             const SizedBox(height: 10),
             Text(
@@ -687,7 +668,7 @@ class _TripMembersViewState extends State<TripMembersView> {
               style: TextStyle(
                 fontSize: 13,
                 height: 1.4,
-                color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
               ),
             ),
           ],
@@ -701,10 +682,10 @@ class _TripMembersViewState extends State<TripMembersView> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF161D24) : const Color(0xFFF1F5F9),
-        borderRadius: BorderRadius.circular(18),
+        color: isDark ? AppColors.darkSurfaceElevated : AppColors.surface1,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
-          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
           width: 1,
         ),
       ),
@@ -719,19 +700,15 @@ class _TripMembersViewState extends State<TripMembersView> {
                   children: [
                     Text(
                       'Invite Friends to Join',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
-                      ),
+                      style: AppTypography.titleSmall(isDark: isDark),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       'Share trip code: ${trip.inviteCode}',
                       style: const TextStyle(
                         fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.emeraldPrimary,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.rauschPrimary,
                         letterSpacing: 0.5,
                       ),
                     ),
@@ -739,12 +716,12 @@ class _TripMembersViewState extends State<TripMembersView> {
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.copy_rounded, color: AppColors.emeraldPrimary),
+                icon: const Icon(Icons.copy_rounded, color: AppColors.rauschPrimary),
                 tooltip: 'Copy Code',
                 onPressed: () => _copyInviteCode(trip.inviteCode),
               ),
               IconButton(
-                icon: const Icon(Icons.share_outlined, color: AppColors.emeraldPrimary),
+                icon: const Icon(Icons.share_outlined, color: AppColors.rauschPrimary),
                 tooltip: 'Share Invite Link',
                 onPressed: () => _copyInviteLink(trip.inviteCode),
               ),
@@ -756,7 +733,7 @@ class _TripMembersViewState extends State<TripMembersView> {
             style: TextStyle(
               fontSize: 11,
               height: 1.4,
-              color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+              color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
             ),
           ),
         ],

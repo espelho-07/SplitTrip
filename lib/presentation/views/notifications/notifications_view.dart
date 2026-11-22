@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_radius.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../data/repositories/expense_repository.dart';
 import '../../../data/services/local_storage_service.dart';
@@ -371,7 +373,7 @@ class _NotificationsViewState extends State<NotificationsView> {
     final unreadCount = _notifications.where((n) => !n.isRead).length;
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+      backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -383,15 +385,15 @@ class _NotificationsViewState extends State<NotificationsView> {
           children: [
             Text(
               l10n.notificationsTitle,
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+              style: AppTypography.titleMedium(isDark: isDark),
             ),
             if (unreadCount > 0) ...[
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
-                  color: AppColors.emeraldLight,
-                  borderRadius: BorderRadius.circular(10),
+                  color: AppColors.rauschPrimary,
+                  borderRadius: AppRadius.pillBorder,
                 ),
                 child: Text(
                   '$unreadCount',
@@ -519,9 +521,13 @@ class _NotificationsViewState extends State<NotificationsView> {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
             color: isSelected
-                ? AppColors.emeraldLight
-                : (isDark ? const Color(0xFF141A20) : const Color(0xFFE2E8F0)),
-            borderRadius: BorderRadius.circular(20),
+                ? (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary)
+                : (isDark ? AppColors.darkSurfaceCard : AppColors.surface1),
+            borderRadius: AppRadius.pillBorder,
+            border: Border.all(
+              color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+              width: 1.0,
+            ),
           ),
           alignment: Alignment.center,
           child: Row(
@@ -531,10 +537,10 @@ class _NotificationsViewState extends State<NotificationsView> {
                 label,
                 style: TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                   color: isSelected
-                      ? Colors.white
-                      : (isDark ? AppColors.darkTextSecondary : const Color(0xFF475569)),
+                      ? (isDark ? Colors.black : Colors.white)
+                      : (isDark ? AppColors.darkTextSecondary : AppColors.inkMuted),
                 ),
               ),
               if (count > 0) ...[
@@ -542,15 +548,15 @@ class _NotificationsViewState extends State<NotificationsView> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                   decoration: BoxDecoration(
-                    color: isSelected ? Colors.white : AppColors.emeraldLight,
-                    borderRadius: BorderRadius.circular(10),
+                    color: isSelected ? AppColors.rauschPrimary : AppColors.rauschPrimary.withValues(alpha: 0.15),
+                    borderRadius: AppRadius.pillBorder,
                   ),
                   child: Text(
                     '$count',
                     style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
-                      color: isSelected ? AppColors.emeraldPrimary : Colors.white,
+                      color: isSelected ? Colors.white : AppColors.rauschPrimary,
                     ),
                   ),
                 ),
@@ -662,14 +668,14 @@ class _NotificationsViewState extends State<NotificationsView> {
         padding: const EdgeInsets.all(14.0),
         decoration: BoxDecoration(
           color: isDark
-              ? (item.isRead ? const Color(0xFF0F1418) : const Color(0xFF141D24))
-              : (item.isRead ? Colors.white : const Color(0xFFF0FDF4)),
-          borderRadius: BorderRadius.circular(16),
+              ? (item.isRead ? AppColors.darkSurfaceCard : AppColors.darkSurfaceSubtle)
+              : (item.isRead ? AppColors.canvas : AppColors.surface1),
+          borderRadius: AppRadius.cardBorder,
           border: Border.all(
             color: isDark
-                ? (item.isRead ? AppColors.darkBorderSubtle : AppColors.emeraldLight.withValues(alpha: 0.35))
-                : (item.isRead ? AppColors.lightBorderSubtle : AppColors.emeraldLight.withValues(alpha: 0.45)),
-            width: item.isRead ? 1 : 1.5,
+                ? (item.isRead ? AppColors.darkBorderSubtle : AppColors.rauschPrimary.withValues(alpha: 0.35))
+                : (item.isRead ? AppColors.borderSubtle : AppColors.rauschPrimary.withValues(alpha: 0.45)),
+            width: item.isRead ? 1 : 1.2,
           ),
         ),
         child: Row(
@@ -689,7 +695,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                       height: 18,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: AppColors.emeraldLight,
+                        color: AppColors.rauschPrimary,
                       ),
                     )
                   : Icon(icon, color: iconColor, size: 20),
@@ -708,8 +714,8 @@ class _NotificationsViewState extends State<NotificationsView> {
                           item.title,
                           style: TextStyle(
                             fontSize: 14,
-                            fontWeight: item.isRead ? FontWeight.w600 : FontWeight.w800,
-                            color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                            fontWeight: item.isRead ? FontWeight.w600 : FontWeight.w700,
+                            color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                           ),
                         ),
                       ),
@@ -719,7 +725,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
-                          color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
+                          color: isDark ? AppColors.darkTextMuted : AppColors.inkDim,
                         ),
                       ),
                     ],
@@ -730,7 +736,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                     style: TextStyle(
                       fontSize: 12,
                       height: 1.35,
-                      color: isDark ? AppColors.darkTextSecondary : const Color(0xFF475569),
+                      color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
                     ),
                   ),
                   if (item.tripName != null || item.formattedAmount != null || item.actionLabel != null || isLoadingThis) ...[
@@ -744,10 +750,10 @@ class _NotificationsViewState extends State<NotificationsView> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: isDark ? const Color(0xFF16202A) : const Color(0xFFEEF2F6),
-                              borderRadius: BorderRadius.circular(6),
+                              color: isDark ? const Color(0xFF16202A) : AppColors.surface2,
+                              borderRadius: AppRadius.buttonBorder,
                               border: Border.all(
-                                color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
+                                color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                               ),
                             ),
                             child: Row(
@@ -756,7 +762,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                                 Icon(
                                   Icons.explore_outlined,
                                   size: 11,
-                                  color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                                  color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
@@ -764,7 +770,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
-                                    color: isDark ? AppColors.darkTextSecondary : const Color(0xFF475569),
+                                    color: isDark ? AppColors.darkTextSecondary : AppColors.inkSoft,
                                   ),
                                 ),
                               ],
@@ -775,7 +781,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
                               color: AppColors.positiveGreenLight.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(6),
+                              borderRadius: AppRadius.buttonBorder,
                               border: Border.all(
                                 color: AppColors.positiveGreenLight.withValues(alpha: 0.3),
                               ),
@@ -793,8 +799,8 @@ class _NotificationsViewState extends State<NotificationsView> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
-                              color: AppColors.emeraldLight.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(8),
+                              color: AppColors.rauschPrimary.withValues(alpha: 0.12),
+                              borderRadius: AppRadius.buttonBorder,
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -805,7 +811,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                                     height: 11,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 1.8,
-                                      color: AppColors.emeraldLight,
+                                      color: AppColors.rauschPrimary,
                                     ),
                                   ),
                                   const SizedBox(width: 6),
@@ -814,7 +820,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
-                                      color: AppColors.emeraldLight,
+                                      color: AppColors.rauschPrimary,
                                     ),
                                   ),
                                 ] else ...[
@@ -823,7 +829,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                                     style: const TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
-                                      color: AppColors.emeraldLight,
+                                      color: AppColors.rauschPrimary,
                                     ),
                                   ),
                                 ],
@@ -843,7 +849,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                 height: 8,
                 margin: const EdgeInsets.only(top: 4),
                 decoration: const BoxDecoration(
-                  color: AppColors.emeraldLight,
+                  color: AppColors.rauschPrimary,
                   shape: BoxShape.circle,
                 ),
               ),

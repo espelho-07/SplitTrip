@@ -394,7 +394,12 @@ class _SettlementSheetState extends State<SettlementSheet> {
                     Text(l10n.settlementAmountToClear, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                     Text(
                       formattedAmt,
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: Color(0xFF14B8A6)),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 18,
+                        color: AppColors.rauschPrimary,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ],
                 ),
@@ -420,7 +425,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                         label: Text(l10n.settlementShareMyUpi),
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 13),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          shape: const RoundedRectangleBorder(borderRadius: AppRadius.buttonBorder),
                         ),
                       ),
                     ),
@@ -430,10 +435,10 @@ class _SettlementSheetState extends State<SettlementSheet> {
                     child: ElevatedButton(
                       onPressed: () => Navigator.pop(ctx, true),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF14B8A6),
+                        backgroundColor: AppColors.rauschPrimary,
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        shape: const RoundedRectangleBorder(borderRadius: AppRadius.buttonBorder),
                         elevation: 0,
                       ),
                       child: Text(l10n.settlementYesReceived, style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -1787,7 +1792,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
             children: [
               // "View in detail" button
               InkWell(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.buttonBorder,
                 onTap: () => _showDetailedHisabModal(
                   context: context,
                   isDark: isDark,
@@ -1800,23 +1805,23 @@ class _SettlementSheetState extends State<SettlementSheet> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF14B8A6).withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
+                    color: AppColors.babuTeal.withValues(alpha: 0.12),
+                    borderRadius: AppRadius.buttonBorder,
                     border: Border.all(
-                      color: const Color(0xFF14B8A6).withValues(alpha: 0.3),
+                      color: AppColors.babuTeal.withValues(alpha: 0.3),
                     ),
                   ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.receipt_long_rounded, size: 14, color: Color(0xFF14B8A6)),
+                      Icon(Icons.receipt_long_rounded, size: 14, color: AppColors.babuTeal),
                       SizedBox(width: 5),
                       Text(
                         'View in detail',
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF14B8A6),
+                          color: AppColors.babuTeal,
                         ),
                       ),
                     ],
@@ -1841,9 +1846,9 @@ class _SettlementSheetState extends State<SettlementSheet> {
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                       minimumSize: const Size(0, 32),
-                      backgroundColor: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
-                      foregroundColor: isDark ? Colors.black : Colors.white,
-                      shape: const RoundedRectangleBorder(borderRadius: AppRadius.fullBorder),
+                      backgroundColor: AppColors.rauschPrimary,
+                      foregroundColor: Colors.white,
+                      shape: const RoundedRectangleBorder(borderRadius: AppRadius.buttonBorder),
                     ),
                     icon: isProcessing
                         ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2))
@@ -1869,7 +1874,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                       side: BorderSide(
                         color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
                       ),
-                      shape: const RoundedRectangleBorder(borderRadius: AppRadius.fullBorder),
+                      shape: const RoundedRectangleBorder(borderRadius: AppRadius.buttonBorder),
                     ),
                     icon: const Icon(Icons.check_rounded, size: 13),
                     label: Text(
@@ -2383,23 +2388,23 @@ class _SettlementSheetState extends State<SettlementSheet> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF14B8A6).withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(8),
+                      color: AppColors.babuTeal.withValues(alpha: 0.12),
+                      borderRadius: AppRadius.buttonBorder,
                       border: Border.all(
-                        color: const Color(0xFF14B8A6).withValues(alpha: 0.3),
+                        color: AppColors.babuTeal.withValues(alpha: 0.3),
                       ),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.receipt_long_rounded, size: 14, color: Color(0xFF14B8A6)),
+                        Icon(Icons.receipt_long_rounded, size: 14, color: AppColors.babuTeal),
                         SizedBox(width: 5),
                         Text(
                           'View in detail',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF14B8A6),
+                            color: AppColors.babuTeal,
                           ),
                         ),
                       ],
@@ -2451,7 +2456,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
                         color: (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreenLight).withValues(alpha: 0.15),
-                        borderRadius: AppRadius.fullBorder,
+                        borderRadius: AppRadius.buttonBorder,
                         border: Border.all(
                           color: (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreenLight).withValues(alpha: 0.6),
                         ),
@@ -2482,9 +2487,9 @@ class _SettlementSheetState extends State<SettlementSheet> {
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 14),
-                          backgroundColor: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
-                          foregroundColor: isDark ? Colors.black : Colors.white,
-                          shape: const RoundedRectangleBorder(borderRadius: AppRadius.fullBorder),
+                          backgroundColor: AppColors.rauschPrimary,
+                          foregroundColor: Colors.white,
+                          shape: const RoundedRectangleBorder(borderRadius: AppRadius.buttonBorder),
                           elevation: 0,
                         ),
                         icon: isProcessing

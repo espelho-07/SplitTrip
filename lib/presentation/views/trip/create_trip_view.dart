@@ -380,11 +380,11 @@ class _CreateTripViewState extends State<CreateTripView> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF111820) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: isDark ? const Color(0xFF111820) : AppColors.canvas,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
-          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
-          width: 0.8,
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+          width: 1.0,
         ),
       ),
       child: Column(
@@ -394,9 +394,9 @@ class _CreateTripViewState extends State<CreateTripView> {
             'WHERE ARE YOU GOING?',
             style: TextStyle(
               fontSize: 11,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.7,
-              color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.8,
+              color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
             ),
           ),
           const SizedBox(height: 12),
@@ -413,12 +413,12 @@ class _CreateTripViewState extends State<CreateTripView> {
                   width: 50,
                   height: 50,
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF18222C) : const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(14),
+                    color: isDark ? const Color(0xFF18222C) : AppColors.surface1,
+                    borderRadius: AppRadius.buttonBorder,
                     border: Border.all(
                       color: _showEmojiTray
-                          ? const Color(0xFF14B8A6)
-                          : (isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0)),
+                          ? AppColors.rauschPrimary
+                          : (isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle),
                       width: _showEmojiTray ? 1.5 : 1.0,
                     ),
                   ),
@@ -433,10 +433,10 @@ class _CreateTripViewState extends State<CreateTripView> {
                   height: 50,
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF18222C) : const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(14),
+                    color: isDark ? const Color(0xFF18222C) : AppColors.surface1,
+                    borderRadius: AppRadius.buttonBorder,
                     border: Border.all(
-                      color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+                      color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                       width: 1.0,
                     ),
                   ),
@@ -584,11 +584,11 @@ class _CreateTripViewState extends State<CreateTripView> {
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF111820) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: isDark ? const Color(0xFF111820) : AppColors.canvas,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
-          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
-          width: 0.8,
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+          width: 1.0,
         ),
       ),
       child: Column(
@@ -1005,11 +1005,11 @@ class _CreateTripViewState extends State<CreateTripView> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF111820) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: isDark ? const Color(0xFF111820) : AppColors.canvas,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
-          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
-          width: 0.8,
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+          width: 1.0,
         ),
       ),
       child: Column(
@@ -1022,23 +1022,23 @@ class _CreateTripViewState extends State<CreateTripView> {
                 'ADD FRIENDS (OPTIONAL)',
                 style: TextStyle(
                   fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.7,
-                  color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.8,
+                  color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                 ),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF14B8A6).withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(6),
+                  color: AppColors.rauschPrimary.withValues(alpha: 0.12),
+                  borderRadius: AppRadius.insetBorder,
                 ),
                 child: Text(
                   '${createVm.friendNames.length + 1} crew',
                   style: const TextStyle(
                     fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF14B8A6),
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.rauschPrimary,
                   ),
                 ),
               ),
@@ -1049,7 +1049,7 @@ class _CreateTripViewState extends State<CreateTripView> {
             'You can add friends now or invite them anytime later via QR / link.',
             style: TextStyle(
               fontSize: 12,
-              color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
+              color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
             ),
           ),
           const SizedBox(height: 12),
@@ -1062,10 +1062,10 @@ class _CreateTripViewState extends State<CreateTripView> {
                   height: 46,
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF18222C) : const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(12),
+                    color: isDark ? const Color(0xFF18222C) : AppColors.surface1,
+                    borderRadius: AppRadius.buttonBorder,
                     border: Border.all(
-                      color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+                      color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                       width: 1.0,
                     ),
                   ),
@@ -1079,14 +1079,14 @@ class _CreateTripViewState extends State<CreateTripView> {
                     textCapitalization: TextCapitalization.words,
                     style: TextStyle(
                       fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                      fontWeight: FontWeight.w500,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                     ),
                     decoration: KithInputDecoration.borderless(
                       hintText: "Friend's name...",
                       hintStyle: TextStyle(
                         fontSize: 13,
-                        color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
+                        color: isDark ? AppColors.darkTextMuted : AppColors.inkDim,
                       ),
                     ),
                     onSubmitted: (_) => _addFriend(),
@@ -1100,17 +1100,17 @@ class _CreateTripViewState extends State<CreateTripView> {
                   height: 46,
                   width: 46,
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF18222C) : const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(12),
+                    color: isDark ? const Color(0xFF18222C) : AppColors.surface1,
+                    borderRadius: AppRadius.buttonBorder,
                     border: Border.all(
-                      color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+                      color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                       width: 1.0,
                     ),
                   ),
                   alignment: Alignment.center,
                   child: Icon(
                     Icons.contacts_rounded,
-                    color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                     size: 20,
                   ),
                 ),
@@ -1122,8 +1122,8 @@ class _CreateTripViewState extends State<CreateTripView> {
                   height: 46,
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF14B8A6),
-                    borderRadius: BorderRadius.circular(12),
+                    color: AppColors.rauschPrimary,
+                    borderRadius: AppRadius.buttonBorder,
                   ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,

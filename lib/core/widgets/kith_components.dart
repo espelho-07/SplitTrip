@@ -1101,6 +1101,34 @@ class KithBottomSheet extends StatelessWidget {
     this.padding = AppSpacing.bottomSheetPadding,
   });
 
+  /// Displays the [KithBottomSheet] as an Airbnb-style modal bottom sheet.
+  static Future<T?> show<T>({
+    required BuildContext context,
+    required String title,
+    String? subtitle,
+    required Widget child,
+    Widget? bottomAction,
+    VoidCallback? onClose,
+    EdgeInsetsGeometry padding = AppSpacing.bottomSheetPadding,
+    bool isScrollControlled = true,
+    Color? backgroundColor,
+  }) {
+    return showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: isScrollControlled,
+      backgroundColor: backgroundColor ?? Colors.transparent,
+      elevation: 0,
+      builder: (modalContext) => KithBottomSheet(
+        title: title,
+        subtitle: subtitle,
+        bottomAction: bottomAction,
+        onClose: onClose,
+        padding: padding,
+        child: child,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;

@@ -11,6 +11,7 @@ import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/services/permission_service.dart';
 import '../../../data/services/p2p_sync_service.dart';
 import '../../../core/widgets/kith_brand.dart';
+import '../../../core/widgets/kith_components.dart';
 import '../../../core/widgets/surface_card.dart';
 import '../../../domain/engine/qr_code_parser.dart';
 import '../../viewmodels/auth_viewmodel.dart';
@@ -450,7 +451,7 @@ class _JoinTripViewState extends State<JoinTripView> {
           width: 3,
           height: 14,
           decoration: BoxDecoration(
-            color: AppColors.emeraldLight,
+            color: AppColors.rauschPrimary,
             borderRadius: BorderRadius.circular(2),
           ),
         ),
@@ -461,7 +462,7 @@ class _JoinTripViewState extends State<JoinTripView> {
             fontSize: 11,
             fontWeight: FontWeight.w800,
             letterSpacing: 1.2,
-            color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+            color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
           ),
         ),
       ],
@@ -477,6 +478,7 @@ class _JoinTripViewState extends State<JoinTripView> {
   ) {
     return SurfaceCard(
       padding: const EdgeInsets.all(20.0),
+      borderRadius: AppRadius.cardBorder,
       child: Column(
         children: [
           // 6-Character Interactive Cells Matrix
@@ -498,20 +500,20 @@ class _JoinTripViewState extends State<JoinTripView> {
                   decoration: BoxDecoration(
                     color: isDark
                         ? (isFilled ? const Color(0xFF1E2630) : const Color(0xFF12181E))
-                        : (isFilled ? Colors.white : AppColors.lightSurfaceSubtle),
-                    borderRadius: BorderRadius.circular(12),
+                        : (isFilled ? Colors.white : AppColors.surface1),
+                    borderRadius: AppRadius.buttonBorder,
                     border: Border.all(
                       color: isCurrent
-                          ? AppColors.emeraldLight
+                          ? AppColors.rauschPrimary
                           : (isFilled
-                              ? (isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong)
-                              : (isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle)),
-                      width: isCurrent ? 2.0 : 1.2,
+                              ? (isDark ? AppColors.darkBorderStrong : AppColors.inkPrimary)
+                              : (isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle)),
+                      width: isCurrent ? 2.0 : 1.0,
                     ),
                     boxShadow: isCurrent
                         ? [
                             BoxShadow(
-                              color: AppColors.emeraldLight.withValues(alpha: 0.25),
+                              color: AppColors.rauschPrimary.withValues(alpha: 0.25),
                               blurRadius: 8,
                               offset: const Offset(0, 2),
                             ),
@@ -525,7 +527,7 @@ class _JoinTripViewState extends State<JoinTripView> {
                       fontSize: 24,
                       fontWeight: FontWeight.w800,
                       fontFamily: 'monospace',
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                     ),
                   ),
                 );
@@ -570,23 +572,23 @@ class _JoinTripViewState extends State<JoinTripView> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF161D24) : AppColors.lightSurfaceSubtle,
-                    borderRadius: BorderRadius.circular(20),
+                    color: isDark ? const Color(0xFF161D24) : AppColors.surface1,
+                    borderRadius: AppRadius.pillBorder,
                     border: Border.all(
-                      color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
+                      color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                     ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.content_paste_rounded, size: 14, color: AppColors.emeraldLight),
+                      const Icon(Icons.content_paste_rounded, size: 14, color: AppColors.rauschPrimary),
                       const SizedBox(width: 6),
                       Text(
                         l10n.joinPasteChip,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                          color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                         ),
                       ),
                     ],
@@ -604,23 +606,23 @@ class _JoinTripViewState extends State<JoinTripView> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF161D24) : AppColors.lightSurfaceSubtle,
-                      borderRadius: BorderRadius.circular(20),
+                      color: isDark ? const Color(0xFF161D24) : AppColors.surface1,
+                      borderRadius: AppRadius.pillBorder,
                       border: Border.all(
-                        color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
+                        color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                       ),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.close_rounded, size: 14, color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted),
+                        Icon(Icons.close_rounded, size: 14, color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted),
                         const SizedBox(width: 4),
                         Text(
                           l10n.joinClearChip,
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
-                            color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                            color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                           ),
                         ),
                       ],
@@ -636,18 +638,18 @@ class _JoinTripViewState extends State<JoinTripView> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: AppColors.negativeRedDark.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppColors.negativeRedDark.withValues(alpha: 0.3)),
+                color: AppColors.airbnbNegative.withValues(alpha: 0.12),
+                borderRadius: AppRadius.buttonBorder,
+                border: Border.all(color: AppColors.airbnbNegative.withValues(alpha: 0.3)),
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.error_outline_rounded, size: 16, color: AppColors.negativeRedDark),
+                  const Icon(Icons.error_outline_rounded, size: 16, color: AppColors.airbnbNegative),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       joinVm.errorMessage!,
-                      style: const TextStyle(color: AppColors.negativeRedDark, fontSize: 12, fontWeight: FontWeight.w500),
+                      style: const TextStyle(color: AppColors.airbnbNegative, fontSize: 12, fontWeight: FontWeight.w500),
                     ),
                   ),
                 ],
@@ -657,46 +659,13 @@ class _JoinTripViewState extends State<JoinTripView> {
 
           const SizedBox(height: 20),
 
-          // Primary Glowing Button
-          GestureDetector(
-            onTap: (joinVm.isLoadingPreview || joinVm.isJoining) ? null : () => _handlePreviewOrJoin(),
-            child: Container(
-              height: 52,
-              width: double.infinity,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF14B8A6), Color(0xFF0F766E)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(14),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.emeraldLight.withValues(alpha: 0.35),
-                    blurRadius: 14,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              alignment: Alignment.center,
-              child: (joinVm.isLoadingPreview || joinVm.isJoining)
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2.2, valueColor: AlwaysStoppedAnimation(Colors.white)),
-                    )
-                  : Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          l10n.joinFindTripBtn,
-                          style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(width: 8),
-                        const Icon(Icons.arrow_forward_rounded, size: 18, color: Colors.white),
-                      ],
-                    ),
-            ),
+          // Primary Airbnb Rausch CTA Button
+          KithButton(
+            label: l10n.joinFindTripBtn,
+            icon: Icons.arrow_forward_rounded,
+            isFullWidth: true,
+            isLoading: joinVm.isLoadingPreview || joinVm.isJoining,
+            onPressed: (joinVm.isLoadingPreview || joinVm.isJoining) ? null : () => _handlePreviewOrJoin(),
           ),
         ],
       ),
@@ -707,25 +676,26 @@ class _JoinTripViewState extends State<JoinTripView> {
     return SurfaceCard(
       onTap: _handleOpenQrScanner,
       padding: const EdgeInsets.all(20.0),
+      borderRadius: AppRadius.cardBorder,
       child: Row(
         children: [
           // Holographic Viewfinder Icon Container
           Container(
-            width: 60,
-            height: 60,
+            width: 56,
+            height: 56,
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF161D24) : AppColors.lightSurfaceSubtle,
-              borderRadius: BorderRadius.circular(16),
+              color: isDark ? AppColors.darkSurfaceCard : AppColors.surface1,
+              borderRadius: AppRadius.buttonBorder,
               border: Border.all(
-                color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
-                width: 1.2,
+                color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+                width: 1.0,
               ),
             ),
             alignment: Alignment.center,
             child: const Icon(
               Icons.qr_code_scanner_rounded,
-              size: 32,
-              color: AppColors.emeraldLight,
+              size: 28,
+              color: AppColors.rauschPrimary,
             ),
           ),
           const SizedBox(width: 16),
@@ -738,7 +708,7 @@ class _JoinTripViewState extends State<JoinTripView> {
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -746,7 +716,7 @@ class _JoinTripViewState extends State<JoinTripView> {
                   'Scan a trip invite code instantly via camera',
                   style: TextStyle(
                     fontSize: 12,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
                   ),
                 ),
               ],
@@ -754,7 +724,7 @@ class _JoinTripViewState extends State<JoinTripView> {
           ),
           Icon(
             Icons.chevron_right_rounded,
-            color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+            color: isDark ? AppColors.darkTextMuted : AppColors.inkDim,
           ),
         ],
       ),
