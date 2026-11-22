@@ -27,8 +27,8 @@ class KithSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = color ?? (isDark ? AppColors.darkSurfaceCard : AppColors.lightSurfaceCard);
-    final radius = borderRadius ?? AppRadius.lgBorder;
+    final surfaceColor = color ?? (isDark ? AppColors.darkSurfaceCard : AppColors.canvas);
+    final radius = borderRadius ?? AppRadius.cardBorder;
 
     final content = Container(
       clipBehavior: Clip.antiAlias,
@@ -38,8 +38,8 @@ class KithSurface extends StatelessWidget {
         color: surfaceColor,
         borderRadius: radius,
         border: Border.all(
-          color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
-          width: 0.8,
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+          width: 1.0,
         ),
         boxShadow: [
           BoxShadow(
@@ -109,30 +109,40 @@ class _KithButtonState extends State<KithButton> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    Color bg;
+    Color? bg;
+    Gradient? gradient;
     Color fg;
     BorderSide border = BorderSide.none;
 
     switch (widget.variant) {
       case KithButtonVariant.primary:
-        bg = isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary;
-        fg = isDark ? AppColors.darkBackground : Colors.white;
+        if (isDark) {
+          bg = AppColors.rauschPrimary;
+          gradient = const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFFF5A5F), Color(0xFFE0484E)],
+          );
+        } else {
+          gradient = AppColors.rauschGradient;
+        }
+        fg = Colors.white;
         break;
       case KithButtonVariant.secondary:
-        bg = isDark ? const Color(0xFF1E242B) : const Color(0xFFF1F5F9);
-        fg = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+        bg = isDark ? const Color(0xFF1E242B) : AppColors.surface1;
+        fg = isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary;
         border = BorderSide(
-          color: isDark ? Colors.white.withValues(alpha: 0.12) : Colors.black.withValues(alpha: 0.08),
-          width: 0.8,
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong,
+          width: 1.0,
         );
         break;
       case KithButtonVariant.tertiary:
         bg = Colors.transparent;
-        fg = isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary;
+        fg = isDark ? AppColors.rauschPrimary : AppColors.rauschPrimary;
         break;
       case KithButtonVariant.destructive:
-        bg = isDark ? AppColors.negativeRedDark.withValues(alpha: 0.15) : AppColors.negativeRedLight.withValues(alpha: 0.1);
-        fg = isDark ? AppColors.negativeRedDark : AppColors.negativeRedLight;
+        bg = isDark ? AppColors.negativeRedDark.withValues(alpha: 0.15) : AppColors.airbnbNegative.withValues(alpha: 0.1);
+        fg = isDark ? AppColors.negativeRedDark : AppColors.airbnbNegative;
         break;
     }
 
@@ -161,9 +171,9 @@ class _KithButtonState extends State<KithButton> {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: fg,
-              fontSize: 14.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.2,
+              fontSize: 14.0,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.1,
             ),
           ),
         ),
@@ -173,15 +183,15 @@ class _KithButtonState extends State<KithButton> {
     final effectiveWidth = widget.isFullWidth ? double.infinity : widget.width;
 
     return AnimatedScale(
-      scale: _isPressed ? 0.98 : 1.0,
-      duration: const Duration(milliseconds: 100),
+      scale: _isPressed ? 0.97 : 1.0,
+      duration: const Duration(milliseconds: 120),
       curve: Curves.easeOutCubic,
       child: SizedBox(
         width: effectiveWidth,
         height: widget.height,
         child: Material(
-          color: bg,
-          borderRadius: AppRadius.mdBorder,
+          color: Colors.transparent,
+          borderRadius: AppRadius.buttonBorder,
           child: InkWell(
             onTapDown: (widget.isLoading || widget.onPressed == null) ? null : (_) => setState(() => _isPressed = true),
             onTapUp: (widget.isLoading || widget.onPressed == null)
@@ -192,14 +202,24 @@ class _KithButtonState extends State<KithButton> {
                     widget.onPressed!();
                   },
             onTapCancel: () => setState(() => _isPressed = false),
-            borderRadius: AppRadius.mdBorder,
-            child: Container(
-              padding: widget.padding ?? const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-              alignment: Alignment.center,
+            borderRadius: AppRadius.buttonBorder,
+            child: Ink(
               decoration: BoxDecoration(
-                borderRadius: AppRadius.mdBorder,
+                color: gradient == null ? bg : null,
+                gradient: gradient,
+                borderRadius: AppRadius.buttonBorder,
                 border: border != BorderSide.none ? Border.fromBorderSide(border) : null,
+                boxShadow: widget.variant == KithButtonVariant.primary
+                    ? [
+                        BoxShadow(
+                          color: AppColors.rauschPrimary.withValues(alpha: isDark ? 0.25 : 0.28),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ]
+                    : null,
               ),
+              padding: widget.padding ?? const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
               child: content,
             ),
           ),
@@ -357,43 +377,55 @@ class KithChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return Material(
-      color: isSelected
-          ? (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary)
-          : (isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle),
-      borderRadius: AppRadius.fullBorder,
-      child: InkWell(
-        onTap: () {
-          HapticHelper.selection();
-          onTap();
-        },
-        borderRadius: AppRadius.fullBorder,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(
-                  icon,
-                  size: 14,
-                  color: isSelected
-                      ? (isDark ? AppColors.darkBackground : Colors.white)
-                      : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+    return Container(
+      decoration: BoxDecoration(
+        color: isSelected
+            ? (isDark ? Colors.white : AppColors.inkPrimary)
+            : (isDark ? AppColors.darkSurfaceSubtle : Colors.white),
+        borderRadius: AppRadius.pillBorder,
+        border: Border.all(
+          color: isSelected
+              ? (isDark ? Colors.white : AppColors.inkPrimary)
+              : (isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong),
+          width: 1.0,
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: AppRadius.pillBorder,
+        child: InkWell(
+          onTap: () {
+            HapticHelper.selection();
+            onTap();
+          },
+          borderRadius: AppRadius.pillBorder,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(
+                    icon,
+                    size: 14,
+                    color: isSelected
+                        ? (isDark ? Colors.black : Colors.white)
+                        : (isDark ? AppColors.darkTextSecondary : AppColors.inkMuted),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                    color: isSelected
+                        ? (isDark ? Colors.black : Colors.white)
+                        : (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
+                  ),
                 ),
-                const SizedBox(width: 6),
               ],
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                  color: isSelected
-                      ? (isDark ? AppColors.darkBackground : Colors.white)
-                      : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -441,7 +473,7 @@ class KithSectionHeader extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                color: isDark ? AppColors.rauschPrimary : AppColors.rauschPrimary,
               ),
             ),
           ),
@@ -487,7 +519,7 @@ class KithEmptyState extends StatelessWidget {
                 child: Icon(
                   icon,
                   size: 26,
-                  color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                  color: isDark ? AppColors.rauschPrimary : AppColors.rauschPrimary,
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
@@ -594,7 +626,7 @@ class KithCard extends StatefulWidget {
     this.padding = const EdgeInsets.all(AppSpacing.lg),
     this.margin,
     this.onTap,
-    this.borderRadius = AppRadius.lgBorder,
+    this.borderRadius = AppRadius.cardBorder,
     this.backgroundColor,
     this.border,
     this.hasShadow = true,
@@ -617,8 +649,8 @@ class _KithCardState extends State<KithCard> {
     final effectiveBorder = widget.border ??
         Border.all(
           color: widget.isSelected
-              ? (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary)
-              : (isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle),
+              ? AppColors.rauschPrimary
+              : (isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle),
           width: widget.isSelected ? 1.5 : 1.0,
         );
 
@@ -830,20 +862,20 @@ class KithPill extends StatelessWidget {
 
     final bg = backgroundColor ??
         (isSelected
-            ? (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary)
-            : (isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle));
+            ? AppColors.rauschPrimary
+            : (isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1));
 
     final fg = textColor ??
         (isSelected
-            ? (isDark ? AppColors.darkBackground : Colors.white)
-            : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary));
+            ? Colors.white
+            : (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary));
 
     final effectiveBorder = border ??
         BorderSide(
           color: isSelected
-              ? Colors.transparent
-              : (isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle),
-          width: 0.8,
+              ? AppColors.rauschPrimary
+              : (isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong),
+          width: 1.0,
         );
 
     Widget content = Container(
@@ -1277,23 +1309,23 @@ class KithBottomNavigationBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final activeColor = isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary;
-    final inactiveColor = isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8);
+    final activeColor = AppColors.rauschPrimary;
+    final inactiveColor = isDark ? AppColors.inkDim : AppColors.inkMuted;
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418).withValues(alpha: 0.95) : Colors.white.withValues(alpha: 0.97),
+        color: isDark ? const Color(0xFF0F1418).withValues(alpha: 0.96) : AppColors.canvas.withValues(alpha: 0.98),
         border: Border(
           top: BorderSide(
-            color: isDark ? const Color(0xFF1E2630) : const Color(0xFFE2E8F0),
-            width: 0.75,
+            color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+            width: 1.0,
           ),
         ),
       ),
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 60,
+          height: 64,
           child: Row(
             children: [
               for (int i = 0; i < items.length; i++) ...[
@@ -1362,7 +1394,7 @@ class _KithNavItemWidget extends StatelessWidget {
           Text(
             item.label,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
               color: isSelected ? activeColor : inactiveColor,
               letterSpacing: -0.1,
@@ -1379,6 +1411,425 @@ class _KithNavItemWidget extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Signature Airbnb-style floating/sticky search pill.
+/// Features a 9999px pill frame, subtle 1px border, ambient drop shadow,
+/// search icon, headline and subtitle meta, and an optional filter/clear button.
+class KithSearchBar extends StatefulWidget {
+  final TextEditingController? controller;
+  final ValueChanged<String>? onChanged;
+  final VoidCallback? onTap;
+  final VoidCallback? onFilterTap;
+  final VoidCallback? onClear;
+  final String title;
+  final String subtitle;
+  final bool autoFocus;
+  final bool isInteractive;
+  final bool hasActiveFilters;
+
+  const KithSearchBar({
+    super.key,
+    this.controller,
+    this.onChanged,
+    this.onTap,
+    this.onFilterTap,
+    this.onClear,
+    this.title = 'Start your search',
+    this.subtitle = 'Any trip · Any member · Add expense',
+    this.autoFocus = false,
+    this.isInteractive = false,
+    this.hasActiveFilters = false,
+  });
+
+  @override
+  State<KithSearchBar> createState() => _KithSearchBarState();
+}
+
+class _KithSearchBarState extends State<KithSearchBar> {
+  late bool _hasText;
+  TextEditingController? _internalController;
+  TextEditingController get _effectiveController => widget.controller ?? (_internalController ??= TextEditingController());
+
+  @override
+  void initState() {
+    super.initState();
+    _hasText = _effectiveController.text.isNotEmpty;
+    _effectiveController.addListener(_handleTextChange);
+  }
+
+  void _handleTextChange() {
+    final has = _effectiveController.text.isNotEmpty;
+    if (has != _hasText) {
+      setState(() => _hasText = has);
+    }
+  }
+
+  @override
+  void dispose() {
+    _effectiveController.removeListener(_handleTextChange);
+    _internalController?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final bg = isDark ? AppColors.darkSurfaceCard : AppColors.canvas;
+    final border = isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: AppRadius.pillBorder,
+        border: Border.all(color: border, width: 1.0),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: AppRadius.pillBorder,
+        child: InkWell(
+          onTap: widget.isInteractive
+              ? null
+              : () {
+                  HapticHelper.light();
+                  widget.onTap?.call();
+                },
+          borderRadius: AppRadius.pillBorder,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.search_rounded,
+                  size: 20,
+                  color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: widget.isInteractive
+                      ? TextField(
+                          controller: _effectiveController,
+                          autofocus: widget.autoFocus,
+                          onChanged: widget.onChanged,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+                          ),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            hintText: widget.title,
+                            hintStyle: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
+                            ),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            contentPadding: EdgeInsets.zero,
+                            fillColor: Colors.transparent,
+                          ),
+                        )
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              widget.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w400,
+                                color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
+                if (_hasText && (widget.onClear != null || widget.isInteractive))
+                  GestureDetector(
+                    onTap: () {
+                      HapticHelper.light();
+                      _effectiveController.clear();
+                      widget.onClear?.call();
+                      widget.onChanged?.call('');
+                    },
+                    child: Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 14,
+                        color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
+                      ),
+                    ),
+                  )
+                else if (widget.onFilterTap != null)
+                  GestureDetector(
+                    onTap: () {
+                      HapticHelper.selection();
+                      widget.onFilterTap?.call();
+                    },
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: widget.hasActiveFilters
+                            ? AppColors.rauschPrimary
+                            : (isDark ? AppColors.darkSurfaceSubtle : Colors.white),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: widget.hasActiveFilters
+                              ? AppColors.rauschPrimary
+                              : (isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong),
+                          width: 1.0,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.tune_rounded,
+                        size: 15,
+                        color: widget.hasActiveFilters
+                            ? Colors.white
+                            : (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Iconic horizontal category scroller from the Airbnb iOS design spec.
+/// Category strip with emoji/icon, micro-label (10pt 600), and a solid 2pt black/white
+/// active underline indicator with haptic selection.
+class KithCategoryItem {
+  final String? id;
+  final String label;
+  final String emoji;
+  final IconData? iconData;
+
+  const KithCategoryItem({
+    required this.id,
+    required this.label,
+    required this.emoji,
+    this.iconData,
+  });
+}
+
+class KithCategoryScroller extends StatelessWidget {
+  final List<KithCategoryItem> categories;
+  final String? selectedId;
+  final ValueChanged<String?> onSelected;
+  final EdgeInsetsGeometry padding;
+
+  const KithCategoryScroller({
+    super.key,
+    required this.categories,
+    required this.selectedId,
+    required this.onSelected,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16.0),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      padding: padding,
+      child: Row(
+        children: [
+          for (final cat in categories) ...[
+            _CategoryItemWidget(
+              item: cat,
+              isSelected: cat.id == selectedId,
+              isDark: isDark,
+              onTap: () {
+                HapticHelper.selection();
+                onSelected(cat.id);
+              },
+            ),
+            const SizedBox(width: 16),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CategoryItemWidget extends StatelessWidget {
+  final KithCategoryItem item;
+  final bool isSelected;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _CategoryItemWidget({
+    required this.item,
+    required this.isSelected,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final activeTextColor = isDark ? Colors.white : AppColors.inkPrimary;
+    final inactiveTextColor = isDark ? AppColors.darkTextMuted : AppColors.inkMuted;
+    final underlineColor = isDark ? Colors.white : AppColors.inkPrimary;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.only(top: 6, bottom: 8, left: 4, right: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (item.iconData != null)
+              Icon(
+                item.iconData,
+                size: 22,
+                color: isSelected ? activeTextColor : inactiveTextColor,
+              )
+            else
+              Text(
+                item.emoji,
+                style: const TextStyle(fontSize: 20),
+              ),
+            const SizedBox(height: 5),
+            Text(
+              item.label,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                color: isSelected ? activeTextColor : inactiveTextColor,
+                letterSpacing: -0.1,
+              ),
+            ),
+            const SizedBox(height: 6),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              height: 2.0,
+              width: isSelected ? 28.0 : 0.0,
+              decoration: BoxDecoration(
+                color: isSelected ? underlineColor : Colors.transparent,
+                borderRadius: BorderRadius.circular(1),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Airbnb circle action button with spring scale micro-interaction.
+class KithCircleButton extends StatefulWidget {
+  final Widget icon;
+  final VoidCallback? onTap;
+  final double size;
+  final Color? backgroundColor;
+  final Color? borderColor;
+  final bool isSelected;
+  final Color? selectedBackgroundColor;
+
+  const KithCircleButton({
+    super.key,
+    required this.icon,
+    this.onTap,
+    this.size = 36.0,
+    this.backgroundColor,
+    this.borderColor,
+    this.isSelected = false,
+    this.selectedBackgroundColor,
+  });
+
+  @override
+  State<KithCircleButton> createState() => _KithCircleButtonState();
+}
+
+class _KithCircleButtonState extends State<KithCircleButton> {
+  bool _isPressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final bg = widget.isSelected
+        ? (widget.selectedBackgroundColor ?? AppColors.rauschPrimary)
+        : (widget.backgroundColor ?? (isDark ? AppColors.darkSurfaceCard : Colors.white));
+
+    final border = widget.borderColor ?? (isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong);
+
+    return AnimatedScale(
+      scale: _isPressed ? 0.92 : 1.0,
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOutCubic,
+      child: GestureDetector(
+        onTapDown: widget.onTap == null ? null : (_) => setState(() => _isPressed = true),
+        onTapUp: widget.onTap == null
+            ? null
+            : (_) {
+                setState(() => _isPressed = false);
+                HapticHelper.light();
+                widget.onTap!();
+              },
+        onTapCancel: () => setState(() => _isPressed = false),
+        child: Container(
+          width: widget.size,
+          height: widget.size,
+          decoration: BoxDecoration(
+            color: bg,
+            shape: BoxShape.circle,
+            border: Border.all(color: border, width: 1.0),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: widget.icon,
+        ),
       ),
     );
   }

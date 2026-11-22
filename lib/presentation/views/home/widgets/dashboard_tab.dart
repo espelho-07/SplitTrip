@@ -64,6 +64,21 @@ class DashboardTab extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
         children: [
           _buildHeaderRow(context, user?.displayName ?? 'Traveler', isDark, l10n),
+          const SizedBox(height: 16),
+          // Signature Airbnb-style Sticky Search Pill
+          KithSearchBar(
+            title: activeTrip != null ? activeTrip.name : 'Start your search',
+            subtitle: activeTrip != null ? 'Expenses · Members · Settlements' : 'Any trip · Any member · Add expense',
+            onTap: () {
+              if (activeTrip != null) {
+                context.push('/trip/${activeTrip.id}');
+              } else if (trips.isNotEmpty) {
+                context.push('/trip/${trips.first.id}');
+              } else {
+                context.push('/create-trip');
+              }
+            },
+          ),
           if (!hasConfiguredPayment && !isPromptDismissed) ...[
             const SizedBox(height: 16),
             _buildPaymentSetupPromptCard(context, isDark, storage, l10n),

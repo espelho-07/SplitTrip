@@ -880,9 +880,9 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
         title.toUpperCase(),
         style: TextStyle(
           fontSize: 11,
-          fontWeight: FontWeight.w800,
+          fontWeight: FontWeight.w700,
           letterSpacing: 0.8,
-          color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+          color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
         ),
       ),
     );
@@ -891,17 +891,17 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
   Widget _buildSettingsGroup(bool isDark, List<Widget> children) {
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418) : Colors.white,
-        borderRadius: BorderRadius.circular(18),
+        color: isDark ? const Color(0xFF0F1418) : AppColors.canvas,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
-          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
-          width: 1,
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+          width: 1.0,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.04),
-            blurRadius: 12,
-            offset: const Offset(0, 3),
+            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
           ),
         ],
       ),
@@ -915,12 +915,12 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
         HapticHelper.light();
         onTap();
       },
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: AppRadius.cardBorder,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 13.0),
         child: Row(
           children: [
-            Icon(icon, size: 20, color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B)),
+            Icon(icon, size: 20, color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -931,7 +931,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
                     style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -942,7 +942,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
                       subtitle,
                       style: TextStyle(
                         fontSize: 12,
-                        color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
+                        color: isDark ? AppColors.darkTextMuted : AppColors.inkDim,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -952,7 +952,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
               ),
             ),
             const SizedBox(width: 8),
-            Icon(Icons.chevron_right_rounded, size: 18, color: isDark ? AppColors.darkTextMuted : const Color(0xFFCBD5E1)),
+            Icon(Icons.chevron_right_rounded, size: 18, color: isDark ? AppColors.darkTextMuted : AppColors.inkDim),
           ],
         ),
       ),
@@ -964,7 +964,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
       child: Row(
         children: [
-          Icon(icon, size: 20, color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B)),
+          Icon(icon, size: 20, color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -975,7 +975,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
                   style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w600,
-                    color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -986,7 +986,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
                     subtitle,
                     style: TextStyle(
                       fontSize: 12,
-                      color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
+                      color: isDark ? AppColors.darkTextMuted : AppColors.inkDim,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -998,7 +998,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
           const SizedBox(width: 8),
           Switch.adaptive(
             value: value,
-            activeTrackColor: const Color(0xFF14B8A6),
+            activeTrackColor: AppColors.babuTeal,
             onChanged: (v) {
               HapticHelper.selection();
               onChanged(v);

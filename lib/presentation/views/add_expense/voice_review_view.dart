@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_radius.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../domain/enums/expense_category.dart';
@@ -986,9 +987,9 @@ class _VoiceReviewViewState extends State<VoiceReviewView> {
                       '${vm.count} EXPENSE${vm.count == 1 ? "" : "S"}',
                       style: TextStyle(
                         fontSize: 11,
-                        fontWeight: FontWeight.w800,
+                        fontWeight: FontWeight.w700,
                         letterSpacing: 0.8,
-                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                        color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -996,33 +997,42 @@ class _VoiceReviewViewState extends State<VoiceReviewView> {
                       totalFormatted,
                       style: TextStyle(
                         fontSize: 22,
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w700,
                         letterSpacing: -0.5,
-                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: isDark ? Colors.white : AppColors.inkPrimary,
                       ),
                     ),
                   ],
                 ),
-                ElevatedButton(
-                  onPressed: _isSaving || !vm.isValid ? null : _handleConfirm,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
-                    foregroundColor: isDark ? Colors.black : Colors.white,
-                    disabledBackgroundColor: (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.3),
-                    disabledForegroundColor: isDark ? Colors.white38 : Colors.white54,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: (_isSaving || !vm.isValid) ? null : AppColors.rauschGradient,
+                    color: (_isSaving || !vm.isValid) ? (isDark ? Colors.white12 : Colors.black12) : null,
+                    borderRadius: AppRadius.buttonBorder,
                   ),
-                  child: _isSaving
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation<Color>(Colors.white)),
-                        )
-                      : Text(
-                          'Confirm & Save (${vm.count})',
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-                        ),
+                  child: ElevatedButton(
+                    onPressed: _isSaving || !vm.isValid ? null : _handleConfirm,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: Colors.transparent,
+                      disabledForegroundColor: isDark ? Colors.white38 : Colors.black26,
+                      shape: const RoundedRectangleBorder(borderRadius: AppRadius.buttonBorder),
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                    ),
+                    child: _isSaving
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation<Color>(Colors.white)),
+                          )
+                        : Text(
+                            'Confirm & Save (${vm.count})',
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                          ),
+                  ),
                 ),
               ],
             ),

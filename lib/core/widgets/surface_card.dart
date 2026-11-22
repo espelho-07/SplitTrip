@@ -91,15 +91,15 @@ class _SurfaceCardState extends State<SurfaceCard> with SingleTickerProviderStat
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final r = widget.borderRadius ?? AppRadius.lgBorder;
+    final r = widget.borderRadius ?? AppRadius.cardBorder;
 
     final bg = widget.backgroundColor ??
-        (isDark ? AppColors.darkSurfaceCard : AppColors.lightSurfaceCard);
+        (isDark ? AppColors.darkSurfaceCard : AppColors.canvas);
 
     final b = widget.border ??
         Border.all(
-          color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
-          width: 1,
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+          width: 1.0,
         );
 
     final shadows = widget.hasElevation

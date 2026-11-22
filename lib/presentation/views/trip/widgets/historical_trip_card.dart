@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_radius.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/widgets/kith_components.dart';
@@ -36,7 +37,7 @@ class HistoricalTripCard extends StatelessWidget {
         context.push('/trip/${trip.id}');
       },
       padding: const EdgeInsets.all(16.0),
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: AppRadius.cardBorder,
       child: Row(
         children: [
           // Emoji circle with ambient border
@@ -44,10 +45,10 @@ class HistoricalTripCard extends StatelessWidget {
             width: 46,
             height: 46,
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF161D24) : const Color(0xFFF1F5F9),
+              color: isDark ? const Color(0xFF161D24) : AppColors.surface1,
               shape: BoxShape.circle,
               border: Border.all(
-                color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0),
+                color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                 width: 1,
               ),
             ),
@@ -73,9 +74,9 @@ class HistoricalTripCard extends StatelessWidget {
                         trip.name,
                         style: TextStyle(
                           fontSize: 16,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                           letterSpacing: -0.3,
-                          color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                          color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -86,10 +87,10 @@ class HistoricalTripCard extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF161D24) : const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(8),
+                        color: isDark ? const Color(0xFF161D24) : AppColors.surface1,
+                        borderRadius: AppRadius.insetBorder,
                         border: Border.all(
-                          color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0),
+                          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong,
                           width: 0.8,
                         ),
                       ),
@@ -99,8 +100,8 @@ class HistoricalTripCard extends StatelessWidget {
                             : l10n.tripCardCompletedBadge,
                         style: TextStyle(
                           fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
+                          fontWeight: FontWeight.w500,
+                          color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
                         ),
                       ),
                     ),
@@ -114,8 +115,8 @@ class HistoricalTripCard extends StatelessWidget {
                   dateRangeText,
                   style: TextStyle(
                     fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
+                    fontWeight: FontWeight.w400,
+                    color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
                   ),
                 ),
 
@@ -132,8 +133,8 @@ class HistoricalTripCard extends StatelessWidget {
                             : l10n.tripCardMemberPlural(trip.members.length),
                         style: TextStyle(
                           fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
+                          fontWeight: FontWeight.w400,
+                          color: isDark ? AppColors.darkTextMuted : AppColors.inkDim,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -143,10 +144,10 @@ class HistoricalTripCard extends StatelessWidget {
                     Text(
                       CurrencyFormatter.formatPaise(totalExpensesPaise, currencyCode: trip.currencyCode),
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 14,
                         fontWeight: FontWeight.w700,
                         fontFeatures: const [FontFeature.tabularFigures()],
-                        color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                        color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                       ),
                     ),
                   ],

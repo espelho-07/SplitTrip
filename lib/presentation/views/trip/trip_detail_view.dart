@@ -83,17 +83,6 @@ class _TripDetailViewState extends State<TripDetailView> {
   bool _isPresentedSheetOpen = false;
   StreamSubscription<Map<String, dynamic>>? _notifSubscription;
 
-  static const List<Map<String, String?>> _categories = [
-    {'label': 'All', 'value': null, 'emoji': '✨'},
-    {'label': 'Food', 'value': 'food', 'emoji': '🍕'},
-    {'label': 'Transport', 'value': 'transport', 'emoji': '🚗'},
-    {'label': 'Stay', 'value': 'stay', 'emoji': '🏨'},
-    {'label': 'Fuel', 'value': 'fuel', 'emoji': '⛽'},
-    {'label': 'Activity', 'value': 'activity', 'emoji': '🎟️'},
-    {'label': 'Shopping', 'value': 'shopping', 'emoji': '🛍️'},
-    {'label': 'Other', 'value': 'general', 'emoji': '📦'},
-  ];
-
   @override
   void initState() {
     super.initState();
@@ -2475,6 +2464,17 @@ class _TripDetailViewState extends State<TripDetailView> {
     }
   }
 
+  List<KithCategoryItem> _getCategoryItems(AppLocalizations l10n) => [
+    KithCategoryItem(id: null, label: _getCategoryLabel(null, l10n), emoji: '✨'),
+    KithCategoryItem(id: 'food', label: _getCategoryLabel('food', l10n), emoji: '🍕'),
+    KithCategoryItem(id: 'transport', label: _getCategoryLabel('transport', l10n), emoji: '🚗'),
+    KithCategoryItem(id: 'stay', label: _getCategoryLabel('stay', l10n), emoji: '🏨'),
+    KithCategoryItem(id: 'fuel', label: _getCategoryLabel('fuel', l10n), emoji: '⛽'),
+    KithCategoryItem(id: 'activity', label: _getCategoryLabel('activity', l10n), emoji: '🎟️'),
+    KithCategoryItem(id: 'shopping', label: _getCategoryLabel('shopping', l10n), emoji: '🛍️'),
+    KithCategoryItem(id: 'general', label: _getCategoryLabel('general', l10n), emoji: '📦'),
+  ];
+
   Widget _buildExpensesTab(TripDetailViewModel vm, Trip trip, bool isDark, String currentUserId, AppLocalizations l10n) {
     if (vm.expenses.isEmpty) {
       return EmptyStateView(
@@ -2489,101 +2489,29 @@ class _TripDetailViewState extends State<TripDetailView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Search Input Field
-        Container(
-          height: 42,
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
-            borderRadius: AppRadius.mdBorder,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              Icon(
-                Icons.search_rounded,
-                size: 18,
-                color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextField(
-                  controller: _searchController,
-                  onChanged: vm.setSearchQuery,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                  ),
-                  decoration: KithInputDecoration.borderless(
-                    hintText: l10n.tripDetailSearchExpenses,
-                    hintStyle: TextStyle(
-                      fontSize: 13,
-                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                    ),
-                  ),
-                ),
-              ),
-              if (vm.searchQuery.isNotEmpty)
-                GestureDetector(
-                  onTap: () {
-                    _searchController.clear();
-                    vm.setSearchQuery('');
-                  },
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 16,
-                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                  ),
-                ),
-            ],
-          ),
+        // Airbnb-grade Search Bar Pill
+        KithSearchBar(
+          controller: _searchController,
+          onChanged: vm.setSearchQuery,
+          onClear: () {
+            _searchController.clear();
+            vm.setSearchQuery('');
+          },
+          isInteractive: true,
+          title: l10n.tripDetailSearchExpenses,
+          subtitle: 'Search by title, note, or amount',
         ),
 
-        const SizedBox(height: AppSpacing.sm),
+        const SizedBox(height: AppSpacing.md),
 
-        // Horizontal Category Filter Pills
-        SizedBox(
-          height: 34,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: _categories.length,
-            separatorBuilder: (context, index) => const SizedBox(width: 6),
-            itemBuilder: (context, index) {
-              final cat = _categories[index];
-              final isSelected = vm.selectedCategory == cat['value'];
-              return GestureDetector(
-                onTap: () {
-                  HapticHelper.selection();
-                  vm.setSelectedCategory(cat['value']);
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary)
-                        : (isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle),
-                    borderRadius: AppRadius.fullBorder,
-                  ),
-                  alignment: Alignment.center,
-                  child: Row(
-                    children: [
-                      Text(cat['emoji']!, style: const TextStyle(fontSize: 12)),
-                      const SizedBox(width: 4),
-                      Text(
-                        _getCategoryLabel(cat['value'], l10n),
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                          color: isSelected
-                              ? (isDark ? Colors.black : Colors.white)
-                              : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
+        // Airbnb-grade Horizontal Category Scroller with Active Underline
+        KithCategoryScroller(
+          categories: _getCategoryItems(l10n),
+          selectedId: vm.selectedCategory,
+          onSelected: (catId) {
+            vm.setSelectedCategory(catId);
+          },
+          padding: EdgeInsets.zero,
         ),
 
         const SizedBox(height: AppSpacing.md),

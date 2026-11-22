@@ -350,25 +350,25 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
                 displayName,
                 style: TextStyle(
                   fontSize: 20,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                   letterSpacing: -0.3,
-                  color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                  color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                 ),
               ),
               const SizedBox(height: 6),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
                 decoration: BoxDecoration(
-                  color: (isNirniqLinked ? AppColors.emeraldPrimary : AppColors.indigoAccent)
-                      .withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(6),
+                  color: (isNirniqLinked ? AppColors.babuTeal : AppColors.rauschPrimary)
+                      .withValues(alpha: 0.12),
+                  borderRadius: AppRadius.insetBorder,
                 ),
                 child: Text(
                   isNirniqLinked ? l10n.profileNirniqConnected : l10n.profileGuestAccount,
                   style: TextStyle(
                     fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: isNirniqLinked ? AppColors.emeraldPrimary : AppColors.indigoAccent,
+                    fontWeight: FontWeight.w600,
+                    color: isNirniqLinked ? AppColors.babuTeal : AppColors.rauschPrimary,
                   ),
                 ),
               ),
@@ -377,8 +377,8 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
                 isNirniqLinked ? (user?.email ?? '') : '@${displayName.toLowerCase().replaceAll(' ', '')}',
                 style: TextStyle(
                   fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                  fontWeight: FontWeight.w400,
+                  color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -393,23 +393,23 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF161D24) : const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(20),
+                    color: isDark ? const Color(0xFF161D24) : AppColors.surface1,
+                    borderRadius: AppRadius.buttonBorder,
                     border: Border.all(
-                      color: const Color(0xFF14B8A6).withValues(alpha: 0.4),
+                      color: isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong,
                     ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.edit_outlined, size: 14, color: Color(0xFF14B8A6)),
+                      Icon(Icons.edit_outlined, size: 14, color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
                       const SizedBox(width: 6),
                       Text(
                         l10n.profileEditProfileBtn,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF14B8A6),
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                         ),
                       ),
                     ],
@@ -426,17 +426,17 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
         Container(
           padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 12.0),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF0F1418) : Colors.white,
-            borderRadius: BorderRadius.circular(20),
+            color: isDark ? const Color(0xFF0F1418) : AppColors.canvas,
+            borderRadius: AppRadius.cardBorder,
             border: Border.all(
-              color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
-              width: 1.2,
+              color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+              width: 1.0,
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.04),
-                blurRadius: 12,
-                offset: const Offset(0, 3),
+                color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
+                blurRadius: 4,
+                offset: const Offset(0, 1),
               ),
             ],
           ),
@@ -804,9 +804,9 @@ _buildMenuItem(
         title.toUpperCase(),
         style: TextStyle(
           fontSize: 11,
-          fontWeight: FontWeight.w800,
+          fontWeight: FontWeight.w700,
           letterSpacing: 0.8,
-          color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+          color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
         ),
       ),
     );
@@ -822,9 +822,9 @@ _buildMenuItem(
               value,
               style: TextStyle(
                 fontSize: 16.5,
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w700,
                 fontFeatures: const [FontFeature.tabularFigures()],
-                color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
               ),
             ),
           ),
@@ -834,7 +834,7 @@ _buildMenuItem(
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w500,
-              color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+              color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -848,7 +848,7 @@ _buildMenuItem(
     return Container(
       width: 1,
       height: 28,
-      color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+      color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
     );
   }
 
@@ -858,17 +858,17 @@ _buildMenuItem(
   }) {
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418) : Colors.white,
-        borderRadius: BorderRadius.circular(20),
+        color: isDark ? const Color(0xFF0F1418) : AppColors.canvas,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
-          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
-          width: 1.2,
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+          width: 1.0,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.04),
-            blurRadius: 12,
-            offset: const Offset(0, 3),
+            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
           ),
         ],
       ),
@@ -889,13 +889,13 @@ _buildMenuItem(
     required bool isDark,
     required VoidCallback onTap,
   }) {
-    final effectiveColor = iconColor ?? (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary);
+    final effectiveColor = iconColor ?? (isDark ? AppColors.rauschPrimary : AppColors.rauschPrimary);
     return InkWell(
       onTap: () {
         HapticHelper.light();
         onTap();
       },
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: AppRadius.buttonBorder,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
         child: Row(
@@ -905,7 +905,7 @@ _buildMenuItem(
               height: 36,
               decoration: BoxDecoration(
                 color: effectiveColor.withValues(alpha: isDark ? 0.16 : 0.10),
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: AppRadius.buttonBorder,
               ),
               alignment: Alignment.center,
               child: Icon(
@@ -924,7 +924,7 @@ _buildMenuItem(
                     style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w600,
-                      color: titleColor ?? (isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A)),
+                      color: titleColor ?? (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
                     ),
                   ),
                   if (subtitle != null && subtitle.isNotEmpty) ...[
@@ -933,7 +933,7 @@ _buildMenuItem(
                       subtitle,
                       style: TextStyle(
                         fontSize: 12,
-                        color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
+                        color: isDark ? AppColors.darkTextMuted : AppColors.inkDim,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -948,7 +948,7 @@ _buildMenuItem(
               Icon(
                 Icons.chevron_right_rounded,
                 size: 20,
-                color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
+                color: isDark ? AppColors.darkTextMuted : AppColors.inkDim,
               ),
           ],
         ),

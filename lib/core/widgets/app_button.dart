@@ -86,18 +86,20 @@ class _AppButtonState extends State<AppButton> with SingleTickerProviderStateMix
 
     switch (widget.variant) {
       case AppButtonVariant.primary:
-        backgroundColor = AppColors.emeraldPrimary;
+        backgroundColor = AppColors.rauschPrimary;
         textColor = Colors.white;
-        if (isEnabled && isDark) {
-          gradient = const LinearGradient(
-            colors: [Color(0xFF14B8A6), Color(0xFF0F766E)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          );
+        if (isEnabled) {
+          gradient = isDark
+              ? const LinearGradient(
+                  colors: [Color(0xFFFF5A5F), Color(0xFFE0484E)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                )
+              : AppColors.rauschGradient;
           boxShadow = [
             BoxShadow(
-              color: AppColors.emeraldLight.withValues(alpha: 0.3),
-              blurRadius: 12,
+              color: AppColors.rauschPrimary.withValues(alpha: isDark ? 0.28 : 0.25),
+              blurRadius: 10,
               offset: const Offset(0, 3),
             ),
           ];
@@ -187,7 +189,7 @@ class _AppButtonState extends State<AppButton> with SingleTickerProviderStateMix
           decoration: BoxDecoration(
             color: gradient == null ? backgroundColor : null,
             gradient: gradient,
-            borderRadius: AppRadius.mdBorder,
+            borderRadius: AppRadius.buttonBorder,
             border: border,
             boxShadow: boxShadow,
           ),

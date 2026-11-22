@@ -1659,10 +1659,14 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     );
   }
 
-  /// Compact Horizontal Category Chips.
+  /// Compact Horizontal Category Chips via Airbnb-grade Category Scroller.
   Widget _buildCategorySection(bool isDark, AddExpenseViewModel addVm, AppLocalizations l10n) {
     const categories = ExpenseCategory.values;
-    final activeColor = isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary;
+    final items = categories.map((cat) => KithCategoryItem(
+      id: cat.name,
+      label: cat.displayName,
+      emoji: cat.emoji,
+    )).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1673,63 +1677,18 @@ class _AddExpenseViewState extends State<AddExpenseView> {
             fontSize: 11,
             fontWeight: FontWeight.w800,
             letterSpacing: 0.8,
-            color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+            color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
           ),
         ),
         const SizedBox(height: 8),
-        SizedBox(
-          height: 36,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            itemCount: categories.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 6),
-            itemBuilder: (context, index) {
-              final cat = categories[index];
-              final isSelected = addVm.category == cat;
-
-              return InkWell(
-                onTap: () {
-                  HapticHelper.selection();
-                  addVm.setCategory(cat);
-                },
-                borderRadius: BorderRadius.circular(10),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? activeColor.withValues(alpha: isDark ? 0.2 : 0.12)
-                        : (isDark ? AppColors.darkSurfaceCard : AppColors.lightSurfaceCard),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: isSelected
-                          ? activeColor
-                          : (isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle),
-                      width: isSelected ? 1.4 : 0.8,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(cat.emoji, style: const TextStyle(fontSize: 13)),
-                      const SizedBox(width: 5),
-                      Text(
-                        cat.displayName,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                          color: isSelected
-                              ? (isDark ? Colors.white : activeColor)
-                              : (isDark ? AppColors.darkTextSecondary : const Color(0xFF475569)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
+        KithCategoryScroller(
+          categories: items,
+          selectedId: addVm.category.name,
+          onSelected: (id) {
+            final cat = categories.firstWhere((c) => c.name == id, orElse: () => ExpenseCategory.food);
+            addVm.setCategory(cat);
+          },
+          padding: EdgeInsets.zero,
         ),
       ],
     );

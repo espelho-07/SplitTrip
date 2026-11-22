@@ -435,51 +435,31 @@ class _TripsHomeTabState extends State<TripsHomeTab> {
     );
   }
 
-  /// Search Textfield
+  /// Airbnb-grade Search Pill
   Widget _buildSearchBar(bool isDark, AppLocalizations l10n) {
-    return Container(
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418) : Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFCBD5E1),
-          width: 1,
-        ),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: TextField(
-        controller: _searchController,
-        autofocus: true,
-        style: TextStyle(
-          fontSize: 14,
-          color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
-        ),
-        decoration: KithInputDecoration.borderless(
-          icon: Icon(
-            Icons.search_rounded,
-            size: 18,
-            color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
-          ),
-          hintText: l10n.tripsTabSearchHint,
-          hintStyle: TextStyle(
-            fontSize: 13,
-            color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
-          ),
-          contentPadding: const EdgeInsets.symmetric(vertical: 12),
-          suffixIcon: _searchQuery.isNotEmpty
-              ? GestureDetector(
-                  onTap: () {
-                    _searchController.clear();
-                    setState(() => _searchQuery = '');
-                  },
-                  child: const Icon(Icons.clear_rounded, size: 16),
-                )
-              : null,
-        ),
-        onChanged: (val) {
-          setState(() => _searchQuery = val);
-        },
-      ),
+    return KithSearchBar(
+      controller: _searchController,
+      autoFocus: true,
+      isInteractive: true,
+      title: l10n.tripsTabSearchHint,
+      subtitle: 'Filter by trip name, destination, or notes',
+      hasActiveFilters: _filterCriteria.isFiltered,
+      onChanged: (val) {
+        setState(() => _searchQuery = val);
+      },
+      onClear: () {
+        _searchController.clear();
+        setState(() => _searchQuery = '');
+      },
+      onFilterTap: () {
+        TripFilterSheet.show(
+          context,
+          initialCriteria: _filterCriteria,
+          onApply: (criteria) {
+            setState(() => _filterCriteria = criteria);
+          },
+        );
+      },
     );
   }
 

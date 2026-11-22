@@ -5,49 +5,86 @@ import 'package:flutter/material.dart';
 class AppColors {
   AppColors._();
 
-  // --- Brand Colors ---
-  static const Color emeraldPrimary = Color(0xFF0F766E); // Deep Teal-Emerald
+  // --- Airbnb Design Spec Tokens (Primary Mobile Inspiration) ---
+  static const Color rauschPrimary = Color(0xFFFF5A5F); // Iconic Rausch Coral-Red
+  static const Color rauschGradientEnd = Color(0xFFFC642D); // Warm Sunset Tangerine
+  static const Color rauschBorder = Color(0xFFE0484E);
+  static const Color rauschHover = Color(0xFFE94B50);
+  static const Color babuTeal = Color(0xFF00A699); // Babu Confirmation Accent
+  static const Color goldStar = Color(0xFFFFB400); // Rating & Star Highlights
+
+  // Ink Typography Scale
+  static const Color inkPrimary = Color(0xFF222222); // Deep rich charcoal primary text
+  static const Color inkSoft = Color(0xFF363636); // Secondary headings & labels
+  static const Color inkMuted = Color(0xFF717171); // Subtitles, captions, metadata
+  static const Color inkDim = Color(0xFFB0B0B0); // Disabled & subtle placeholder
+
+  // Surfaces & Backgrounds
+  static const Color canvas = Color(0xFFFFFFFF);
+  static const Color surface1 = Color(0xFFF7F7F7); // Subtle container fill
+  static const Color surface2 = Color(0xFFF0F0F0); // Pill & button container
+  static const Color cardAlt = Color(0xFFFAFAFA); // Card alternative fill
+
+  // Borders
+  static const Color borderSubtle = Color(0xFFEBEBEB); // 1px structural subtle border
+  static const Color borderSoft = Color(0xFFF0F0F0);
+  static const Color borderStrong = Color(0xFFDDDDDD); // Active/focus border
+
+  // Semantic
+  static const Color airbnbSuccess = Color(0xFF008A05);
+  static const Color airbnbNegative = Color(0xFFC13515);
+
+  // Gradient Helper
+  static const LinearGradient rauschGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [rauschPrimary, rauschGradientEnd],
+    transform: GradientRotation(95 * 3.141592653589793 / 180),
+  );
+
+  // --- Brand Colors (Preserved for compatibility) ---
+  static const Color emeraldPrimary = Color(0xFFFF5A5F); // Unified with Rausch Coral
   static const Color emeraldLight = Color(0xFF14B8A6);   // Luminous Mint
   static const Color emeraldDark = Color(0xFF0D534D);    // Deep Forest
-  static const Color emeraldContainer = Color(0xFFCCFBF1);
-  static const Color emeraldGlow = Color(0x3314B8A6);
-  static const Color emeraldGlowDark = Color(0x4014B8A6);
+  static const Color emeraldContainer = Color(0xFFFFE8E8); // Soft Coral Container
+  static const Color emeraldGlow = Color(0x33FF5A5F);
+  static const Color emeraldGlowDark = Color(0x40FF5A5F);
 
   static const Color indigoAccent = Color(0xFF6366F1);
-  static const Color tealAccent = Color(0xFF14B8A6);
-  static const Color amberAccent = Color(0xFFF59E0B);
-  static const Color roseAccent = Color(0xFFF43F5E);
+  static const Color tealAccent = Color(0xFF00A699); // Aligned with Babu
+  static const Color amberAccent = Color(0xFFFFB400); // Aligned with Gold Star
+  static const Color roseAccent = Color(0xFFFF5A5F);
   static const Color violetAccent = Color(0xFF8B5CF6);
 
   // --- Semantic Financial Colors ---
-  static const Color positiveGreenLight = Color(0xFF059669);
+  static const Color positiveGreenLight = Color(0xFF008A05); // Aligned with Airbnb Success
   static const Color positiveGreenDark = Color(0xFF34D399);
-  static const Color negativeRedLight = Color(0xFFDC2626);
+  static const Color negativeRedLight = Color(0xFFC13515); // Aligned with Airbnb Negative
   static const Color negativeRedDark = Color(0xFFF87171);
-  static const Color neutralPillLight = Color(0xFFF3F4F6);
-  static const Color neutralPillDark = Color(0xFF161D24);
+  static const Color neutralPillLight = Color(0xFFF7F7F7);
+  static const Color neutralPillDark = Color(0xFF1E1E1E);
 
-  // --- Light Theme Palette (Calm, Warm, Crisp Off-White Foundation) ---
-  static const Color lightBackground = Color(0xFFF7F7F5);
+  // --- Light Theme Palette (Crisp Pure White Foundation with Airbnb Tokens) ---
+  static const Color lightBackground = Color(0xFFFFFFFF);
   static const Color lightSurfaceCard = Color(0xFFFFFFFF);
-  static const Color lightSurfaceSubtle = Color(0xFFEFEFEA);
+  static const Color lightSurfaceSubtle = Color(0xFFF7F7F7);
   static const Color lightSurfaceElevated = Color(0xFFFFFFFF);
-  static const Color lightBorderSubtle = Color(0x0F000000); // 6% black
-  static const Color lightBorderStrong = Color(0x1F000000); // 12% black
-  static const Color lightTextPrimary = Color(0xFF0F172A);  // Rich Slate Black
-  static const Color lightTextSecondary = Color(0xFF475569);// Slate Grey
-  static const Color lightTextMuted = Color(0xFF94A3B8);    // Soft Muted
+  static const Color lightBorderSubtle = Color(0xFFEBEBEB); // 1px Airbnb border
+  static const Color lightBorderStrong = Color(0xFFDDDDDD);
+  static const Color lightTextPrimary = Color(0xFF222222);  // Rich Ink Primary
+  static const Color lightTextSecondary = Color(0xFF484848);// Soft Ink
+  static const Color lightTextMuted = Color(0xFF717171);    // Airbnb Muted Text
 
   // --- Master Dark Theme Palette (OLED Obsidian Multi-layered Depth) ---
-  static const Color darkBackground = Color(0xFF080C0E);        // True Deep Obsidian Canvas
-  static const Color darkSurfaceCard = Color(0xFF0F1418);       // Deep Graphite Surface Card
-  static const Color darkSurfaceSubtle = Color(0xFF161D24);     // Tactile Inner Container
-  static const Color darkSurfaceElevated = Color(0xFF1E2630);   // Elevated Modals & Sheets
-  static const Color darkBorderSubtle = Color(0x1FFFFFFF);      // 12% Luminous Glass Border
-  static const Color darkBorderStrong = Color(0x33FFFFFF);      // 20% White for Active Rings
+  static const Color darkBackground = Color(0xFF080C0E);        // Deep Obsidian Canvas
+  static const Color darkSurfaceCard = Color(0xFF12161A);       // Card Surface
+  static const Color darkSurfaceSubtle = Color(0xFF1A2026);     // Tactile Inner Container
+  static const Color darkSurfaceElevated = Color(0xFF222B34);   // Elevated Modals & Sheets
+  static const Color darkBorderSubtle = Color(0x24FFFFFF);      // Luminous Glass Border
+  static const Color darkBorderStrong = Color(0x40FFFFFF);      // Active Rings
   static const Color darkTextPrimary = Color(0xFFFFFFFF);       // Pure High-Contrast White
-  static const Color darkTextSecondary = Color(0xFF9EADC0);     // Readable Slate-Silver
-  static const Color darkTextMuted = Color(0xFF6C7F93);         // Crisp Subtext & Metadata
+  static const Color darkTextSecondary = Color(0xFFB0B0B0);     // Readable Silver
+  static const Color darkTextMuted = Color(0xFF717171);         // Crisp Subtext & Metadata
 
   // --- Trip Gradient Palettes ---
   static const List<List<Color>> tripGradients = [

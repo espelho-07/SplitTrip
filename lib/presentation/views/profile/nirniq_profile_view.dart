@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/payment/upi_validator.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_radius.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/kith_components.dart';
 import '../../../core/widgets/member_avatar.dart';
@@ -256,10 +257,10 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF0F1418) : Colors.white,
-                borderRadius: BorderRadius.circular(16),
+                color: isDark ? const Color(0xFF0F1418) : AppColors.canvas,
+                borderRadius: AppRadius.cardBorder,
                 border: Border.all(
-                  color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+                  color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
                 ),
               ),
               child: Row(
@@ -267,10 +268,10 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF14B8A6).withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(10),
+                      color: AppColors.babuTeal.withValues(alpha: 0.12),
+                      borderRadius: AppRadius.insetBorder,
                     ),
-                    child: const Icon(Icons.shield_rounded, color: Color(0xFF14B8A6), size: 20),
+                    child: const Icon(Icons.shield_rounded, color: AppColors.babuTeal, size: 20),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -281,8 +282,8 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
                           isNirniqLinked ? l10n.profileVerifiedIdentity : l10n.profileGuestLocal,
                           style: TextStyle(
                             fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                           ),
                         ),
                         Text(
@@ -291,7 +292,7 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
                               : l10n.profileLocalOnlyDesc,
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                            color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                           ),
                         ),
                       ],
@@ -367,36 +368,12 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
 
             const SizedBox(height: 30),
 
-            // ─── 5. SAVE BUTTON ──────────────────────────────────────────
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: ElevatedButton(
-                onPressed: _isSaving ? null : _handleSave,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF14B8A6),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  elevation: 2,
-                ),
-                child: _isSaving
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
-                      )
-                    : Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(Icons.save_rounded, size: 20),
-                          const SizedBox(width: 8),
-                          Text(
-                            l10n.profileSaveBtn,
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                          ),
-                        ],
-                      ),
-              ),
+            // ─── 5. SAVE BUTTON (Airbnb Signature CTA) ───────────────────
+            KithButton(
+              label: l10n.profileSaveBtn,
+              icon: Icons.save_rounded,
+              isLoading: _isSaving,
+              onPressed: _isSaving ? null : _handleSave,
             ),
 
             const SizedBox(height: 40),
@@ -414,11 +391,11 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
     return Container(
       padding: const EdgeInsets.all(18.0),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418) : Colors.white,
-        borderRadius: BorderRadius.circular(20),
+        color: isDark ? const Color(0xFF0F1418) : AppColors.canvas,
+        borderRadius: AppRadius.cardBorder,
         border: Border.all(
-          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
-          width: 1.2,
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+          width: 1.0,
         ),
       ),
       child: Column(
@@ -428,9 +405,9 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
             title,
             style: TextStyle(
               fontSize: 11,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w700,
               letterSpacing: 0.8,
-              color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+              color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
             ),
           ),
           const SizedBox(height: 14),
@@ -458,17 +435,17 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
           label,
           style: TextStyle(
             fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: isDark ? AppColors.darkTextSecondary : const Color(0xFF334155),
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppColors.darkTextSecondary : AppColors.inkPrimary,
           ),
         ),
         const SizedBox(height: 6),
         Container(
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF161D24) : const Color(0xFFF8FAFC),
-            borderRadius: BorderRadius.circular(14),
+            color: isDark ? const Color(0xFF161D24) : AppColors.surface1,
+            borderRadius: AppRadius.buttonBorder,
             border: Border.all(
-              color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+              color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
             ),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
@@ -477,7 +454,7 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
             children: [
               Padding(
                 padding: EdgeInsets.only(top: maxLines > 1 ? 12.0 : 0.0),
-                child: Icon(icon, size: 20, color: const Color(0xFF14B8A6)),
+                child: Icon(icon, size: 20, color: isDark ? AppColors.rauschPrimary : AppColors.rauschPrimary),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -487,15 +464,15 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
                   maxLines: maxLines,
                   style: TextStyle(
                     fontSize: 14.5,
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                    fontWeight: FontWeight.w500,
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                   ),
                   decoration: KithInputDecoration.borderless(
                     hintText: hint,
                     hintStyle: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w400,
-                      color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
+                      color: isDark ? AppColors.darkTextMuted : AppColors.inkDim,
                     ),
                   ),
                   validator: validator,
@@ -512,7 +489,7 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
               helperText,
               style: TextStyle(
                 fontSize: 11,
-                color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
+                color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
               ),
             ),
           ),
