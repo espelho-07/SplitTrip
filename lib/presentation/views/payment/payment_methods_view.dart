@@ -9,6 +9,7 @@ import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/kith_components.dart';
+import '../../../core/widgets/tactile_pressable.dart';
 import '../../../data/services/local_storage_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 
@@ -414,8 +415,8 @@ class _PaymentMethodsViewState extends State<PaymentMethodsView> {
       backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
       appBar: AppBar(
         title: Text(l10n.paymentMethodsTitle, style: AppTypography.titleMedium(isDark: isDark)),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
+        leadingWidth: 56,
+        leading: KithCircularBackButton(
           onPressed: () => Navigator.pop(context),
         ),
         actions: [

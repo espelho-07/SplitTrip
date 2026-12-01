@@ -63,7 +63,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Verify answer and pro-tip are now revealed
-      expect(find.textContaining('You can start immediately as an anonymous guest'), findsOneWidget);
+      expect(find.textContaining('You can start right away as a guest'), findsOneWidget);
       expect(find.textContaining('Pro-Tip:'), findsOneWidget);
       expect(find.text('Was this helpful?'), findsWidgets);
       expect(find.text('👍 Yes'), findsWidgets);

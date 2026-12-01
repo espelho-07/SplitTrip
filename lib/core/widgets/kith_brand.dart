@@ -155,3 +155,101 @@ class KithBrandLockup extends StatelessWidget {
     );
   }
 }
+
+/// Minimalist line-art Kith Center Brand Emblem (`28dp` default) for the
+/// 5-tab flagship bottom navigation bar.
+class KithBottomBarBrandEmblem extends StatelessWidget {
+  final double size;
+  final bool isActive;
+  final Color activeColor;
+  final Color inactiveColor;
+
+  const KithBottomBarBrandEmblem({
+    super.key,
+    this.size = 26,
+    this.isActive = false,
+    this.activeColor = AppColors.rauschPrimary,
+    this.inactiveColor = AppColors.inkSecondary,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final stroke = isActive ? activeColor : inactiveColor;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _BottomBrandEmblemPainter(
+          strokeColor: stroke,
+          filled: isActive,
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomBrandEmblemPainter extends CustomPainter {
+  final Color strokeColor;
+  final bool filled;
+
+  _BottomBrandEmblemPainter({
+    required this.strokeColor,
+    required this.filled,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width;
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(s * 0.08, s * 0.08, s * 0.84, s * 0.84),
+      Radius.circular(s * 0.28),
+    );
+
+    if (filled) {
+      canvas.drawRRect(
+        rect,
+        Paint()..color = strokeColor.withValues(alpha: 0.14),
+      );
+    }
+
+    final framePaint = Paint()
+      ..color = strokeColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.75;
+    canvas.drawRRect(rect, framePaint);
+
+    // Dual companion arcs + horizon ribbon in crisp line-art
+    canvas.drawCircle(
+      Offset(s * 0.37, s * 0.36),
+      s * 0.09,
+      Paint()
+        ..color = strokeColor
+        ..style = filled ? PaintingStyle.fill : PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
+    canvas.drawCircle(
+      Offset(s * 0.63, s * 0.36),
+      s * 0.09,
+      Paint()
+        ..color = strokeColor
+        ..style = filled ? PaintingStyle.fill : PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
+
+    final arcPath = Path()
+      ..moveTo(s * 0.25, s * 0.69)
+      ..cubicTo(s * 0.36, s * 0.78, s * 0.62, s * 0.50, s * 0.75, s * 0.56);
+    canvas.drawPath(
+      arcPath,
+      Paint()
+        ..color = strokeColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.85
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_BottomBrandEmblemPainter old) =>
+      old.strokeColor != strokeColor || old.filled != filled;
+}

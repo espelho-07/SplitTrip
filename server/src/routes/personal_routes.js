@@ -84,6 +84,15 @@ router.post('/debts/:id/repayments', (req, res, next) => {
   }
 });
 
+router.put('/debts/:id', (req, res, next) => {
+  try {
+    const debt = personalService.updatePersonalDebt(req.user.id, req.params.id, req.body, realtimeHub);
+    res.status(200).json({ debt });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.delete('/debts/:id', (req, res, next) => {
   try {
     const result = personalService.deletePersonalDebt(req.user.id, req.params.id, realtimeHub);
@@ -110,6 +119,20 @@ router.get('/budget', (req, res, next) => {
 router.put('/budget', (req, res, next) => {
   try {
     const result = personalService.setBudget(req.user.id, req.body, realtimeHub);
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/budgets/:category', (req, res, next) => {
+  try {
+    const payload = {
+      ...req.body,
+      category: req.params.category,
+      monthlyLimitInPaise: req.body.monthlyLimitInPaise ?? req.body.limitInPaise ?? req.body.amountInPaise ?? 0,
+    };
+    const result = personalService.setBudget(req.user.id, payload, realtimeHub);
     res.status(200).json(result);
   } catch (err) {
     next(err);

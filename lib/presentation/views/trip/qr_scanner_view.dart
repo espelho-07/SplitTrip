@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../../../core/design_system/motion.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
@@ -280,13 +281,12 @@ class _QrScannerViewState extends State<QrScannerView>
                 child: const Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    SizedBox(
-                      width: 32,
-                      height: 32,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        valueColor: AlwaysStoppedAnimation(AppColors.emeraldLight),
-                      ),
+                    KithBouncingDotsLoader(
+                      dotSize: 7.0,
+                      spacing: 6.0,
+                      dotColor: Colors.white,
+                      elevatedPill: false,
+                      padding: EdgeInsets.zero,
                     ),
                     SizedBox(height: 16),
                     Text(

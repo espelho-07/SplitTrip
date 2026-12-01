@@ -56,7 +56,9 @@ class HomeViewModel extends ChangeNotifier {
       if (event is ExpenseCreatedEvent ||
           event is ExpenseUpdatedEvent ||
           event is ExpenseDeletedEvent ||
-          event is SettlementRecordedEvent) {
+          event is SettlementRecordedEvent ||
+          event is MeshSyncCompletedEvent ||
+          event is OutboxSyncedEvent) {
         _computeLocalBalances(_trips, userId);
         if (!_isDisposed) notifyListeners();
       } else if (event is TripCreatedEvent) {

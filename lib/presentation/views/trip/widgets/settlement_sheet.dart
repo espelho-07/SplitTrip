@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../../../../core/design_system/motion.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/payment/payment_service.dart';
+import '../../../../core/widgets/offline_mode_notice_dialog.dart';
+import '../../../../core/design_system/kith_motion.dart';
+import '../../../../core/design_system/kith_responsive.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -140,6 +144,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
   }) async {
     final transferKey = fromMemberId + toMemberId;
     if (_processingTransferIds.contains(transferKey)) return;
+    if (!mounted) return;
 
     final l10n = context.l10n;
 
@@ -167,6 +172,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
             setState(() => _paidTransferKeys.add(transferKey));
             HapticHelper.success();
             KithSuccessToast.show(context, 'Payment of ${CurrencyFormatter.formatPaise(amountInPaise, currencyCode: widget.trip.currencyCode)} marked as received ✓');
+            await OfflineModeNoticeDialog.showOncePerOfflineSessionIfNeeded(context);
           }
         } finally {
           if (mounted) {
@@ -197,6 +203,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
 
       final success = await UpiPaymentSheet.show(
         context,
+        payerName: 'You',
         recipientName: toName,
         initialRecipientUpiId: recipientUpi,
         amountInPaise: amountInPaise,
@@ -248,23 +255,86 @@ class _SettlementSheetState extends State<SettlementSheet> {
 
     // SCENARIO 3: Third Party / Creator recording for others (Alice pays Bob)
     if (widget.onRecordTransfer != null) {
-      final confirmed = await showDialog<bool>(
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final confirmed = await showKithModalBottomSheet<bool>(
         context: context,
-        builder: (dCtx) => AlertDialog(
-          shape: const RoundedRectangleBorder(borderRadius: AppRadius.lgBorder),
-          title: Text(l10n.settlementRecordDialogTitle),
-          content: Text(l10n.settlementRecordDialogBody(fromName, CurrencyFormatter.formatPaise(amountInPaise, currencyCode: widget.trip.currencyCode), toName)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dCtx, false),
-              child: Text(l10n.actionCancel),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: AppColors.emeraldPrimary),
-              onPressed: () => Navigator.pop(dCtx, true),
-              child: Text(l10n.actionConfirm),
-            ),
-          ],
+        builder: (sCtx) => Container(
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
+            borderRadius: AppRadius.topSheetBorder,
+          ),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            MediaQuery.paddingOf(sCtx).bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.white24 : const Color(0xFFDDDDDD),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                l10n.settlementRecordDialogTitle,
+                style: AppTypography.titleMedium(isDark: isDark),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                l10n.settlementRecordDialogBody(
+                  fromName,
+                  CurrencyFormatter.formatPaise(
+                    amountInPaise,
+                    currencyCode: widget.trip.currencyCode,
+                  ),
+                  toName,
+                ),
+                style: AppTypography.bodyMedium(isDark: isDark),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sCtx, false),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        side: BorderSide(
+                          color: isDark
+                              ? AppColors.darkBorderSubtle
+                              : const Color(0xFFEBEBEB),
+                        ),
+                        shape: const StadiumBorder(),
+                      ),
+                      child: Text(l10n.actionCancel),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        backgroundColor: AppColors.rauschPrimary,
+                        foregroundColor: Colors.white,
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: () => Navigator.pop(sCtx, true),
+                      child: Text(l10n.actionConfirm),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       );
 
@@ -284,6 +354,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
             setState(() => _paidTransferKeys.add(transferKey));
             HapticHelper.success();
             KithSuccessToast.show(context, l10n.settlementPaidSuccess);
+            await OfflineModeNoticeDialog.showOncePerOfflineSessionIfNeeded(context);
           }
         } finally {
           if (mounted) {
@@ -303,23 +374,20 @@ class _SettlementSheetState extends State<SettlementSheet> {
     final formattedAmt = CurrencyFormatter.formatPaise(amountInPaise, currencyCode: widget.trip.currencyCode);
     final l10n = context.l10n;
 
-    return showModalBottomSheet<bool>(
+    return showKithModalBottomSheet<bool>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       builder: (ctx) {
         final isDark = Theme.of(ctx).brightness == Brightness.dark;
-        return Container(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.9,
-          ),
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF0F1418) : Colors.white,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            border: Border.all(
-              color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+        return KithResponsiveShell(
+          maxWidth: KithBreakpoints.maxSheetWidth,
+          child: Container(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.9,
             ),
+            padding: EdgeInsets.all(ctx.isCompactPhone ? 16 : 24),
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           ),
           child: SingleChildScrollView(
             physics: const BouncingScrollPhysics(),
@@ -362,15 +430,15 @@ class _SettlementSheetState extends State<SettlementSheet> {
                           l10n.settlementConfirmReceivedTitle,
                           style: TextStyle(
                             fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                           ),
                         ),
                         Text(
                           l10n.settlementConfirmReceivedBody(formattedAmt, fromName),
                           style: TextStyle(
                             fontSize: 13,
-                            color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                            color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                           ),
                         ),
                       ],
@@ -382,10 +450,10 @@ class _SettlementSheetState extends State<SettlementSheet> {
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF161D24) : const Color(0xFFF8FAFC),
+                  color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+                    color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
                   ),
                 ),
                 child: Row(
@@ -449,6 +517,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
             ],
           ),
         ),
+        ),
       );
       },
     );
@@ -463,6 +532,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
     required String transferKey,
   }) async {
     if (_processingTransferIds.contains(transferKey)) return;
+    if (!mounted) return;
     setState(() => _processingTransferIds.add(transferKey));
     HapticHelper.success();
 
@@ -521,6 +591,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
     required String transferKey,
   }) async {
     if (_processingTransferIds.contains(transferKey)) return;
+    if (!mounted) return;
     setState(() => _processingTransferIds.add(transferKey));
     HapticHelper.heavy();
 
@@ -648,10 +719,8 @@ class _SettlementSheetState extends State<SettlementSheet> {
       return matches && (isSettled || st == 'paid' || st == 'confirmed' || st == 'completed');
     }).toList();
 
-    showModalBottomSheet(
+    showKithModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       builder: (modalCtx) {
         return Container(
           constraints: BoxConstraints(
@@ -686,14 +755,14 @@ class _SettlementSheetState extends State<SettlementSheet> {
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.receipt_long_rounded, size: 20, color: Color(0xFF14B8A6)),
+                            const Icon(Icons.receipt_long_rounded, size: 20, color: AppColors.rauschPrimary),
                             const SizedBox(width: 8),
                             Text(
                               'Detailed Hisab',
                               style: TextStyle(
                                 fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                                color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                fontWeight: FontWeight.w700,
+                                color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                               ),
                             ),
                           ],
@@ -703,7 +772,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                           'Breakdown between $fromName and $toName',
                           style: TextStyle(
                             fontSize: 13,
-                            color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                            color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -722,10 +791,10 @@ class _SettlementSheetState extends State<SettlementSheet> {
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF161D24) : const Color(0xFFF1F5F9),
+                  color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+                    color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
                   ),
                 ),
                 child: Row(
@@ -737,7 +806,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
-                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                          color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -747,8 +816,9 @@ class _SettlementSheetState extends State<SettlementSheet> {
                       CurrencyFormatter.formatPaise(settlementAmountInPaise, currencyCode: widget.trip.currencyCode),
                       style: const TextStyle(
                         fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                        color: Color(0xFF14B8A6),
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                        color: AppColors.airbnbSuccess,
                       ),
                     ),
                   ],
@@ -767,7 +837,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 13.5,
-                              color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                              color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                             ),
                           ),
                         ),
@@ -780,7 +850,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                         style: const TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF14B8A6),
+                          color: AppColors.airbnbSuccess,
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -874,10 +944,10 @@ class _SettlementSheetState extends State<SettlementSheet> {
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF131A20) : const Color(0xFFF8FAFC),
+                        color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+                          color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
                         ),
                       ),
                       child: Column(
@@ -907,10 +977,10 @@ class _SettlementSheetState extends State<SettlementSheet> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('Final Settlement Amount:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                              const Text('Final Settlement Amount:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                               Text(
                                 CurrencyFormatter.formatPaise(settlementAmountInPaise, currencyCode: widget.trip.currencyCode),
-                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF14B8A6)),
+                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.airbnbSuccess),
                               ),
                             ],
                           ),
@@ -936,11 +1006,12 @@ class _SettlementSheetState extends State<SettlementSheet> {
     required bool isPositive,
     bool neutralTag = false,
   }) {
+    final successColor = isDark ? AppColors.positiveGreenDark : AppColors.airbnbSuccess;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF161D24) : const Color(0xFFF1F5F9),
+        color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
@@ -960,7 +1031,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                   subtitle,
                   style: TextStyle(
                     fontSize: 11,
-                    color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                    color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -975,18 +1046,18 @@ class _SettlementSheetState extends State<SettlementSheet> {
               color: neutralTag
                   ? (isDark ? Colors.white12 : Colors.black12)
                   : (isPositive
-                      ? const Color(0xFF14B8A6).withValues(alpha: 0.15)
-                      : Colors.orange.withValues(alpha: 0.15)),
+                      ? (isDark ? successColor.withValues(alpha: 0.16) : AppColors.successSoftTint)
+                      : AppColors.rauschSoftTint),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
               shareText,
               style: TextStyle(
                 fontSize: 12,
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w700,
                 color: neutralTag
-                    ? (isDark ? Colors.white70 : Colors.black87)
-                    : (isPositive ? const Color(0xFF14B8A6) : Colors.orange.shade800),
+                    ? (isDark ? Colors.white70 : AppColors.inkPrimary)
+                    : (isPositive ? successColor : AppColors.rauschPrimary),
               ),
             ),
           ),
@@ -1046,14 +1117,30 @@ class _SettlementSheetState extends State<SettlementSheet> {
         maxHeight: MediaQuery.of(context).size.height * 0.88,
       ),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurfaceCard : AppColors.lightSurfaceCard,
+        color: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
         borderRadius: AppRadius.topSheetBorder,
       ),
-      padding: AppSpacing.bottomSheetPadding,
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        MediaQuery.paddingOf(context).bottom + 20,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: isDark ? Colors.white24 : const Color(0xFFDDDDDD),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
           // Header with safe Expanded
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1090,34 +1177,29 @@ class _SettlementSheetState extends State<SettlementSheet> {
           Expanded(
             child: ListView(
               children: [
-                // User Net Balance Summary Hero Card
+                // Calm, Airy User Net Balance Summary Hero Card
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: myNetBalance > 0
-                          ? [const Color(0xFF0D9488), const Color(0xFF14B8A6)]
-                          : myNetBalance < 0
-                              ? [const Color(0xFFB91C1C), const Color(0xFFEF4444)]
-                              : (isDark
-                                  ? [const Color(0xFF1E293B), const Color(0xFF0F172A)]
-                                  : [const Color(0xFFF1F5F9), const Color(0xFFE2E8F0)]),
+                    color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
                     ),
-                    borderRadius: BorderRadius.circular(18),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.08),
-                        blurRadius: 8,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
                   ),
                   child: Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.all(10),
+                        width: 44,
+                        height: 44,
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.2),
+                          color: myNetBalance > 0
+                              ? (isDark
+                                  ? AppColors.positiveGreenDark.withValues(alpha: 0.16)
+                                  : const Color(0xFFE8F5E9))
+                              : myNetBalance < 0
+                                  ? AppColors.rauschSoftTint
+                                  : (isDark ? AppColors.darkSurfaceCard : Colors.white),
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
@@ -1126,8 +1208,12 @@ class _SettlementSheetState extends State<SettlementSheet> {
                               : myNetBalance < 0
                                   ? Icons.arrow_upward_rounded
                                   : Icons.check_circle_rounded,
-                          color: Colors.white,
-                          size: 24,
+                          color: myNetBalance > 0
+                              ? (isDark ? AppColors.positiveGreenDark : AppColors.airbnbSuccess)
+                              : myNetBalance < 0
+                                  ? AppColors.rauschPrimary
+                                  : AppColors.airbnbSuccess,
+                          size: 22,
                         ),
                       ),
                       const SizedBox(width: 14),
@@ -1143,20 +1229,26 @@ class _SettlementSheetState extends State<SettlementSheet> {
                                       ? 'Total you owe'
                                       : 'All settled up',
                               style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white.withValues(alpha: 0.85),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               myNetBalance != 0
                                   ? CurrencyFormatter.formatPaise(myNetBalance.abs(), currencyCode: widget.trip.currencyCode)
-                                  : 'Zero outstanding dues 🎉',
-                              style: const TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w900,
-                                color: Colors.white,
+                                  : 'Zero outstanding dues',
+                              style: TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.5,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                                color: myNetBalance > 0
+                                    ? (isDark ? AppColors.positiveGreenDark : AppColors.airbnbSuccess)
+                                    : myNetBalance < 0
+                                        ? AppColors.rauschPrimary
+                                        : (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
                               ),
                             ),
                           ],
@@ -1166,14 +1258,14 @@ class _SettlementSheetState extends State<SettlementSheet> {
                   ),
                 ),
 
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
 
-                // Segmented Toggle Tabs: [ My Dues ] | [ View Everyone ]
+                // Smooth Segmented Toggle Tabs: [ My Dues ] | [ View Everyone ]
                 Container(
                   padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF161D24) : const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(12),
+                    color: isDark ? AppColors.darkSurfaceSubtle : const Color(0xFFEBEBEB),
+                    borderRadius: BorderRadius.circular(100),
                   ),
                   child: Row(
                     children: [
@@ -1183,19 +1275,20 @@ class _SettlementSheetState extends State<SettlementSheet> {
                             HapticHelper.selection();
                             setState(() => _showEveryone = false);
                           },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(vertical: 9),
                             decoration: BoxDecoration(
                               color: !_showEveryone
-                                  ? (isDark ? const Color(0xFF222C36) : Colors.white)
+                                  ? (isDark ? AppColors.darkSurfaceCard : Colors.white)
                                   : Colors.transparent,
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: BorderRadius.circular(100),
                               boxShadow: !_showEveryone
                                   ? [
                                       BoxShadow(
                                         color: Colors.black.withValues(alpha: 0.06),
-                                        blurRadius: 4,
-                                        offset: const Offset(0, 1),
+                                        blurRadius: 6,
+                                        offset: const Offset(0, 2),
                                       )
                                     ]
                                   : null,
@@ -1204,11 +1297,11 @@ class _SettlementSheetState extends State<SettlementSheet> {
                             child: Text(
                               'My Dues (${mySettlements.length})',
                               style: TextStyle(
-                                fontSize: 13,
+                                fontSize: 13.5,
                                 fontWeight: !_showEveryone ? FontWeight.w700 : FontWeight.w500,
                                 color: !_showEveryone
-                                    ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                    : (isDark ? AppColors.darkTextMuted : const Color(0xFF64748B)),
+                                    ? (isDark ? Colors.white : AppColors.inkPrimary)
+                                    : (isDark ? AppColors.darkTextMuted : AppColors.inkMuted),
                               ),
                             ),
                           ),
@@ -1220,19 +1313,20 @@ class _SettlementSheetState extends State<SettlementSheet> {
                             HapticHelper.selection();
                             setState(() => _showEveryone = true);
                           },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(vertical: 9),
                             decoration: BoxDecoration(
                               color: _showEveryone
-                                  ? (isDark ? const Color(0xFF222C36) : Colors.white)
+                                  ? (isDark ? AppColors.darkSurfaceCard : Colors.white)
                                   : Colors.transparent,
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: BorderRadius.circular(100),
                               boxShadow: _showEveryone
                                   ? [
                                       BoxShadow(
                                         color: Colors.black.withValues(alpha: 0.06),
-                                        blurRadius: 4,
-                                        offset: const Offset(0, 1),
+                                        blurRadius: 6,
+                                        offset: const Offset(0, 2),
                                       )
                                     ]
                                   : null,
@@ -1241,11 +1335,11 @@ class _SettlementSheetState extends State<SettlementSheet> {
                             child: Text(
                               'View Everyone (${settlements.length})',
                               style: TextStyle(
-                                fontSize: 13,
+                                fontSize: 13.5,
                                 fontWeight: _showEveryone ? FontWeight.w700 : FontWeight.w500,
                                 color: _showEveryone
-                                    ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                    : (isDark ? AppColors.darkTextMuted : const Color(0xFF64748B)),
+                                    ? (isDark ? Colors.white : AppColors.inkPrimary)
+                                    : (isDark ? AppColors.darkTextMuted : AppColors.inkMuted),
                               ),
                             ),
                           ),
@@ -1417,24 +1511,24 @@ class _SettlementSheetState extends State<SettlementSheet> {
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurfaceCard : Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
           color: isMe
-              ? AppColors.emeraldPrimary.withValues(alpha: isDark ? 0.6 : 0.45)
-              : (isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle),
-          width: isMe ? 1.4 : 0.8,
+              ? AppColors.rauschPrimary.withValues(alpha: isDark ? 0.5 : 0.35)
+              : (isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB)),
+          width: isMe ? 1.3 : 1.0,
         ),
-        boxShadow: [
+        boxShadow: isDark ? null : const [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
+            color: Color(0x0A000000),
+            blurRadius: 12,
+            offset: Offset(0, 4),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         child: Column(
           children: [
             // Header: Tap to toggle expand/collapse
@@ -1471,7 +1565,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                                   style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w700,
-                                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                                   ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -1482,7 +1576,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                   decoration: BoxDecoration(
-                                    color: AppColors.emeraldPrimary.withValues(alpha: 0.15),
+                                    color: AppColors.rauschSoftTint,
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
@@ -1490,7 +1584,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                                     style: const TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w700,
-                                      color: AppColors.emeraldPrimary,
+                                      color: AppColors.rauschPrimary,
                                     ),
                                   ),
                                 ),
@@ -1500,7 +1594,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFF64748B).withValues(alpha: 0.15),
+                                    color: const Color(0xFF64748B).withValues(alpha: 0.14),
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: const Text(
@@ -1526,7 +1620,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                                         : '${toPay.length} to pay • ${toReceive.length} to receive')),
                             style: TextStyle(
                               fontSize: 11.5,
-                              color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                              color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                             ),
                           ),
                         ],
@@ -1536,24 +1630,24 @@ class _SettlementSheetState extends State<SettlementSheet> {
 
                     // Net balance pill badge
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
                         color: toPay.isEmpty && toReceive.isEmpty
-                            ? (isDark ? const Color(0xFF13221C) : const Color(0xFFECFDF5))
+                            ? (isDark ? AppColors.positiveGreenDark.withValues(alpha: 0.14) : AppColors.successSoftTint)
                             : (netInPaise > 0
-                                ? (isDark ? const Color(0xFF13221C) : const Color(0xFFECFDF5))
+                                ? (isDark ? AppColors.positiveGreenDark.withValues(alpha: 0.14) : AppColors.successSoftTint)
                                 : (netInPaise < 0
-                                    ? (isDark ? const Color(0xFF281414) : const Color(0xFFFEF2F2))
-                                    : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)))),
-                        borderRadius: BorderRadius.circular(20),
+                                    ? AppColors.rauschSoftTint
+                                    : (isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground))),
+                        borderRadius: BorderRadius.circular(100),
                         border: Border.all(
                           color: toPay.isEmpty && toReceive.isEmpty
-                              ? AppColors.emeraldPrimary.withValues(alpha: 0.3)
+                              ? AppColors.airbnbSuccess.withValues(alpha: 0.3)
                               : (netInPaise > 0
-                                  ? AppColors.positiveGreenLight.withValues(alpha: 0.4)
+                                  ? AppColors.airbnbSuccess.withValues(alpha: 0.35)
                                   : (netInPaise < 0
-                                      ? AppColors.negativeRedLight.withValues(alpha: 0.4)
-                                      : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1)))),
+                                      ? AppColors.rauschPrimary.withValues(alpha: 0.35)
+                                      : (isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB)))),
                           width: 0.8,
                         ),
                       ),
@@ -1569,12 +1663,12 @@ class _SettlementSheetState extends State<SettlementSheet> {
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
                           color: toPay.isEmpty && toReceive.isEmpty
-                              ? AppColors.emeraldPrimary
+                              ? AppColors.airbnbSuccess
                               : (netInPaise > 0
-                                  ? AppColors.positiveGreenLight
+                                  ? AppColors.airbnbSuccess
                                   : (netInPaise < 0
-                                      ? AppColors.negativeRedLight
-                                      : (isDark ? Colors.white70 : const Color(0xFF475569)))),
+                                      ? AppColors.rauschPrimary
+                                      : (isDark ? AppColors.darkTextSecondary : AppColors.inkMuted))),
                         ),
                       ),
                     ),
@@ -1743,13 +1837,13 @@ class _SettlementSheetState extends State<SettlementSheet> {
     final isPaid = _paidTransferKeys.contains(transferKey);
 
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF141C24) : const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(12),
+        color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isDark ? const Color(0xFF23303E) : const Color(0xFFE2E8F0),
-          width: 0.8,
+          color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
+          width: 1,
         ),
       ),
       child: Column(
@@ -1764,16 +1858,16 @@ class _SettlementSheetState extends State<SettlementSheet> {
                     Icon(
                       isOutgoing ? Icons.arrow_outward_rounded : Icons.south_west_rounded,
                       size: 16,
-                      color: isOutgoing ? AppColors.negativeRedLight : AppColors.positiveGreenLight,
+                      color: isOutgoing ? AppColors.rauschPrimary : AppColors.airbnbSuccess,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         isOutgoing ? 'Pays $toName' : 'Receives from $fromName',
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 13.5,
                           fontWeight: FontWeight.w700,
-                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                          color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1786,13 +1880,13 @@ class _SettlementSheetState extends State<SettlementSheet> {
                 CurrencyFormatter.formatPaise(s.amountInPaise, currencyCode: widget.trip.currencyCode),
                 style: TextStyle(
                   fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
-                  color: isOutgoing ? AppColors.negativeRedLight : AppColors.positiveGreenLight,
+                  fontWeight: FontWeight.w700,
+                  color: isOutgoing ? AppColors.rauschPrimary : AppColors.airbnbSuccess,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
 
           // Action bar: "View in detail" button + Payment / Receipt Action
           Wrap(
@@ -1803,7 +1897,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
             children: [
               // "View in detail" button
               InkWell(
-                borderRadius: AppRadius.buttonBorder,
+                borderRadius: BorderRadius.circular(100),
                 onTap: () => _showDetailedHisabModal(
                   context: context,
                   isDark: isDark,
@@ -1814,25 +1908,25 @@ class _SettlementSheetState extends State<SettlementSheet> {
                   settlementAmountInPaise: s.amountInPaise,
                 ),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   decoration: BoxDecoration(
-                    color: AppColors.babuTeal.withValues(alpha: 0.12),
-                    borderRadius: AppRadius.buttonBorder,
+                    color: isDark ? AppColors.darkSurfaceCard : Colors.white,
+                    borderRadius: BorderRadius.circular(100),
                     border: Border.all(
-                      color: AppColors.babuTeal.withValues(alpha: 0.3),
+                      color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
                     ),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.receipt_long_rounded, size: 14, color: AppColors.babuTeal),
-                      SizedBox(width: 5),
+                      Icon(Icons.receipt_long_rounded, size: 14, color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
+                      const SizedBox(width: 5),
                       Text(
                         'View in detail',
                         style: TextStyle(
                           fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.babuTeal,
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                         ),
                       ),
                     ],
@@ -1855,16 +1949,22 @@ class _SettlementSheetState extends State<SettlementSheet> {
                               isReceiverCurrentUser: false,
                             ),
                     style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      minimumSize: const Size(0, 34),
                       backgroundColor: AppColors.rauschPrimary,
                       foregroundColor: Colors.white,
-                      shape: const RoundedRectangleBorder(borderRadius: AppRadius.buttonBorder),
+                      shape: const StadiumBorder(),
                     ),
                     icon: isProcessing
-                        ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.flash_on_rounded, size: 13),
-                    label: const Text('Pay via UPI', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                        ? const KithBouncingDotsLoader(
+                            elevatedPill: false,
+                            dotColor: Colors.white,
+                            dotSize: 3.5,
+                            spacing: 2.5,
+                            padding: EdgeInsets.zero,
+                          )
+                        : const Icon(Icons.flash_on_rounded, size: 14),
+                    label: const Text('Pay with UPI', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                   ),
                 ] else ...[
                   OutlinedButton.icon(
@@ -1967,8 +2067,9 @@ class _SettlementSheetState extends State<SettlementSheet> {
     }
 
     return SurfaceCard(
-      backgroundColor: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
-      padding: const EdgeInsets.all(16.0),
+      backgroundColor: isDark ? AppColors.darkSurfaceSubtle : Colors.white,
+      borderRadius: BorderRadius.circular(20),
+      padding: const EdgeInsets.all(18.0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2015,7 +2116,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.arrow_forward_rounded, size: 16, color: AppColors.emeraldPrimary),
+                    const Icon(Icons.arrow_forward_rounded, size: 16, color: AppColors.rauschPrimary),
                     const SizedBox(height: 2),
                     CurrencyDisplay(
                       amountInPaise: s.amountInPaise,
@@ -2099,14 +2200,20 @@ class _SettlementSheetState extends State<SettlementSheet> {
                             height: 32,
                             child: ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF14B8A6),
+                                backgroundColor: AppColors.airbnbSuccess,
                                 foregroundColor: Colors.white,
                                 padding: EdgeInsets.zero,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                shape: const StadiumBorder(),
                                 elevation: 0,
                               ),
                               icon: isProcessing
-                                  ? const SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                  ? const KithBouncingDotsLoader(
+                                      elevatedPill: false,
+                                      dotColor: Colors.white,
+                                      dotSize: 3.5,
+                                      spacing: 2.5,
+                                      padding: EdgeInsets.zero,
+                                    )
                                   : const Icon(Icons.check_circle_rounded, size: 14),
                               label: const Text('Yes, Received ✓', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                               onPressed: isProcessing
@@ -2131,7 +2238,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                                 foregroundColor: Colors.orange.shade800,
                                 side: BorderSide(color: Colors.orange.shade400),
                                 padding: EdgeInsets.zero,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                shape: const StadiumBorder(),
                               ),
                               onPressed: isProcessing
                                   ? null
@@ -2166,13 +2273,12 @@ class _SettlementSheetState extends State<SettlementSheet> {
                   children: [
                     Row(
                       children: [
-                        const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(Colors.amber),
-                          ),
+                        const KithBouncingDotsLoader(
+                          elevatedPill: false,
+                          dotColor: Colors.amber,
+                          dotSize: 3.5,
+                          spacing: 2.5,
+                          padding: EdgeInsets.zero,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -2290,35 +2396,35 @@ class _SettlementSheetState extends State<SettlementSheet> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF14B8A6).withValues(alpha: 0.12),
+                  color: isDark ? AppColors.positiveGreenDark.withValues(alpha: 0.14) : AppColors.successSoftTint,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF14B8A6).withValues(alpha: 0.4)),
+                  border: Border.all(color: AppColors.airbnbSuccess.withValues(alpha: 0.35)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.receipt_long_rounded, size: 16, color: Color(0xFF14B8A6)),
+                        const Icon(Icons.receipt_long_rounded, size: 16, color: AppColors.airbnbSuccess),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
                             '$fromName submitted payment proof',
-                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF14B8A6)),
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.airbnbSuccess),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
                     SizedBox(
-                      height: 32,
+                      height: 34,
                       width: double.infinity,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF14B8A6),
+                          backgroundColor: AppColors.airbnbSuccess,
                           foregroundColor: Colors.white,
                           padding: EdgeInsets.zero,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          shape: const StadiumBorder(),
                           elevation: 0,
                         ),
                         icon: const Icon(Icons.visibility_rounded, size: 14),
@@ -2352,12 +2458,12 @@ class _SettlementSheetState extends State<SettlementSheet> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF14B8A6).withValues(alpha: 0.1),
+                  color: isDark ? AppColors.positiveGreenDark.withValues(alpha: 0.14) : AppColors.successSoftTint,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
                   'Proof submitted • Awaiting review by $toName',
-                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF14B8A6)),
+                  style: const TextStyle(fontSize: 11.5, color: AppColors.airbnbSuccess),
                 ),
               ),
             ],
@@ -2370,7 +2476,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
                   l10n.settlementUpiReadyTag(toMember!.upiId!),
                   style: TextStyle(
                     fontSize: 11,
-                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                    color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -2386,7 +2492,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
               children: [
                 // "View in detail" button
                 InkWell(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(100),
                   onTap: () => _showDetailedHisabModal(
                     context: context,
                     isDark: isDark,
@@ -2397,25 +2503,25 @@ class _SettlementSheetState extends State<SettlementSheet> {
                     settlementAmountInPaise: s.amountInPaise,
                   ),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
-                      color: AppColors.babuTeal.withValues(alpha: 0.12),
-                      borderRadius: AppRadius.buttonBorder,
+                      color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
+                      borderRadius: BorderRadius.circular(100),
                       border: Border.all(
-                        color: AppColors.babuTeal.withValues(alpha: 0.3),
+                        color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
                       ),
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.receipt_long_rounded, size: 14, color: AppColors.babuTeal),
-                        SizedBox(width: 5),
+                        Icon(Icons.receipt_long_rounded, size: 14, color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
+                        const SizedBox(width: 5),
                         Text(
                           'View in detail',
                           style: TextStyle(
                             fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.babuTeal,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                           ),
                         ),
                       ],
@@ -2494,25 +2600,29 @@ class _SettlementSheetState extends State<SettlementSheet> {
                     )
                   else
                     SizedBox(
-                      height: 34,
+                      height: 40,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                           backgroundColor: AppColors.rauschPrimary,
                           foregroundColor: Colors.white,
-                          shape: const RoundedRectangleBorder(borderRadius: AppRadius.buttonBorder),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(100),
+                          ),
                           elevation: 0,
                         ),
                         icon: isProcessing
-                            ? const SizedBox(
-                                width: 12,
-                                height: 12,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            ? const KithBouncingDotsLoader(
+                                elevatedPill: false,
+                                dotColor: Colors.white,
+                                dotSize: 3.5,
+                                spacing: 2.5,
+                                padding: EdgeInsets.zero,
                               )
                             : Icon(actionButtonIcon, size: 15),
                         label: Text(
                           actionButtonLabel,
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                         ),
                         onPressed: isProcessing
                             ? null
@@ -2562,10 +2672,10 @@ class _SettlementSheetState extends State<SettlementSheet> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF131A20) : const Color(0xFFF1F5F9),
+        color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreenLight).withValues(alpha: 0.2),
+          color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
         ),
       ),
       child: Row(
@@ -2590,24 +2700,24 @@ class _SettlementSheetState extends State<SettlementSheet> {
                   'Settled$dateStr',
                   style: TextStyle(
                     fontSize: 11,
-                    color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                    color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                   ),
                 ),
               ],
             ),
           ),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: const Color(0xFF14B8A6).withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(8),
+              color: isDark ? AppColors.positiveGreenDark.withValues(alpha: 0.16) : AppColors.successSoftTint,
+              borderRadius: BorderRadius.circular(100),
             ),
             child: Text(
               formattedAmt,
               style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                color: Color(0xFF14B8A6),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.airbnbSuccess,
               ),
             ),
           ),

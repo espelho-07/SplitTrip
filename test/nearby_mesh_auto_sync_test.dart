@@ -143,7 +143,7 @@ void main() {
   });
 
   group('NearbyTripFriendsRadarSheet UI Widget Tests', () {
-    testWidgets('4. Renders radar graphic, 10 trip members, and Sync All button', (tester) async {
+    testWidgets('4. Renders radar graphic, 10 trip members, and passive Done action without manual Sync button', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -175,8 +175,9 @@ void main() {
       expect(find.text('Aditya'), findsOneWidget);
       expect(find.text('Sneha'), findsOneWidget);
 
-      // Verify bottom button
-      expect(find.text('Sync Trip with Cloud & Friends'), findsOneWidget);
+      // Verify bottom button is passive Done (no manual Sync button)
+      expect(find.text('Sync Trip with Cloud & Friends'), findsNothing);
+      expect(find.text('Done'), findsOneWidget);
     });
   });
 }

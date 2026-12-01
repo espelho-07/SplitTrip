@@ -1,3 +1,5 @@
+import '../../core/config/app_config.dart';
+
 enum AppExperienceMode {
   tripsOnly('trips_only', 'Trips Only', 'Focused purely on group trips, splits & settlements'),
   tripsAndExpenses('trips_expenses', 'Trips + Expenses', 'Group trips plus personal expense tracking & lending/borrowing'),
@@ -15,6 +17,9 @@ enum AppExperienceMode {
   bool get includesIpo => this == AppExperienceMode.tripsAndIpo || this == AppExperienceMode.all;
 
   static AppExperienceMode fromKey(String? key) {
+    if (AppConfig.isMain) {
+      return AppExperienceMode.tripsOnly;
+    }
     switch (key) {
       case 'trips_only':
         return AppExperienceMode.tripsOnly;

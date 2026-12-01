@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kith_app/core/theme/app_motion.dart';
 import 'package:kith_app/core/widgets/kith_components.dart';
+import 'package:kith_app/core/widgets/tactile_pressable.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -95,15 +96,23 @@ void main() {
       expect(find.text('₹4,500'), findsOneWidget);
 
       final gesture = await tester.startGesture(tester.getCenter(find.text('Flight to Tokyo')));
-      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
 
-      final animatedScale = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
-      expect(animatedScale.scale, 0.985);
+      final pressedTransform = tester.widget<ScaleTransition>(
+        find.descendant(
+          of: find.byType(TactilePressable),
+          matching: find.byType(ScaleTransition),
+        ),
+      );
+      expect(pressedTransform.scale.value, closeTo(0.97, 0.005));
 
       await gesture.up();
+      await tester.pump();
       await tester.pumpAndSettle();
 
       expect(tapped, isTrue);
+      expect(pressedTransform.scale.value, closeTo(1.0, 0.005));
     });
   });
 

@@ -4,6 +4,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import '../../../core/design_system/motion.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/services/recovery_key_service.dart';
 import '../../../core/theme/app_colors.dart';
@@ -12,6 +13,7 @@ import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/kith_brand.dart';
 import '../../../data/services/local_storage_service.dart';
 import '../../../data/services/sync_service.dart';
+import '../../router/app_router.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/home_viewmodel.dart';
 
@@ -41,7 +43,7 @@ class RecoveryProgressView extends StatefulWidget {
 
   static Future<void> push(BuildContext context, String recoveryKey) {
     return Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      KithPredictiveSlidePage.route<void>(
         builder: (_) => RecoveryProgressView(recoveryKey: recoveryKey),
       ),
     );
@@ -387,13 +389,12 @@ class _RecoveryProgressViewState extends State<RecoveryProgressView> {
             child: isDone
                 ? const Icon(Icons.check, size: 14, color: Colors.white)
                 : isCurrent
-                    ? const SizedBox(
-                        width: 12,
-                        height: 12,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppColors.emeraldPrimary,
-                        ),
+                    ? const KithBouncingDotsLoader(
+                        dotSize: 3.5,
+                        spacing: 2.5,
+                        dotColor: AppColors.emeraldPrimary,
+                        elevatedPill: false,
+                        padding: EdgeInsets.zero,
                       )
                     : Container(
                         width: 6,

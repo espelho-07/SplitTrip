@@ -2,13 +2,16 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import '../../core/config/feature_flags.dart';
 import '../../core/events/app_event_bus.dart';
 import '../../core/events/app_events.dart';
 import '../../core/network/realtime_client.dart';
+import '../../core/services/connectivity_service.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../data/repositories/expense_repository.dart';
 import '../../data/repositories/trip_repository.dart';
 import '../../domain/engine/balance_engine.dart';
+import '../../domain/engine/deterministic_ledger_reconciler.dart';
 import '../../domain/enums/trip_lifecycle.dart';
 import '../../domain/models/activity_log.dart';
 import '../../domain/models/balance_summary.dart';
@@ -25,6 +28,8 @@ class TripDetailViewModel extends ChangeNotifier {
   final RealtimeClient? realtimeClient;
   final LocalStorageService? storage;
   final AppEventBus? eventBus;
+  final FeatureFlags? featureFlags;
+  final ConnectivityService? connectivityService;
   final bool enablePeriodicHeartbeat;
 
   Trip? _trip;
@@ -57,6 +62,8 @@ class TripDetailViewModel extends ChangeNotifier {
     this.storage,
     this.realtimeClient,
     this.eventBus,
+    this.featureFlags,
+    this.connectivityService,
     this.enablePeriodicHeartbeat = true,
   }) {
     storage?.addOnClearDataListener(clearData);
@@ -91,8 +98,23 @@ class TripDetailViewModel extends ChangeNotifier {
         if (!_isDisposed) notifyListeners();
         return;
       } else if (event is TripJoinedEvent && event.trip.id == _trip!.id) {
-        _trip = event.trip;
-        isMatch = true;
+        _trip = _trip!.mergeWith(event.trip);
+        final cachedSettlements = expenseRepo.getCachedSettlements(_trip!.id);
+        _balanceSummary = BalanceEngine.calculateBalances(
+          members: _trip!.members,
+          expenses: _expenses,
+          settlements: cachedSettlements,
+          currentUserId: currentUserId,
+        );
+        if (!_isDisposed) notifyListeners();
+        refresh(currentUserId);
+        return;
+      } else if (event is MeshSyncCompletedEvent && event.tripId == _trip!.id) {
+        hydrateLocally(_trip!.id, currentUserId);
+        return;
+      } else if (event is OutboxSyncedEvent) {
+        hydrateLocally(_trip!.id, currentUserId);
+        return;
       }
 
       if (isMatch) {
@@ -121,6 +143,23 @@ class TripDetailViewModel extends ChangeNotifier {
   List<JourneyStop> get journeyStops => _journeyStops;
   List<TripMemory> get tripMemories => _tripMemories;
   List<JourneyMoment> get journeyMoments => _journeyMoments;
+  LedgerReconciliationSnapshot? get ledgerSnapshot {
+    if (_trip == null) return null;
+    final rawExpenses = storage?.getSavedExpenses(_trip!.id) ?? const [];
+    final logicalTimestamps = <String, int>{
+      for (final raw in rawExpenses)
+        if ((raw['id'] ?? '').toString().isNotEmpty)
+          raw['id'].toString():
+              DeterministicLedgerReconciler.keyForRawMap(raw).logicalTimestamp,
+    };
+    return DeterministicLedgerReconciler.reconcile(
+      members: _trip!.members,
+      expenses: _expenses,
+      settlements: expenseRepo.getCachedSettlements(_trip!.id),
+      logicalTimestampsById: logicalTimestamps,
+    );
+  }
+  String? get ledgerFingerprint => ledgerSnapshot?.fingerprint;
   bool get isLoading => _isLoading;
   bool get isLoadingActivity => _isLoadingActivity;
   bool get isCompleting => _isCompleting;
@@ -330,7 +369,7 @@ class TripDetailViewModel extends ChangeNotifier {
         if (event.data['expense'] is Map<String, dynamic>) {
           final expense = Expense.fromJson(event.data['expense'] as Map<String, dynamic>);
           _expenses.removeWhere((e) => e.id == expense.id);
-          _expenses.insert(0, expense);
+          _expenses = DeterministicLedgerReconciler.sortExpenses([..._expenses, expense]);
           _recomputeLocalBalances();
           _activityLogs = tripRepo.getCachedActivityLogs(_trip!.id);
           notifyListeners();
@@ -339,12 +378,9 @@ class TripDetailViewModel extends ChangeNotifier {
       } else if (event.type == 'expense_updated') {
         if (event.data['expense'] is Map<String, dynamic>) {
           final expense = Expense.fromJson(event.data['expense'] as Map<String, dynamic>);
-          final idx = _expenses.indexWhere((e) => e.id == expense.id);
-          if (idx != -1) {
-            _expenses[idx] = expense;
-          } else {
-            _expenses.insert(0, expense);
-          }
+          final updated = _expenses.where((e) => e.id != expense.id).toList()
+            ..add(expense);
+          _expenses = DeterministicLedgerReconciler.sortExpenses(updated);
           _recomputeLocalBalances();
           _activityLogs = tripRepo.getCachedActivityLogs(_trip!.id);
           notifyListeners();
@@ -778,6 +814,44 @@ class TripDetailViewModel extends ChangeNotifier {
     } catch (e) {
       _errorMessage = KithErrorFormatter.format(e);
       notifyListeners();
+    }
+  }
+
+  /// Logs a partial/installment payment against a partial expense in integer paise.
+  Future<Expense?> recordPartialPayment({
+    required String expenseId,
+    required String paidByMemberId,
+    required int amountInPaise,
+    String? note,
+    String paymentMethod = 'direct',
+    required String currentUserId,
+  }) async {
+    if (_trip == null) return null;
+    _errorMessage = null;
+    try {
+      final updated = await expenseRepo.recordPartialPayment(
+        tripId: _trip!.id,
+        expenseId: expenseId,
+        paidByMemberId: paidByMemberId,
+        amountInPaise: amountInPaise,
+        note: note,
+        paymentMethod: paymentMethod,
+      );
+      _expenses = expenseRepo.getCachedExpenses(_trip!.id);
+      final cachedSettlements = expenseRepo.getCachedSettlements(_trip!.id);
+      _balanceSummary = BalanceEngine.calculateBalances(
+        members: _trip!.members,
+        expenses: _expenses,
+        settlements: cachedSettlements,
+        currentUserId: currentUserId,
+      );
+      _activityLogs = tripRepo.getCachedActivityLogs(_trip!.id);
+      notifyListeners();
+      return updated;
+    } catch (e) {
+      _errorMessage = KithErrorFormatter.format(e);
+      notifyListeners();
+      return null;
     }
   }
 

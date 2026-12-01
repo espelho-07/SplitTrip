@@ -26,7 +26,11 @@ async function startServer() {
       await dbManager.init();
       console.log('[Kith] Application ready');
     } catch (err) {
-      console.error('[Kith] Database initialization warning:', err.message);
+      console.error('[Kith] Database initialization error:', err.message);
+      if (process.env.NODE_ENV === 'production') {
+        console.error('[Kith] FATAL: Refusing to serve production traffic without initialized PostgreSQL.');
+        process.exit(1);
+      }
     }
   });
 

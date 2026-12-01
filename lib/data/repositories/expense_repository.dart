@@ -1,13 +1,18 @@
 import 'dart:async';
+import '../../core/config/feature_flags.dart';
 import '../../core/events/app_event_bus.dart';
 import '../../core/events/app_events.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/realtime_client.dart';
+import '../../core/services/connectivity_service.dart';
 import '../../domain/engine/balance_engine.dart';
+import '../../domain/engine/deterministic_ledger_reconciler.dart';
 import '../../domain/engine/expense_merge.dart';
 import '../../domain/engine/money_engine.dart';
+import '../../domain/engine/settlement_engine.dart';
 import '../../domain/models/balance_summary.dart';
 import '../../domain/models/expense.dart';
+import '../../domain/models/expense_partial_payment.dart';
 import '../../domain/models/trip.dart';
 import '../services/local_storage_service.dart';
 import '../services/sync_service.dart';
@@ -19,6 +24,8 @@ class ExpenseRepository {
   final ApiClient apiClient;
   final RealtimeClient? realtimeClient;
   final AppEventBus? eventBus;
+  final FeatureFlags? featureFlags;
+  final ConnectivityService? connectivityService;
 
   ExpenseRepository({
     required this.storage,
@@ -26,35 +33,61 @@ class ExpenseRepository {
     required this.apiClient,
     this.realtimeClient,
     this.eventBus,
+    this.featureFlags,
+    this.connectivityService,
   }) {
     storage.addOnClearDataListener(clearLocalCache);
   }
 
   final Map<String, List<Expense>> _cachedExpensesInMemory = {};
+  final Map<String, int> _cachedExpensesRevisions = {};
 
   /// Invalidates in-memory expense cache. If [tripId] is provided, only that trip's cache is invalidated.
   void invalidateCache([String? tripId]) {
     if (tripId != null) {
       _cachedExpensesInMemory.remove(tripId);
+      _cachedExpensesRevisions.remove(tripId);
     } else {
       _cachedExpensesInMemory.clear();
+      _cachedExpensesRevisions.clear();
     }
   }
 
   /// Explicitly purges all cached expenses in memory across account switches or deletion.
   void clearLocalCache() {
     _cachedExpensesInMemory.clear();
+    _cachedExpensesRevisions.clear();
   }
 
   /// Synchronously returns cached expenses for a trip without network latency.
   List<Expense> getCachedExpenses(String tripId) {
-    if (_cachedExpensesInMemory.containsKey(tripId)) {
+    final currentRevision = storage.getExpensesRevision(tripId);
+    if (_cachedExpensesInMemory.containsKey(tripId) &&
+        _cachedExpensesRevisions[tripId] == currentRevision) {
       return _cachedExpensesInMemory[tripId]!;
     }
     final raw = storage.getSavedExpenses(tripId);
-    final list = raw.map((json) => Expense.fromJson(json)).toList();
-    _cachedExpensesInMemory[tripId] = list;
-    return list;
+    final logicalTimestamps = <String, int>{};
+    final list = <Expense>[];
+    for (final json in raw) {
+      final exp = Expense.fromJson(json);
+      list.add(exp);
+      final key = DeterministicLedgerReconciler.keyForRawMap(json);
+      if (key.logicalTimestamp != key.createdAtMs) {
+        logicalTimestamps[exp.id] = key.logicalTimestamp;
+      }
+    }
+    final sorted = DeterministicLedgerReconciler.sortExpenses(
+      list,
+      logicalTimestampsById: logicalTimestamps,
+    );
+    _setCachedExpenses(tripId, sorted);
+    return sorted;
+  }
+
+  void _setCachedExpenses(String tripId, List<Expense> expenses) {
+    _cachedExpensesInMemory[tripId] = expenses;
+    _cachedExpensesRevisions[tripId] = storage.getExpensesRevision(tripId);
   }
 
   /// Loads all expenses recorded for a specific trip.
@@ -72,6 +105,11 @@ class ExpenseRepository {
         final pendingDeletedIds = pendingMutations
             .where((m) => m.type == MutationType.deleteExpense)
             .map((m) => (m.payload['id'] ?? m.payload['expenseId']).toString())
+            .toSet();
+        final pendingPartialIds = pendingMutations
+            .where((m) => m.type == MutationType.recordExpensePartialPayment)
+            .map((m) => (m.payload['expenseId'] ?? m.payload['expense_id'] ?? '').toString())
+            .where((id) => id.isNotEmpty)
             .toSet();
         final pendingUpserts = <String, Expense>{};
         final pendingBaseExpenses = <String, Expense>{};
@@ -133,7 +171,11 @@ class ExpenseRepository {
               break;
             }
           }
-          if (expense == null || pendingUpserts.containsKey(expenseId)) continue;
+          if (expense == null ||
+              pendingUpserts.containsKey(expenseId) ||
+              pendingPartialIds.contains(expenseId)) {
+            continue;
+          }
           await syncService.enqueueMutation(
             MutationType.addExpense,
             expense.toJson(),
@@ -149,7 +191,11 @@ class ExpenseRepository {
               break;
             }
           }
-          if (expense == null || pendingUpserts.containsKey(expenseId)) continue;
+          if (expense == null ||
+              pendingUpserts.containsKey(expenseId) ||
+              pendingPartialIds.contains(expenseId)) {
+            continue;
+          }
           await syncService.enqueueMutation(
             MutationType.updateExpense,
             expense.toJson(),
@@ -157,7 +203,7 @@ class ExpenseRepository {
             backgroundApiClient: apiClient,
           );
         }
-        _cachedExpensesInMemory[tripId] = outcome.expenses;
+        _setCachedExpenses(tripId, outcome.expenses);
         return outcome.expenses;
       }
     } catch (_) {
@@ -167,99 +213,182 @@ class ExpenseRepository {
     return localExpenses;
   }
 
+  void _validatePartialExpenseState(Expense expense) {
+    if (!expense.isPartialPaymentEnabled) return;
+    if (expense.paidAmountInPaise < 0 || expense.paidAmountInPaise > expense.amountInPaise) {
+      throw ArgumentError(
+        'Paid amount (${expense.paidAmountInPaise} paise) must be between 0 and total amount (${expense.amountInPaise} paise).',
+      );
+    }
+    if (expense.partialPayments.isNotEmpty) {
+      final sum = expense.partialPayments.fold<int>(0, (s, p) => s + p.amountInPaise);
+      if (sum > expense.amountInPaise) {
+        throw ArgumentError(
+          'Recorded partial installments ($sum paise) exceed total expense amount (${expense.amountInPaise} paise).',
+        );
+      }
+    }
+  }
+
   /// Adds a new expense to the trip after verifying deterministic zero-sum split equality.
   Future<Expense> addExpense(Expense expense) async {
+    _validatePartialExpenseState(expense);
     // Deterministic client-side validation
     final isValid = MoneyEngine.validateSplits(expense.amountInPaise, expense.splits);
     if (!isValid) {
       throw ArgumentError('The sum of expense splits must strictly equal the total expense amount');
     }
 
+    final canonicalId =
+        expense.id.trim().isEmpty ? const Uuid().v4() : expense.id.trim();
+    final canonicalExpense =
+        canonicalId == expense.id ? expense : expense.copyWith(id: canonicalId);
+
     // 1. FAST LOCAL HYDRATION & ATOMIC COMMIT:
-    // Staging domain state and outbox mutation atomically in a single coordinated batch
-    final currentExpenses = getCachedExpenses(expense.tripId);
-    currentExpenses.removeWhere((e) => e.id == expense.id);
-    currentExpenses.insert(0, expense);
+    // Generate UUID v4 + deterministic SHA-256 client_mutation_id BEFORE inserting into SQLite.
+    final now = DateTime.now();
+    final mutationUuid = const Uuid().v4();
+    final clientMutationId = SyncMutation.computeClientMutationId(
+      tripId: canonicalExpense.tripId,
+      entityId: canonicalExpense.id,
+      operationType: MutationType.addExpense.name,
+      logicalTimestampMs: now.millisecondsSinceEpoch,
+    );
+    if (storage.isClientMutationProcessed(clientMutationId)) {
+      return canonicalExpense;
+    }
+
+    final rawCache = getCachedExpenses(canonicalExpense.tripId).toList();
+    rawCache.removeWhere((e) => e.id == canonicalExpense.id);
+    rawCache.add(canonicalExpense);
+    final currentExpenses = DeterministicLedgerReconciler.sortExpenses(rawCache);
 
     final queue = syncService.getPendingMutations();
     final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
         storage.getSavedUser()?['accountId'] as String?;
+    final compositeKey =
+        DeterministicLedgerReconciler.computeExpenseCompositeKeyForExpense(
+          canonicalExpense,
+        );
+    final payload = Map<String, dynamic>.from(canonicalExpense.toJson())
+      ..['clientMutationId'] = clientMutationId
+      ..['client_mutation_id'] = clientMutationId
+      ..['expenseCompositeKey'] = compositeKey;
     final mutation = SyncMutation(
-      id: const Uuid().v4(),
-      idempotencyKey: expense.id,
+      id: mutationUuid,
+      clientMutationId: clientMutationId,
+      idempotencyKey: canonicalExpense.id,
       userId: effectiveUserId,
       type: MutationType.addExpense,
-      payload: expense.toJson(),
-      createdAt: DateTime.now(),
+      payload: payload,
+      createdAt: now,
       syncState: SyncState.localPending,
+      outboxStatus: OutboxStatus.pending,
       originDeviceId: storage.getDeviceId(),
     );
     queue.add(mutation);
 
+    final serializedExpenses = currentExpenses.map((e) {
+      final json = e.toJson();
+      json['expenseCompositeKey'] =
+          DeterministicLedgerReconciler.computeExpenseCompositeKeyForExpense(e);
+      if (e.id == canonicalExpense.id) {
+        json['clientMutationId'] = clientMutationId;
+        json['client_mutation_id'] = clientMutationId;
+      }
+      return json;
+    }).toList();
+
     await storage.commitAtomicMutationBatch(
       updatedExpensesByTrip: {
-        expense.tripId: currentExpenses.map((e) => e.toJson()).toList(),
+        canonicalExpense.tripId: serializedExpenses,
       },
       updatedOutbox: queue.map((m) => m.toJson()).toList(),
     );
-    _cachedExpensesInMemory[expense.tripId] = currentExpenses;
-    eventBus?.emit(ExpenseCreatedEvent(tripId: expense.tripId, expense: expense));
+    _setCachedExpenses(canonicalExpense.tripId, currentExpenses);
+    eventBus?.emit(ExpenseCreatedEvent(tripId: canonicalExpense.tripId, expense: canonicalExpense));
 
     _logLocalActivity(
-      tripId: expense.tripId,
+      tripId: canonicalExpense.tripId,
       type: 'expense_added',
-      description: 'Added "${expense.title}" for ₹${(expense.amountInPaise / 100).toStringAsFixed(2)}',
-      metadata: {'expenseId': expense.id, 'amountInPaise': expense.amountInPaise},
+      description: 'Added "${canonicalExpense.title}" for ₹${(canonicalExpense.amountInPaise / 100).toStringAsFixed(2)}',
+      metadata: {'expenseId': canonicalExpense.id, 'amountInPaise': canonicalExpense.amountInPaise},
     );
 
     unawaited(syncService.flushQueue(apiClient));
-    return expense;
+    return canonicalExpense;
   }
 
   /// Updates an existing expense after verifying deterministic zero-sum split equality.
   Future<Expense> updateExpense(Expense expense) async {
+    _validatePartialExpenseState(expense);
     final isValid = MoneyEngine.validateSplits(expense.amountInPaise, expense.splits);
     if (!isValid) {
       throw ArgumentError('The sum of expense splits must strictly equal the total expense amount');
     }
 
-    // 1. Update local persistent cache & outbox atomically
-    final currentExpenses = getCachedExpenses(expense.tripId);
-    final idx = currentExpenses.indexWhere((e) => e.id == expense.id);
-    final Expense? baseExpense = idx != -1 ? currentExpenses[idx] : null;
+    // Generate deterministic SHA-256 client_mutation_id BEFORE updating SQLite & outbox atomically
+    final now = DateTime.now();
+    final rawCache = getCachedExpenses(expense.tripId).toList();
+    final idx = rawCache.indexWhere((e) => e.id == expense.id);
+    final Expense? baseExpense = idx != -1 ? rawCache[idx] : null;
 
     if (idx != -1) {
-      currentExpenses[idx] = expense;
+      rawCache[idx] = expense;
     } else {
-      currentExpenses.insert(0, expense);
+      rawCache.add(expense);
     }
+    final currentExpenses = DeterministicLedgerReconciler.sortExpenses(rawCache);
 
     final queue = syncService.getPendingMutations();
     final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
         storage.getSavedUser()?['accountId'] as String?;
-    final expensePayload = expense.toJson();
+    final mutationUuid = const Uuid().v4();
+    final clientMutationId = SyncMutation.computeClientMutationId(
+      tripId: expense.tripId,
+      entityId: expense.id,
+      operationType: MutationType.updateExpense.name,
+      logicalTimestampMs: now.millisecondsSinceEpoch,
+    );
+    if (storage.isClientMutationProcessed(clientMutationId)) {
+      return expense;
+    }
+    final expensePayload = expense.toJson()
+      ..['clientMutationId'] = clientMutationId
+      ..['client_mutation_id'] = clientMutationId;
     if (baseExpense != null) {
       expensePayload['baseExpense'] = baseExpense.toJson();
     }
     final mutation = SyncMutation(
-      id: const Uuid().v4(),
+      id: mutationUuid,
+      clientMutationId: clientMutationId,
       idempotencyKey: expense.id,
       userId: effectiveUserId,
       type: MutationType.updateExpense,
       payload: expensePayload,
-      createdAt: DateTime.now(),
+      createdAt: now,
       syncState: SyncState.localPending,
+      outboxStatus: OutboxStatus.pending,
       originDeviceId: storage.getDeviceId(),
     );
     queue.add(mutation);
 
+    final serializedExpenses = currentExpenses.map((e) {
+      final json = e.toJson();
+      if (e.id == expense.id) {
+        json['clientMutationId'] = clientMutationId;
+        json['client_mutation_id'] = clientMutationId;
+      }
+      return json;
+    }).toList();
+
     await storage.commitAtomicMutationBatch(
       updatedExpensesByTrip: {
-        expense.tripId: currentExpenses.map((e) => e.toJson()).toList(),
+        expense.tripId: serializedExpenses,
       },
       updatedOutbox: queue.map((m) => m.toJson()).toList(),
     );
-    _cachedExpensesInMemory[expense.tripId] = currentExpenses;
+    _setCachedExpenses(expense.tripId, currentExpenses);
     eventBus?.emit(ExpenseUpdatedEvent(tripId: expense.tripId, expense: expense));
 
     _logLocalActivity(
@@ -288,17 +417,32 @@ class ExpenseRepository {
       currentExpenses.removeAt(index);
     }
 
+    final now = DateTime.now();
     final queue = syncService.getPendingMutations();
     final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
         storage.getSavedUser()?['accountId'] as String?;
+    final mutationUuid = const Uuid().v4();
+    final clientMutationId = SyncMutation.computeClientMutationId(
+      tripId: tripId,
+      entityId: expenseId,
+      operationType: MutationType.deleteExpense.name,
+      logicalTimestampMs: now.millisecondsSinceEpoch,
+    );
     final mutation = SyncMutation(
-      id: const Uuid().v4(),
-      idempotencyKey: 'del_$expenseId',
+      id: mutationUuid,
+      clientMutationId: clientMutationId,
+      idempotencyKey: expenseId,
       userId: effectiveUserId,
       type: MutationType.deleteExpense,
-      payload: {'tripId': tripId, 'expenseId': expenseId},
-      createdAt: DateTime.now(),
+      payload: {
+        'tripId': tripId,
+        'expenseId': expenseId,
+        'clientMutationId': clientMutationId,
+        'client_mutation_id': clientMutationId,
+      },
+      createdAt: now,
       syncState: SyncState.localPending,
+      outboxStatus: OutboxStatus.pending,
       originDeviceId: storage.getDeviceId(),
     );
     queue.add(mutation);
@@ -320,6 +464,178 @@ class ExpenseRepository {
     );
 
     unawaited(syncService.flushQueue(apiClient));
+  }
+
+  /// Records a partial/installment payment in integer paise against [expenseId].
+  ///
+  /// Strictly rejects payments `<= 0` or exceeding `remainingAmountInPaise`,
+  /// updates local SQLite & outbox atomically, and broadcasts reactive balance updates.
+  Future<Expense> recordPartialPayment({
+    required String tripId,
+    required String expenseId,
+    required String paidByMemberId,
+    required int amountInPaise,
+    String? note,
+    String paymentMethod = 'direct',
+    String? paymentId,
+  }) async {
+
+    final currentExpenses = getCachedExpenses(tripId);
+    final idx = currentExpenses.indexWhere((e) => e.id == expenseId);
+    if (idx == -1) {
+      throw StateError('Expense $expenseId not found in trip $tripId');
+    }
+
+    final existing = currentExpenses[idx];
+    SettlementEngine.validatePartialPayment(
+      expense: existing,
+      paymentAmountInPaise: amountInPaise,
+    );
+
+    final now = DateTime.now();
+    final canonicalPaymentId =
+        (paymentId != null && paymentId.trim().isNotEmpty)
+            ? paymentId.trim()
+            : const Uuid().v4();
+    final mutationUuid = const Uuid().v4();
+    final clientMutationId = SyncMutation.computeClientMutationId(
+      tripId: tripId,
+      entityId: canonicalPaymentId,
+      operationType: MutationType.recordExpensePartialPayment.name,
+      logicalTimestampMs: now.millisecondsSinceEpoch,
+    );
+    final newPayment = ExpensePartialPayment(
+      id: canonicalPaymentId,
+      expenseId: expenseId,
+      tripId: tripId,
+      paidByMemberId: paidByMemberId,
+      amountInPaise: amountInPaise,
+      note: (note != null && note.trim().isNotEmpty) ? note.trim() : null,
+      paymentMethod: paymentMethod,
+      clientMutationId: clientMutationId,
+      paidAt: now,
+      createdAt: now,
+    );
+
+    // Seed an implicit initial payment entry if partial tracking existed without ledger rows
+    final basePayments = List<ExpensePartialPayment>.from(existing.partialPayments);
+    if (basePayments.isEmpty && existing.paidAmountInPaise > 0) {
+      if (existing.paidByMap != null && existing.paidByMap!.isNotEmpty) {
+        existing.paidByMap!.forEach((mId, amt) {
+          if (amt > 0) {
+            basePayments.add(ExpensePartialPayment(
+              id: 'epp_init_${existing.id}_$mId',
+              expenseId: expenseId,
+              tripId: tripId,
+              paidByMemberId: mId,
+              amountInPaise: amt,
+              note: 'Advance payment',
+              paymentMethod: 'direct',
+              paidAt: existing.createdAt,
+              createdAt: existing.createdAt,
+            ));
+          }
+        });
+      } else {
+        basePayments.add(ExpensePartialPayment(
+          id: 'epp_init_${existing.id}',
+          expenseId: expenseId,
+          tripId: tripId,
+          paidByMemberId: existing.paidById,
+          amountInPaise: existing.paidAmountInPaise,
+          note: 'Advance payment',
+          paymentMethod: 'direct',
+          paidAt: existing.createdAt,
+          createdAt: existing.createdAt,
+        ));
+      }
+    }
+
+    final nextPayments = DeterministicLedgerReconciler.sortPartialPayments([
+      ...basePayments,
+      newPayment,
+    ]);
+    final nextPaidPaise = existing.paidAmountInPaise + amountInPaise;
+    final nextRemainingPaise = (existing.amountInPaise - nextPaidPaise).clamp(0, existing.amountInPaise);
+    final nextStatus = ExpensePaymentStatus.derive(
+      amountInPaise: existing.amountInPaise,
+      paidAmountInPaise: nextPaidPaise,
+      isPartialPaymentEnabled: true,
+    );
+
+    final nextPaidByMap = <String, int>{};
+    for (final p in nextPayments) {
+      nextPaidByMap[p.paidByMemberId] = (nextPaidByMap[p.paidByMemberId] ?? 0) + p.amountInPaise;
+    }
+
+    final updatedExpense = existing.copyWith(
+      isPartialPaymentEnabled: true,
+      paidAmountInPaise: nextPaidPaise,
+      remainingAmountInPaise: nextRemainingPaise,
+      paymentStatus: nextStatus,
+      paidByMap: nextPaidByMap,
+      partialPayments: nextPayments,
+      updatedAt: now,
+    );
+
+    currentExpenses[idx] = updatedExpense;
+    final sortedExpenses = DeterministicLedgerReconciler.sortExpenses(currentExpenses);
+
+    final queue = syncService.getPendingMutations();
+    final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
+        storage.getSavedUser()?['accountId'] as String?;
+    final mutation = SyncMutation(
+      id: mutationUuid,
+      clientMutationId: clientMutationId,
+      idempotencyKey: clientMutationId,
+      userId: effectiveUserId,
+      type: MutationType.recordExpensePartialPayment,
+      payload: {
+        ...newPayment.toJson(),
+        'clientMutationId': clientMutationId,
+        'client_mutation_id': clientMutationId,
+        'expenseUpdated': updatedExpense.toJson(),
+      },
+      createdAt: now,
+      syncState: SyncState.localPending,
+      outboxStatus: OutboxStatus.pending,
+      originDeviceId: storage.getDeviceId(),
+    );
+    queue.add(mutation);
+
+    final serializedExpenses = sortedExpenses.map((e) {
+      final json = e.toJson();
+      if (e.id == expenseId) {
+        json['clientMutationId'] = clientMutationId;
+        json['client_mutation_id'] = clientMutationId;
+      }
+      return json;
+    }).toList();
+
+    await storage.commitAtomicMutationBatch(
+      updatedExpensesByTrip: {
+        tripId: serializedExpenses,
+      },
+      updatedOutbox: queue.map((m) => m.toJson()).toList(),
+    );
+    _setCachedExpenses(tripId, sortedExpenses);
+    eventBus?.emit(ExpenseUpdatedEvent(tripId: tripId, expense: updatedExpense));
+
+    _logLocalActivity(
+      tripId: tripId,
+      type: 'expense_partial_payment_recorded',
+      description: 'Recorded payment of ₹${(amountInPaise / 100).toStringAsFixed(2)} toward "${existing.title}"',
+      metadata: {
+        'expenseId': expenseId,
+        'paymentId': newPayment.id,
+        'amountInPaise': amountInPaise,
+        'paidAmountInPaise': nextPaidPaise,
+        'remainingAmountInPaise': nextRemainingPaise,
+      },
+    );
+
+    unawaited(syncService.flushQueue(apiClient));
+    return updatedExpense;
   }
 
   /// Computes the live balance summary for a trip.
@@ -376,7 +692,9 @@ class ExpenseRepository {
           }
         }
 
-        final mergedList = mergedMap.values.toList();
+        final mergedList = DeterministicLedgerReconciler.sortSettlementMaps(
+          mergedMap.values,
+        );
         await storage.saveTripSettlements(tripId, mergedList);
         return mergedList;
       }
@@ -429,11 +747,28 @@ class ExpenseRepository {
     String? fromUserId,
     String? toUserId,
   }) async {
-    final id = settlementId ?? 'stl_loc_${DateTime.now().millisecondsSinceEpoch}';
+    // Generate canonical UUID v4 + deterministic SHA-256 client_mutation_id BEFORE inserting into SQLite
+    final now = DateTime.now();
+    final id = (settlementId != null && settlementId.trim().isNotEmpty)
+        ? settlementId.trim()
+        : const Uuid().v4();
+    final stlClientMutationId = SyncMutation.computeClientMutationId(
+      tripId: tripId,
+      entityId: id,
+      operationType: MutationType.recordTripSettlement.name,
+      logicalTimestampMs: now.millisecondsSinceEpoch,
+    );
+    if (storage.isClientMutationProcessed(stlClientMutationId)) {
+      return;
+    }
+
     final isActuallyPaid = paymentStatus == 'confirmed' || paymentStatus == 'paid' || paymentStatus == 'completed' || paymentStatus == 'manual_settled';
+    final nowIso = now.toIso8601String();
     final payload = {
       'id': id,
       'tripId': tripId,
+      'clientMutationId': stlClientMutationId,
+      'client_mutation_id': stlClientMutationId,
       'fromMemberId': fromMemberId,
       'toMemberId': toMemberId,
       'amountInPaise': amountInPaise,
@@ -444,15 +779,39 @@ class ExpenseRepository {
       'note': note,
       'status': paymentStatus,
       'isSettled': isActuallyPaid,
-      'markedPaidAt': DateTime.now().toIso8601String(),
-      'createdAt': DateTime.now().toIso8601String(),
+      'markedPaidAt': nowIso,
+      'createdAt': nowIso,
     };
 
-    // Save locally (idempotent)
+    // Save locally + enqueue outbox atomically inside one SQLite transaction
     final saved = storage.getSavedTripSettlements(tripId);
     saved.removeWhere((s) => s['id'] == id);
-    saved.insert(0, payload);
-    await storage.saveTripSettlements(tripId, saved);
+    saved.add(payload);
+    final sortedSettlements = DeterministicLedgerReconciler.sortSettlementMaps(
+      saved,
+    );
+
+    final queue = syncService.getPendingMutations();
+    final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
+        storage.getSavedUser()?['accountId'] as String?;
+    final mutation = SyncMutation(
+      id: const Uuid().v4(),
+      clientMutationId: stlClientMutationId,
+      idempotencyKey: stlClientMutationId,
+      userId: effectiveUserId,
+      type: MutationType.recordTripSettlement,
+      payload: payload,
+      createdAt: now,
+      syncState: SyncState.localPending,
+      outboxStatus: OutboxStatus.pending,
+      originDeviceId: storage.getDeviceId(),
+    );
+    queue.add(mutation);
+
+    await storage.commitAtomicMutationBatch(
+      updatedSettlementsByTrip: {tripId: sortedSettlements},
+      updatedOutbox: queue.map((m) => m.toJson()).toList(),
+    );
 
     final payerDisplay = fromName ?? 'Member';
     final receiverDisplay = toName ?? 'Member';
@@ -479,7 +838,7 @@ class ExpenseRepository {
         'recipientUpiId': recipientUpiId,
         'note': note,
         'status': isActuallyPaid ? 'confirmed' : 'pending_verification',
-        'markedAt': DateTime.now().toIso8601String(),
+        'markedAt': nowIso,
       };
       await storage.addPaymentVerification(verificationPayload);
     }
@@ -501,13 +860,8 @@ class ExpenseRepository {
       },
     );
 
-    await syncService.enqueueMutation(
-      MutationType.recordTripSettlement,
-      payload,
-      idempotencyKey: id,
-      backgroundApiClient: apiClient,
-    );
     eventBus?.emit(SettlementRecordedEvent(tripId: tripId));
+    unawaited(syncService.flushQueue(apiClient));
   }
 
   /// Confirm payment receipt by Receiver (Payee Handshake)
@@ -576,6 +930,12 @@ class ExpenseRepository {
       },
     );
 
+    final confirmMutId = SyncMutation.computeClientMutationId(
+      tripId: tripId,
+      entityId: settlementId,
+      operationType: MutationType.confirmTripSettlement.name,
+      logicalTimestampMs: DateTime.now().millisecondsSinceEpoch,
+    );
     await syncService.enqueueMutation(
       MutationType.confirmTripSettlement,
       {
@@ -584,8 +944,11 @@ class ExpenseRepository {
         'status': 'confirmed',
         'isSettled': true,
         'verificationId': verificationId,
+        'clientMutationId': confirmMutId,
+        'client_mutation_id': confirmMutId,
       },
-      idempotencyKey: 'cnf_$verificationId',
+      clientMutationId: confirmMutId,
+      idempotencyKey: confirmMutId,
       backgroundApiClient: apiClient,
     );
 
@@ -637,6 +1000,12 @@ class ExpenseRepository {
       },
     );
 
+    final disputeMutId = SyncMutation.computeClientMutationId(
+      tripId: tripId,
+      entityId: settlementId,
+      operationType: MutationType.disputeTripSettlement.name,
+      logicalTimestampMs: DateTime.now().millisecondsSinceEpoch,
+    );
     await syncService.enqueueMutation(
       MutationType.disputeTripSettlement,
       {
@@ -644,8 +1013,11 @@ class ExpenseRepository {
         'tripId': tripId,
         'reason': reason,
         'verificationId': verificationId,
+        'clientMutationId': disputeMutId,
+        'client_mutation_id': disputeMutId,
       },
-      idempotencyKey: 'dsp_$verificationId',
+      clientMutationId: disputeMutId,
+      idempotencyKey: disputeMutId,
       backgroundApiClient: apiClient,
     );
   }
@@ -700,6 +1072,12 @@ class ExpenseRepository {
       },
     );
 
+    final proofMutId = SyncMutation.computeClientMutationId(
+      tripId: tripId,
+      entityId: settlementId,
+      operationType: MutationType.submitSettlementProof.name,
+      logicalTimestampMs: DateTime.now().millisecondsSinceEpoch,
+    );
     await syncService.enqueueMutation(
       MutationType.submitSettlementProof,
       {
@@ -709,8 +1087,11 @@ class ExpenseRepository {
         'proofImageUrl': proofImageUrl,
         'proofNote': proofNote,
         'verificationId': verificationId,
+        'clientMutationId': proofMutId,
+        'client_mutation_id': proofMutId,
       },
-      idempotencyKey: 'prf_$verificationId',
+      clientMutationId: proofMutId,
+      idempotencyKey: proofMutId,
       backgroundApiClient: apiClient,
     );
   }

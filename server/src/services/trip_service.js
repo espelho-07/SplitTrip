@@ -83,10 +83,37 @@ class TripService {
       throw AppError.badRequest('Trip name is required');
     }
 
-    // Check if trip with client-provided ID already exists (idempotent create)
+    // Check if trip with client-provided ID already exists (idempotent create / UPSERT)
     if (id) {
       const existingTrip = db.get('trips', id);
       if (existingTrip) {
+        if (Array.isArray(members) && members.length > 0) {
+          const currentMembers = db.find('trip_members', (m) => m.tripId === id);
+          const existingIds = new Set(currentMembers.map((m) => m.id));
+          const now = new Date().toISOString();
+          for (const m of members) {
+            if (m && m.id && !existingIds.has(m.id)) {
+              db.insert('trip_members', {
+                id: m.id,
+                tripId: id,
+                userId: m.userId || `unclaimed_${crypto.randomUUID().replace(/-/g, '').substring(0, 8)}`,
+                displayName: (m.displayName || 'Friend').trim(),
+                avatarUrl: m.avatarUrl || null,
+                role: m.role === 'creator' ? 'member' : (m.role || 'member'),
+                status: m.status || 'unclaimed',
+                isClaimed: m.isClaimed === true,
+                isVirtual: m.isVirtualMember === true || m.isVirtual === true || m.isClaimed === false,
+                claimToken: m.claimToken || null,
+                joinedAt: m.joinedAt || now,
+                lastSeenAt: now,
+                lastSyncedRevision: existingTrip.revision || 1,
+                pendingMutationsCount: 0,
+                upiId: m.upiId || null,
+              });
+              existingIds.add(m.id);
+            }
+          }
+        }
         return this._enrichTrip(existingTrip);
       }
     }
@@ -150,7 +177,7 @@ class TripService {
     db.insert('trip_members', creatorMember);
 
     // Initial friends (unclaimed placeholders, preserving client-generated IDs and claimTokens)
-    if (Array.isArray(initialFriendNames)) {
+    if (Array.isArray(initialFriendNames) && initialFriendNames.length > 0) {
       for (const friendName of initialFriendNames) {
         if (friendName && friendName.trim()) {
           const cleanName = friendName.trim();
@@ -192,6 +219,33 @@ class TripService {
           };
           db.insert('trip_members', placeholderMember);
         }
+      }
+    } else if (Array.isArray(members) && members.length > 0) {
+      for (const m of members) {
+        if (!m || !m.displayName || m.id === creatorMemberId || m.userId === user.id || m.role === 'creator') {
+          continue;
+        }
+        const memberId = m.id && typeof m.id === 'string' && m.id.trim()
+          ? m.id.trim()
+          : `mbr_${crypto.randomUUID().replace(/-/g, '').substring(0, 10)}`;
+        const alreadyExists = db.findOne('trip_members', (row) => row.tripId === tripId && row.id === memberId);
+        if (alreadyExists) continue;
+        const isClaimed = m.isClaimed === true || m.status === 'claimed';
+        db.insert('trip_members', {
+          id: memberId,
+          tripId,
+          userId: m.userId || `unclaimed_${crypto.randomUUID().replace(/-/g, '').substring(0, 8)}`,
+          displayName: m.displayName.trim(),
+          avatarUrl: m.avatarUrl || null,
+          role: m.role || 'member',
+          status: m.status || (isClaimed ? 'claimed' : 'unclaimed'),
+          isClaimed,
+          claimToken: m.claimToken || `clm_${crypto.randomUUID().replace(/-/g, '').substring(0, 10)}`,
+          joinedAt: m.joinedAt || now,
+          lastSeenAt: now,
+          lastSyncedRevision: 1,
+          pendingMutationsCount: 0,
+        });
       }
     }
 
@@ -480,7 +534,18 @@ class TripService {
     return enriched;
   }
 
-  addMember(tripId, currentUserId, { id: memberId, userId: explicitUserId, displayName, claimToken: explicitClaimToken, isVirtual = true }, realtimeHub = null) {
+  addMember(tripId, currentUserId, { id: memberId, userId: explicitUserId, displayName, claimToken: explicitClaimToken, isVirtual = true, clientMutationId = null }, realtimeHub = null) {
+    return db.runInTransaction(() => {
+    const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
+    if (cleanMutationId) {
+      const processed = db.getProcessedMutation(cleanMutationId);
+      if (processed) {
+        const currentTrip = db.get('trips', tripId);
+        if (currentTrip) {
+          return this._enrichTrip(currentTrip);
+        }
+      }
+    }
     if (!displayName || !displayName.trim()) {
       throw AppError.badRequest('Member display name is required');
     }
@@ -529,6 +594,17 @@ class TripService {
     // Check if member already exists by ID (idempotency)
     const existing = db.findOne('trip_members', (m) => m.tripId === tripId && m.id === finalId);
     if (existing) {
+      if (cleanMutationId) {
+        db.recordProcessedMutation({
+          clientMutationId: cleanMutationId,
+          tripId,
+          entityId: existing.id,
+          entityType: 'trip_member',
+          operationType: 'addMember',
+          actorUserId: currentUserId,
+          result: { memberId: existing.id },
+        });
+      }
       return this._enrichTrip(trip);
     }
 
@@ -536,6 +612,17 @@ class TripService {
     if (explicitUserId) {
       const existingByUid = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === explicitUserId);
       if (existingByUid) {
+        if (cleanMutationId) {
+          db.recordProcessedMutation({
+            clientMutationId: cleanMutationId,
+            tripId,
+            entityId: existingByUid.id,
+            entityType: 'trip_member',
+            operationType: 'addMember',
+            actorUserId: currentUserId,
+            result: { memberId: existingByUid.id },
+          });
+        }
         return this._enrichTrip(trip);
       }
     }
@@ -548,6 +635,17 @@ class TripService {
       (m.displayName || '').trim().toLowerCase() === cleanName
     );
     if (existingByName) {
+      if (cleanMutationId) {
+        db.recordProcessedMutation({
+          clientMutationId: cleanMutationId,
+          tripId,
+          entityId: existingByName.id,
+          entityType: 'trip_member',
+          operationType: 'addMember',
+          actorUserId: currentUserId,
+          result: { memberId: existingByName.id },
+        });
+      }
       return this._enrichTrip(trip);
     }
 
@@ -567,6 +665,7 @@ class TripService {
       isClaimed: memberIsClaimed,
       isVirtual: memberIsVirtual,
       claimToken: memberIsClaimed ? null : (explicitClaimToken || `clm_${crypto.randomUUID().replace(/-/g, '').substring(0, 10)}`),
+      clientMutationId: cleanMutationId,
       joinedAt: now,
       lastSeenAt: now,
       lastSyncedRevision: 1,
@@ -586,6 +685,18 @@ class TripService {
 
     const enriched = this._enrichTrip(trip);
 
+    if (cleanMutationId) {
+      db.recordProcessedMutation({
+        clientMutationId: cleanMutationId,
+        tripId,
+        entityId: newMember.id,
+        entityType: 'trip_member',
+        operationType: 'addMember',
+        actorUserId: currentUserId,
+        result: { memberId: newMember.id },
+      });
+    }
+
     if (realtimeHub) {
       realtimeHub.broadcastToTrip(tripId, 'member_added', {
         tripId,
@@ -595,9 +706,21 @@ class TripService {
     }
 
     return enriched;
+    });
   }
 
-  renameMember(tripId, currentUserId, memberId, newDisplayName, realtimeHub = null) {
+  renameMember(tripId, currentUserId, memberId, newDisplayName, realtimeHub = null, { clientMutationId = null } = {}) {
+    return db.runInTransaction(() => {
+    const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
+    if (cleanMutationId) {
+      const processed = db.getProcessedMutation(cleanMutationId);
+      if (processed) {
+        const currentTrip = db.get('trips', tripId);
+        if (currentTrip) {
+          return this._enrichTrip(currentTrip);
+        }
+      }
+    }
     if (!newDisplayName || !newDisplayName.trim()) {
       throw AppError.badRequest('Member display name is required');
     }
@@ -624,6 +747,7 @@ class TripService {
     const now = new Date().toISOString();
     db.update('trip_members', memberId, {
       displayName: newDisplayName.trim(),
+      ...(cleanMutationId ? { clientMutationId: cleanMutationId } : {}),
       updatedAt: now,
     });
     db.update('trips', tripId, { updatedAt: now });
@@ -638,6 +762,18 @@ class TripService {
 
     const enriched = this._enrichTrip(db.get('trips', tripId));
 
+    if (cleanMutationId) {
+      db.recordProcessedMutation({
+        clientMutationId: cleanMutationId,
+        tripId,
+        entityId: memberId,
+        entityType: 'trip_member',
+        operationType: 'renameMember',
+        actorUserId: currentUserId,
+        result: { memberId, displayName: newDisplayName.trim() },
+      });
+    }
+
     if (realtimeHub) {
       realtimeHub.broadcastToTrip(tripId, 'member_renamed', {
         tripId,
@@ -649,6 +785,7 @@ class TripService {
     }
 
     return enriched;
+    });
   }
 
   removeMember(tripId, currentUserId, memberId, realtimeHub = null) {

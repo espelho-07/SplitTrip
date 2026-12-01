@@ -50,6 +50,7 @@ class _PaymentVerificationSheetState extends State<PaymentVerificationSheet> {
   bool _isProcessing = false;
 
   Future<void> _handleConfirmReceived() async {
+    if (!mounted) return;
     setState(() => _isProcessing = true);
     HapticHelper.success();
 
@@ -104,6 +105,7 @@ class _PaymentVerificationSheetState extends State<PaymentVerificationSheet> {
   }
 
   Future<void> _handleDisputeNotReceived() async {
+    if (!mounted) return;
     setState(() => _isProcessing = true);
     HapticHelper.heavy();
 
@@ -571,6 +573,7 @@ class _PaymentProofSheetState extends State<PaymentProofSheet> {
       return;
     }
 
+    if (!mounted) return;
     setState(() => _isProcessing = true);
     HapticHelper.success();
 
@@ -627,6 +630,7 @@ class _PaymentProofSheetState extends State<PaymentProofSheet> {
   }
 
   Future<void> _handleReceiverConfirm() async {
+    if (!mounted) return;
     setState(() => _isProcessing = true);
     HapticHelper.success();
 
@@ -680,6 +684,7 @@ class _PaymentProofSheetState extends State<PaymentProofSheet> {
   }
 
   Future<void> _handleReceiverDispute() async {
+    if (!mounted) return;
     setState(() => _isProcessing = true);
     HapticHelper.heavy();
 

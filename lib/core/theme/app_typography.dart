@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'app_colors.dart';
 
-/// Refined typographic hierarchy for Kith inspired by Airbnb's design system.
-/// Uses Inter for crisp readability and tabular numerals for financial precision.
+/// Refined typographic hierarchy for Kith.
+/// Uses Plus Jakarta Sans geometric sans for crisp modern reading and
+/// monospaced/tabular numerals for financial precision.
 class AppTypography {
   AppTypography._();
 
@@ -15,116 +16,124 @@ class AppTypography {
     'Noto Sans Kannada',
     'Noto Sans Bengali',
     'Noto Sans Gurmukhi',
-    'Noto Sans Gujarati',
     'Noto Sans Oriya',
     'Noto Sans Malayalam',
+    'Noto Sans SC',
+    'Noto Sans JP',
+    'Noto Sans KR',
     'Roboto',
     'sans-serif',
   ];
 
-  // --- Display & Hero (Airbnb Display Spec: 28px/36px, 600 weight, -1.0 tracking) ---
-  static TextStyle displayHero({required bool isDark}) => GoogleFonts.inter(
-    fontSize: 32,
+  // --- Display & Hero ---
+  static TextStyle displayHero({required bool isDark}) => GoogleFonts.plusJakartaSans(
+    fontSize: 36,
     fontWeight: FontWeight.w700,
-    letterSpacing: -1.0,
+    letterSpacing: -1.2,
     height: 1.15,
-    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
-  static TextStyle titleLarge({required bool isDark}) => GoogleFonts.inter(
+  static TextStyle titleLarge({required bool isDark}) => GoogleFonts.plusJakartaSans(
     fontSize: 24,
-    fontWeight: FontWeight.w600,
-    letterSpacing: -0.4,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -0.6,
     height: 1.25,
-    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
-  static TextStyle titleMedium({required bool isDark}) => GoogleFonts.inter(
+  static TextStyle titleMedium({required bool isDark}) => GoogleFonts.plusJakartaSans(
     fontSize: 18,
     fontWeight: FontWeight.w600,
-    letterSpacing: -0.2,
+    letterSpacing: -0.3,
     height: 1.3,
-    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
-  static TextStyle titleSmall({required bool isDark}) => GoogleFonts.inter(
+  static TextStyle titleSmall({required bool isDark}) => GoogleFonts.plusJakartaSans(
     fontSize: 15,
     fontWeight: FontWeight.w600,
     letterSpacing: -0.1,
     height: 1.35,
-    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
-  // --- Body Copy (Airbnb Body Spec: 14px / 400 weight, 1.5 line height) ---
-  static TextStyle bodyLarge({required bool isDark}) => GoogleFonts.inter(
+  // --- Body Copy ---
+  static TextStyle bodyLarge({required bool isDark}) => GoogleFonts.plusJakartaSans(
     fontSize: 16,
     fontWeight: FontWeight.w400,
     letterSpacing: -0.1,
     height: 1.5,
-    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
-  static TextStyle bodyMedium({required bool isDark}) => GoogleFonts.inter(
+  static TextStyle bodyMedium({required bool isDark}) => GoogleFonts.plusJakartaSans(
     fontSize: 14,
     fontWeight: FontWeight.w400,
     letterSpacing: 0.0,
-    height: 1.5,
-    color: isDark ? AppColors.darkTextSecondary : AppColors.inkSoft,
+    height: 1.45,
+    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
-  static TextStyle bodySmall({required bool isDark}) => GoogleFonts.inter(
+  static TextStyle bodySmall({required bool isDark}) => GoogleFonts.plusJakartaSans(
     fontSize: 12,
-    fontWeight: FontWeight.w500,
-    letterSpacing: 0.0,
+    fontWeight: FontWeight.w400,
+    letterSpacing: 0.1,
     height: 1.4,
-    color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
+    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
-  // --- Financial Figures & Tabular Amounts (Airbnb Price Spec: 700 weight, Tabular Figures) ---
-  static TextStyle moneyHero({required bool isDark, Color? overrideColor}) => GoogleFonts.inter(
-    fontSize: 32,
-    fontWeight: FontWeight.w700,
-    letterSpacing: -0.8,
+  // --- Financial Figures & Tabular Amounts ---
+  static TextStyle moneyHero({required bool isDark, Color? overrideColor}) => GoogleFonts.plusJakartaSans(
+    fontSize: 34,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -1.0,
     fontFeatures: const [FontFeature.tabularFigures()],
-    color: overrideColor ?? (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
+    color: overrideColor ?? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
-  static TextStyle moneyLarge({required bool isDark, Color? overrideColor}) => GoogleFonts.inter(
+  static TextStyle moneyLarge({required bool isDark, Color? overrideColor}) => GoogleFonts.plusJakartaSans(
     fontSize: 22,
     fontWeight: FontWeight.w700,
-    letterSpacing: -0.4,
+    letterSpacing: -0.5,
     fontFeatures: const [FontFeature.tabularFigures()],
-    color: overrideColor ?? (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
+    color: overrideColor ?? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
-  static TextStyle moneyMedium({required bool isDark, Color? overrideColor}) => GoogleFonts.inter(
+  static TextStyle moneyMedium({required bool isDark, Color? overrideColor}) => GoogleFonts.plusJakartaSans(
     fontSize: 16,
-    fontWeight: FontWeight.w700,
+    fontWeight: FontWeight.w600,
     letterSpacing: -0.2,
     fontFeatures: const [FontFeature.tabularFigures()],
-    color: overrideColor ?? (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
+    color: overrideColor ?? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
-  static TextStyle moneySmall({required bool isDark, Color? overrideColor}) => GoogleFonts.inter(
+  static TextStyle moneySmall({required bool isDark, Color? overrideColor}) => GoogleFonts.plusJakartaSans(
     fontSize: 13,
-    fontWeight: FontWeight.w700,
+    fontWeight: FontWeight.w600,
     letterSpacing: 0.0,
     fontFeatures: const [FontFeature.tabularFigures()],
-    color: overrideColor ?? (isDark ? AppColors.darkTextSecondary : AppColors.inkMuted),
+    color: overrideColor ?? (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
   // --- Badges, Buttons & Labels ---
-  static TextStyle buttonText({Color? color}) => GoogleFonts.inter(
-    fontSize: 14,
+  static TextStyle buttonText({Color? color}) => GoogleFonts.plusJakartaSans(
+    fontSize: 15,
     fontWeight: FontWeight.w600,
     letterSpacing: -0.1,
     color: color ?? Colors.white,
   ).copyWith(fontFamilyFallback: _fontFallbacks);
 
-  static TextStyle badgeText({Color? color}) => GoogleFonts.inter(
+  static TextStyle badgeText({Color? color}) => GoogleFonts.plusJakartaSans(
     fontSize: 11,
     fontWeight: FontWeight.w600,
-    letterSpacing: 0.2,
-    color: color ?? AppColors.rauschPrimary,
+    letterSpacing: 0.3,
+    color: color ?? AppColors.emeraldPrimary,
   ).copyWith(fontFamilyFallback: _fontFallbacks);
+
+  static TextStyle microBadge({Color? color}) => badgeText(color: color);
+
+  static TextStyle caption({required bool isDark}) => bodySmall(isDark: isDark);
+
+  static TextStyle sectionHeader({required bool isDark}) => titleMedium(isDark: isDark);
 }

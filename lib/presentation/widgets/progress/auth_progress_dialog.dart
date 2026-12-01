@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
+import '../../../core/design_system/motion.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/services/nirniq_account_service.dart';
 import '../../../core/theme/app_colors.dart';
@@ -434,13 +435,12 @@ class _AuthProgressDialogState extends State<AuthProgressDialog> with SingleTick
                           child: isDone
                               ? const Icon(Icons.check_rounded, size: 14, color: Colors.white)
                               : isCurrent
-                                  ? const SizedBox(
-                                      width: 12,
-                                      height: 12,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        valueColor: AlwaysStoppedAnimation<Color>(AppColors.emeraldPrimary),
-                                      ),
+                                  ? const KithBouncingDotsLoader(
+                                      dotSize: 3.5,
+                                      spacing: 2.5,
+                                      dotColor: AppColors.emeraldPrimary,
+                                      elevatedPill: false,
+                                      padding: EdgeInsets.zero,
                                     )
                                   : Text(
                                       '${index + 1}',

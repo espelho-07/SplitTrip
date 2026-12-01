@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../../../../data/services/p2p_sync_service.dart';
 import '../../../../data/services/sync_service.dart';
 import '../../../../domain/models/trip.dart';
-import '../../sync/offline_synchronization_sheet.dart';
 
 class NearbySyncBadge extends StatelessWidget {
   final P2PSyncService p2pService;
@@ -60,9 +59,9 @@ class NearbySyncBadge extends StatelessWidget {
             Color color;
 
             if (p2pStatus == P2PStatus.syncing) {
-              label = 'Syncing with $peerCount nearby...';
-              icon = Icons.sync_rounded;
-              color = const Color(0xFF6366F1);
+              label = 'Auto-syncing with $peerCount nearby...';
+              icon = Icons.wifi_tethering_rounded;
+              color = const Color(0xFF008A05);
             } else if (p2pSharedCount > 0) {
               label = '$p2pSharedCount shared nearby';
               icon = Icons.wifi_tethering_rounded;
@@ -77,40 +76,32 @@ class NearbySyncBadge extends StatelessWidget {
               color = const Color(0xFFF59E0B);
             }
 
-            return GestureDetector(
-              onTap: () {
-                OfflineSynchronizationSheet.show(
-                  context,
-                  tripId: tripId,
-                );
-              },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 300),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: isDark ? color.withValues(alpha: 0.15) : color.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: color.withValues(alpha: 0.3),
-                    width: 1,
-                  ),
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: isDark ? color.withValues(alpha: 0.15) : color.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: color.withValues(alpha: 0.3),
+                  width: 1,
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 13, color: color),
-                    const SizedBox(width: 5),
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: color,
-                        letterSpacing: 0.2,
-                      ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 13, color: color),
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: color,
+                      letterSpacing: 0.2,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             );
           },

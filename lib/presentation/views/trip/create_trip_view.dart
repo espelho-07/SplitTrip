@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../../core/design_system/kith_responsive.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/services/kith_contacts_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_elevation.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/kith_components.dart';
-import '../../../core/widgets/trip_cover_background.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/create_trip_viewmodel.dart';
 import '../../viewmodels/home_viewmodel.dart';
@@ -30,8 +31,6 @@ class _CreateTripViewState extends State<CreateTripView> {
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _friendController = TextEditingController();
   bool _showEmojiTray = false;
-  bool _showAdvancedOptions = false;
-  int _bgStyleTab = 0;
 
   List<Map<String, String>> _getTripIdeas(AppLocalizations l10n) => [
     {'name': l10n.translate('trip_idea_goa'), 'emoji': '🏖️', 'gradient': '0'},
@@ -51,12 +50,14 @@ class _CreateTripViewState extends State<CreateTripView> {
   ];
 
   static const List<Map<String, String>> _currencies = [
-    {'code': 'INR', 'symbol': '₹', 'label': '₹ INR'},
-    {'code': 'USD', 'symbol': r'$', 'label': r'$ USD'},
-    {'code': 'EUR', 'symbol': '€', 'label': '€ EUR'},
-    {'code': 'GBP', 'symbol': '£', 'label': '£ GBP'},
-    {'code': 'JPY', 'symbol': '¥', 'label': '¥ JPY'},
-    {'code': 'AED', 'symbol': 'AED', 'label': 'AED'},
+    {'code': 'INR', 'symbol': '₹', 'label': '₹ INR (Indian Rupee)'},
+    {'code': 'USD', 'symbol': r'$', 'label': r'$ USD (US Dollar)'},
+    {'code': 'EUR', 'symbol': '€', 'label': '€ EUR (Euro)'},
+    {'code': 'GBP', 'symbol': '£', 'label': '£ GBP (British Pound)'},
+    {'code': 'JPY', 'symbol': '¥', 'label': '¥ JPY (Japanese Yen)'},
+    {'code': 'AED', 'symbol': 'AED', 'label': 'AED (UAE Dirham)'},
+    {'code': 'THB', 'symbol': '฿', 'label': '฿ THB (Thai Baht)'},
+    {'code': 'SGD', 'symbol': r'S$', 'label': r'S$ SGD (Singapore Dollar)'},
   ];
 
 
@@ -273,48 +274,47 @@ class _CreateTripViewState extends State<CreateTripView> {
         }
       },
       child: Scaffold(
-        backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+        backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
         resizeToAvoidBottomInset: true,
         body: SafeArea(
-          child: Column(
-            children: [
-              // 1. TOP APP BAR
-              _buildTopBar(context, isDark, hasUnsavedData, l10n),
+          child: KithResponsiveShell(
+            child: Column(
+              children: [
+                // 1. TOP APP BAR
+                _buildTopBar(context, isDark, hasUnsavedData, l10n),
 
-              // 2. SCROLLABLE FORM CONTENT (Simple, Clear & Intuitive)
-              Expanded(
-                child: ListView(
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(horizontal: 18.0, vertical: 8.0),
-                  children: [
-                    // STEP 1: TRIP NAME & EMOJI (Clear Primary Focus)
-                    _buildTripNameCard(createVm, isDark, l10n),
+                // 2. SCROLLABLE FORM CONTENT (Simple, Clear & Intuitive)
+                Expanded(
+                  child: ListView(
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                    physics: const BouncingScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(
+                      context.kithHorizontalPadding,
+                      10.0,
+                      context.kithHorizontalPadding,
+                      28.0,
+                    ),
+                    children: [
+                      // STEP 1: TRIP NAME & EMOJI (Clear Primary Focus)
+                      _buildTripNameCard(createVm, isDark, l10n),
 
-                    const SizedBox(height: 14),
+                      const SizedBox(height: 16),
 
-                    // STEP 2: BASE CURRENCY
-                    _buildCurrencySection(createVm, isDark, l10n),
+                      // STEP 2: BASE CURRENCY DROPDOWN
+                      _buildCurrencySection(createVm, isDark, l10n),
 
-                    const SizedBox(height: 14),
+                      const SizedBox(height: 16),
 
-                    // STEP 3: INVITE FRIENDS (Optional)
-                    _buildCrewSection(createVm, isDark, l10n),
-
-                    const SizedBox(height: 14),
-
-                    // STEP 4: CUSTOM THEME & EXPERIENCE MODE (Collapsed Accordion)
-                    _buildAdvancedOptionsSection(createVm, isDark, l10n),
-
-                    const SizedBox(height: 28),
-                  ],
+                      // STEP 3: ADD FRIENDS (Optional)
+                      _buildCrewSection(createVm, isDark, l10n),
+                    ],
+                  ),
                 ),
-              ),
 
-
-
-              // 4. STICKY BOTTOM ACTION DECK
-              _buildStickyBottomDeck(context, createVm, isDark, l10n),
-            ],
+                // 4. STICKY BOTTOM ACTION DECK
+                _buildStickyBottomDeck(context, createVm, isDark, l10n),
+              ],
+            ),
           ),
         ),
       ),
@@ -337,33 +337,40 @@ class _CreateTripViewState extends State<CreateTripView> {
                 Navigator.of(context).pop();
               }
             },
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(100),
             child: Container(
-              padding: const EdgeInsets.all(7),
+              width: 40,
+              height: 40,
               decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF161D24) : Colors.white,
-                borderRadius: BorderRadius.circular(10),
+                color: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
+                shape: BoxShape.circle,
                 border: Border.all(
-                  color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+                  color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
                 ),
               ),
+              alignment: Alignment.center,
               child: Icon(
                 Icons.close_rounded,
                 size: 19,
-                color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
               ),
             ),
           ),
-          Text(
-            l10n.createTripAppbarTitle,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-              color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
-              letterSpacing: -0.3,
+          Expanded(
+            child: Text(
+              l10n.createTripAppbarTitle,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+                letterSpacing: -0.3,
+              ),
             ),
           ),
-          const SizedBox(width: 36),
+          const SizedBox(width: 40),
         ],
       ),
     );
@@ -380,12 +387,13 @@ class _CreateTripViewState extends State<CreateTripView> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF111820) : AppColors.canvas,
-        borderRadius: AppRadius.cardBorder,
+        color: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
+        borderRadius: AppRadius.xlBorder,
         border: Border.all(
           color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
           width: 1.0,
         ),
+        boxShadow: isDark ? AppElevation.darkCard : AppElevation.lightCard,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -493,11 +501,11 @@ class _CreateTripViewState extends State<CreateTripView> {
                       height: 38,
                       decoration: BoxDecoration(
                         color: isSelected
-                            ? const Color(0xFF14B8A6).withValues(alpha: isDark ? 0.3 : 0.2)
+                            ? AppColors.rauschPrimary.withValues(alpha: isDark ? 0.28 : 0.14)
                             : Colors.transparent,
                         borderRadius: BorderRadius.circular(10),
                         border: isSelected
-                            ? Border.all(color: const Color(0xFF14B8A6), width: 1.5)
+                            ? Border.all(color: AppColors.rauschPrimary, width: 1.5)
                             : null,
                       ),
                       child: Center(
@@ -574,363 +582,30 @@ class _CreateTripViewState extends State<CreateTripView> {
     );
   }
 
-  /// STEP 4: Optional Collapsed Custom Theme & Split Mode Accordion
-  Widget _buildAdvancedOptionsSection(
-    CreateTripViewModel createVm,
-    bool isDark,
-    AppLocalizations l10n,
-  ) {
-    final activeTheme = TripBackgroundThemes.getTheme(createVm.coverGradientIndex);
-
-    return Container(
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF111820) : AppColors.canvas,
-        borderRadius: AppRadius.cardBorder,
-        border: Border.all(
-          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
-          width: 1.0,
-        ),
-      ),
-      child: Column(
-        children: [
-          InkWell(
-            onTap: () {
-              HapticHelper.light();
-              setState(() => _showAdvancedOptions = !_showAdvancedOptions);
-            },
-            borderRadius: BorderRadius.circular(16),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(
-                children: [
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(colors: activeTheme.gradientColors),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Center(
-                      child: Text(activeTheme.emoji, style: const TextStyle(fontSize: 14)),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Artwork Theme & Split Mode',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
-                          ),
-                        ),
-                        Text(
-                          '${activeTheme.name} · ${createVm.tripMode == 'split_and_journey' ? 'Split + Journey' : 'Split Only'}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    _showAdvancedOptions ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                    color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
-                    size: 20,
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          if (_showAdvancedOptions) ...[
-            const Divider(height: 1, thickness: 0.8),
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Background Theme Selector
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'COVER ARTWORK',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.7,
-                          color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.all(2),
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF161E27) : const Color(0xFFE2E8F0),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          children: [
-                            _buildBgTabChip('🌄 Scenic', 0, isDark),
-                            _buildBgTabChip('🎨 Plain', 1, isDark),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    height: 58,
-                    child: Builder(
-                      builder: (context) {
-                        final displayThemes = _bgStyleTab == 0
-                            ? TripBackgroundThemes.scenicThemes
-                            : TripBackgroundThemes.plainThemes;
-
-                        return ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          physics: const BouncingScrollPhysics(),
-                          itemCount: displayThemes.length,
-                          separatorBuilder: (_, _) => const SizedBox(width: 8),
-                          itemBuilder: (context, index) {
-                            final theme = displayThemes[index];
-                            final isSelected = createVm.coverGradientIndex == theme.id;
-
-                            return InkWell(
-                              onTap: () {
-                                HapticHelper.selection();
-                                createVm.setCoverGradientIndex(theme.id);
-                              },
-                              borderRadius: BorderRadius.circular(12),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 180),
-                                width: 92,
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: theme.gradientColors,
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                  ),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: isSelected ? Colors.white : Colors.transparent,
-                                    width: isSelected ? 2.2 : 0.8,
-                                  ),
-                                  boxShadow: isSelected
-                                      ? [
-                                          BoxShadow(
-                                            color: theme.gradientColors.first.withValues(alpha: 0.6),
-                                            blurRadius: 8,
-                                            offset: const Offset(0, 2),
-                                          ),
-                                        ]
-                                      : null,
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(theme.emoji, style: const TextStyle(fontSize: 16)),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      theme.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: isSelected ? FontWeight.w900 : FontWeight.w700,
-                                        shadows: const [
-                                          Shadow(color: Colors.black45, blurRadius: 2),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        );
-                      },
-                    ),
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  // Experience Mode Selector
-                  Text(
-                    l10n.createTripExpMode.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.7,
-                      color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildModeCard(
-                          title: l10n.createTripModeSplitTitle,
-                          desc: l10n.createTripModeSplitDesc,
-                          icon: Icons.bolt_rounded,
-                          modeValue: 'split_only',
-                          isSelected: createVm.tripMode == 'split_only',
-                          isDark: isDark,
-                          onTap: () => createVm.setTripMode('split_only'),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _buildModeCard(
-                          title: l10n.createTripModeFullTitle,
-                          desc: l10n.createTripModeFullDesc,
-                          icon: Icons.auto_awesome_rounded,
-                          modeValue: 'split_and_journey',
-                          isSelected: createVm.tripMode == 'split_and_journey',
-                          isDark: isDark,
-                          onTap: () => createVm.setTripMode('split_and_journey'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBgTabChip(String label, int index, bool isDark) {
-    final isSelected = _bgStyleTab == index;
-    return GestureDetector(
-      onTap: () {
-        HapticHelper.selection();
-        setState(() => _bgStyleTab = index);
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? const Color(0xFF14B8A6)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-            color: isSelected
-                ? Colors.white
-                : (isDark ? AppColors.darkTextMuted : const Color(0xFF64748B)),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildModeCard({
-    required String title,
-    required String desc,
-    required IconData icon,
-    required String modeValue,
-    required bool isSelected,
-    required bool isDark,
-    required VoidCallback onTap,
-  }) {
-    final primaryColor = const Color(0xFF14B8A6);
-    return InkWell(
-      onTap: () {
-        HapticHelper.selection();
-        onTap();
-      },
-      borderRadius: BorderRadius.circular(12),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? primaryColor.withValues(alpha: isDark ? 0.16 : 0.1)
-              : (isDark ? const Color(0xFF161E27) : const Color(0xFFF8FAFC)),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected
-                ? primaryColor
-                : (isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0)),
-            width: isSelected ? 1.4 : 0.8,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  icon,
-                  size: 16,
-                  color: isSelected
-                      ? primaryColor
-                      : (isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B)),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: isSelected
-                          ? (isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E))
-                          : (isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              desc,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10.5,
-                height: 1.2,
-                color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-
-  /// Section 3: Base Currency
+  /// STEP 2: Base Currency Dropdown
   Widget _buildCurrencySection(
     CreateTripViewModel createVm,
     bool isDark,
     AppLocalizations l10n,
   ) {
+    final surface = isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface;
+    final border = isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle;
+    final fieldFill = isDark ? const Color(0xFF18222C) : AppColors.surface1;
+    final ink = isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary;
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.inkMuted;
+    const tealAccent = Color(0xFF0D9488);
+
+    final selectedCode = _currencies.any((c) => c['code'] == createVm.currencyCode)
+        ? createVm.currencyCode
+        : _currencies.first['code']!;
+
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF111820) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
-          width: 0.8,
-        ),
+        color: surface,
+        borderRadius: AppRadius.xlBorder,
+        border: Border.all(color: border, width: 1.0),
+        boxShadow: isDark ? AppElevation.darkCard : AppElevation.lightCard,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -939,57 +614,60 @@ class _CreateTripViewState extends State<CreateTripView> {
             l10n.createTripBaseCurrency.toUpperCase(),
             style: TextStyle(
               fontSize: 11,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.7,
-              color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.8,
+              color: muted,
             ),
           ),
           const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            child: Row(
-              children: _currencies.map((curr) {
-                final isSelected = createVm.currencyCode == curr['code'];
-                final primaryColor = const Color(0xFF14B8A6);
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8.0),
-                  child: InkWell(
-                    onTap: () {
-                      HapticHelper.selection();
-                      createVm.setCurrencyCode(curr['code']!);
-                    },
-                    borderRadius: BorderRadius.circular(10),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? primaryColor.withValues(alpha: isDark ? 0.2 : 0.12)
-                            : (isDark ? const Color(0xFF161E27) : const Color(0xFFF8FAFC)),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: isSelected
-                              ? primaryColor
-                              : (isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0)),
-                          width: isSelected ? 1.4 : 0.8,
-                        ),
-                      ),
-                      child: Text(
-                        curr['label']!,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                          color: isSelected
-                              ? (isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E))
-                              : (isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A)),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
+          DropdownButtonFormField<String>(
+            key: const Key('create_trip_currency_dropdown'),
+            initialValue: selectedCode,
+            isExpanded: true,
+            icon: Icon(
+              Icons.keyboard_arrow_down_rounded,
+              color: isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
             ),
+            dropdownColor: isDark ? AppColors.darkSurfaceElevated : AppColors.cardSurface,
+            borderRadius: BorderRadius.circular(14),
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: ink,
+            ),
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: fieldFill,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: border, width: 1.0),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: tealAccent, width: 1.5),
+              ),
+            ),
+            items: _currencies.map((curr) {
+              return DropdownMenuItem<String>(
+                value: curr['code']!,
+                child: Text(
+                  curr['label']!,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: ink,
+                  ),
+                ),
+              );
+            }).toList(),
+            onChanged: (value) {
+              if (value != null) {
+                HapticHelper.selection();
+                createVm.setCurrencyCode(value);
+              }
+            },
           ),
         ],
       ),
@@ -1005,12 +683,13 @@ class _CreateTripViewState extends State<CreateTripView> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF111820) : AppColors.canvas,
-        borderRadius: AppRadius.cardBorder,
+        color: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
+        borderRadius: AppRadius.xlBorder,
         border: Border.all(
           color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
           width: 1.0,
         ),
+        boxShadow: isDark ? AppElevation.darkCard : AppElevation.lightCard,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1018,15 +697,20 @@ class _CreateTripViewState extends State<CreateTripView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'ADD FRIENDS (OPTIONAL)',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.8,
-                  color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
+              Expanded(
+                child: Text(
+                  'ADD FRIENDS (OPTIONAL)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                    color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
@@ -1202,12 +886,12 @@ class _CreateTripViewState extends State<CreateTripView> {
     AppLocalizations l10n,
   ) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF080C0E) : Colors.white,
+        color: isDark ? AppColors.darkBackground : AppColors.cardSurface,
         border: Border(
           top: BorderSide(
-            color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
+            color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
             width: 1,
           ),
         ),
@@ -1219,8 +903,13 @@ class _CreateTripViewState extends State<CreateTripView> {
           icon: Icons.arrow_forward_rounded,
           isLoading: createVm.isCreating,
           isFullWidth: true,
-          height: 48,
-          onPressed: createVm.isValid && !createVm.isCreating ? _handleCreate : null,
+          height: 50,
+          onPressed: createVm.isValid && !createVm.isCreating
+              ? () {
+                  HapticHelper.medium();
+                  _handleCreate();
+                }
+              : null,
         ),
       ),
     );

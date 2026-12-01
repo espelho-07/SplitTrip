@@ -1,0 +1,10 @@
+# Workspace Rules for Kith (SplitTrip)
+
+1. **Isolated Kith v3 / Roamore Boundary:** Roamore (`lib/v3_social/`, `lib/main_v3.dart`, `test/v3_social/`, `server/src/v3_social/`, `supabase/migrations_v3/`) lives in its own standalone private repository (`roamore-app`). Do not mix Roamore UI changes into original Kith (`lib/main_prod.dart`, `lib/main_beta.dart`, `lib/presentation/`) or vice versa.
+2. **Living Founder Checklist (`FOUNDER_SETUP_CHECKLIST.md`):** Whenever any task introduces a new manual setup, deployment, dashboard, API key, database migration, storage bucket, DNS, or store-release step required from the founder outside code, automatically append a clear `[ ]` checklist entry (with exact paths, expected output, and troubleshooting notes) to `FOUNDER_SETUP_CHECKLIST.md` at the repository root.
+3. **Mandatory Auto-Commit & Auto-Push After Verification:** After completing and empirically verifying any task (`flutter analyze` and relevant `flutter test` / `npm test` passing), **automatically**:
+   - Run `git status` to inspect changed/untracked files and confirm **no secrets or build artifacts** (`.env`, `.env.*`, `google-services.json`, `GoogleService-Info.plist`, `*.jks`, `*.keystore`, `key.properties`, `service-account*.json`, `*.db`, `build/`) are staged.
+   - Stage changes with `git add -A`.
+   - Commit using a clear **Conventional Commit** message (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `test:`).
+   - Push to the active GitHub remote (`git push`).
+   - Never leave verified changes uncommitted or unpushed.

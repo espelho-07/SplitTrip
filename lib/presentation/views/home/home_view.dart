@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../../core/config/feature_flags.dart';
+import '../../../core/design_system/kith_responsive.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/widgets/kith_components.dart';
 import '../../../core/network/api_client.dart';
@@ -52,8 +54,10 @@ class _HomeViewState extends State<HomeView> {
           await PermissionService.requestInitialAppPermissions();
         }
         if (!mounted) return;
-        final p2p = context.read<P2PSyncService>();
-        await p2p.start();
+        if (FeatureFlags.readOrDefault(context).enableBleMeshSync) {
+          final p2p = context.read<P2PSyncService>();
+          await p2p.start();
+        }
       } catch (_) {}
       if (mounted) {
         _refreshAllData();
@@ -162,6 +166,9 @@ class _HomeViewState extends State<HomeView> {
             (event.data['settlement'] is Map ? event.data['settlement']['amountInPaise']?.toString() ?? '0' : '0')) ?? 0;
 
         final saved = storage.getSavedTripSettlements(event.tripId);
+        if (settlementId != null) {
+          unawaited(storage.updatePaymentVerificationStatus(settlementId, 'confirmed'));
+        }
         bool found = false;
         final nowStr = DateTime.now().toIso8601String();
         for (int i = 0; i < saved.length; i++) {
@@ -419,13 +426,10 @@ class _HomeViewState extends State<HomeView> {
             Expanded(
               child: Stack(
                 children: [
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    child: KeyedSubtree(
-                      key: ValueKey(activeIndex),
-                      child: pages[activeIndex],
+                  KithResponsiveShell(
+                    child: IndexedStack(
+                      index: activeIndex,
+                      children: pages,
                     ),
                   ),
                   const Positioned(

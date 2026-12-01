@@ -1,8 +1,13 @@
+import '../../core/utils/kith_id_generator.dart';
+
 /// Guest & Authenticated User entity.
-/// Supports server-side anonymous recovery, logical account ownership, and account-linking.
+/// Supports server-side anonymous recovery, logical account ownership, canonical `kith_id`,
+/// and account-linking.
 class GuestUser {
   final String id;
   final String? accountId;
+  /// Immutable, canonical public identifier formatted as `KITH-XXXX-XXXX`.
+  final String kithId;
   final String displayName;
   final String? avatarUrl;
   final String recoveryKey;
@@ -33,9 +38,16 @@ class GuestUser {
       role == 'admin' ||
       (email != null && (email!.endsWith('@kith.app') || email!.endsWith('@nirniq.com')));
 
+  /// Whether a valid canonical `KITH-XXXX-XXXX` identity has been assigned.
+  bool get hasKithId => KithIdGenerator.isValid(kithId);
+
+  /// Alias exposing canonical `kith_id` safely.
+  String get canonicalKithId => kithId;
+
   const GuestUser({
     required this.id,
     this.accountId,
+    this.kithId = '',
     required this.displayName,
     this.avatarUrl,
     required this.recoveryKey,
@@ -50,9 +62,21 @@ class GuestUser {
     this.role,
   });
 
+  /// Returns a copy guaranteed to have a canonical [kithId] if previously missing.
+  GuestUser ensureKithId({String? candidateKithId}) {
+    if (hasKithId) return this;
+    final normalizedCandidate = KithIdGenerator.normalize(candidateKithId);
+    final resolved = KithIdGenerator.isValid(normalizedCandidate) &&
+            normalizedCandidate != recoveryKey.trim().toUpperCase()
+        ? normalizedCandidate
+        : KithIdGenerator.generate(notEqualTo: recoveryKey);
+    return copyWith(kithId: resolved);
+  }
+
   GuestUser copyWith({
     String? id,
     String? accountId,
+    String? kithId,
     String? displayName,
     String? avatarUrl,
     String? recoveryKey,
@@ -66,9 +90,16 @@ class GuestUser {
     String? upiQr,
     String? role,
   }) {
+    // Enforce immutability once a valid canonical kithId is assigned.
+    final resolvedKithId = this.kithId.isNotEmpty
+        ? this.kithId
+        : (kithId != null && KithIdGenerator.isValid(kithId)
+            ? kithId.trim().toUpperCase()
+            : (kithId ?? this.kithId));
     return GuestUser(
       id: id ?? this.id,
       accountId: accountId ?? this.accountId,
+      kithId: resolvedKithId,
       displayName: displayName ?? this.displayName,
       avatarUrl: avatarUrl ?? this.avatarUrl,
       recoveryKey: recoveryKey ?? this.recoveryKey,
@@ -87,6 +118,8 @@ class GuestUser {
   Map<String, dynamic> toJson() => {
     'id': id,
     'accountId': accountId ?? effectiveAccountId,
+    'kithId': kithId,
+    'kith_id': kithId,
     'displayName': displayName,
     'avatarUrl': avatarUrl,
     'recoveryKey': recoveryKey,
@@ -120,9 +153,13 @@ class GuestUser {
             ? 'nrn_${json['googleId']}'
             : null);
 
+    final rawKithId = (json['kithId'] as String? ?? json['kith_id'] as String?)?.trim().toUpperCase();
+    final parsedKithId = KithIdGenerator.isValid(rawKithId) ? rawKithId! : '';
+
     return GuestUser(
       id: json['id'] as String,
       accountId: json['accountId'] as String? ?? json['account_id'] as String?,
+      kithId: parsedKithId,
       displayName: json['displayName'] as String? ?? json['display_name'] as String? ?? 'Traveler',
       avatarUrl: json['avatarUrl'] as String? ?? json['avatar_url'] as String?,
       recoveryKey: validKey,

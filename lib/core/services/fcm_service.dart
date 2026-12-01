@@ -1,9 +1,11 @@
 import '../../presentation/router/app_router.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../config/app_config.dart';
 import '../config/supabase_config.dart';
 import '../../data/services/local_storage_service.dart';
 import '../../domain/services/notification_service.dart';
@@ -47,6 +49,7 @@ class FcmService {
       return route;
     }
     try {
+      if (Firebase.apps.isEmpty) return null;
       final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
       if (initialMessage != null) {
         debugPrint('[FCM] Cold-boot initial message resolved: ${initialMessage.messageId}');
@@ -192,7 +195,7 @@ class FcmService {
     }
 
     if (ipoId != null && ipoId.isNotEmpty) {
-      return '/ipo/$ipoId';
+      return AppConfig.enableIpoModule ? '/ipo/$ipoId' : '/home';
     }
 
     if (personName != null && personName.isNotEmpty) {

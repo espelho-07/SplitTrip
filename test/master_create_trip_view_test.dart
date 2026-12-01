@@ -95,9 +95,9 @@ void main() {
 
       expect(find.text('Create Trip'), findsWidgets);
       expect(find.text('WHERE ARE YOU GOING?'), findsOneWidget);
-      expect(find.text('Artwork Theme & Split Mode'), findsOneWidget);
+      expect(find.text('Artwork Theme & Split Mode'), findsNothing);
       expect(find.text('BASE CURRENCY'), findsOneWidget);
-      expect(find.text('₹ INR'), findsOneWidget);
+      expect(find.text('₹ INR (Indian Rupee)'), findsOneWidget);
     });
 
     testWidgets('2. Entering trip name and picking emoji reactively updates state', (tester) async {
@@ -126,7 +126,7 @@ void main() {
       expect(createVm.emoji, '🏖️');
     });
 
-    testWidgets('3. Selecting Currency updates currency code chip', (tester) async {
+    testWidgets('3. Selecting Currency updates currency code via dropdown', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -134,8 +134,12 @@ void main() {
       await tester.pumpWidget(buildCreateTripTestWidget());
       await tester.pumpAndSettle();
 
-      final usdChip = find.text(r'$ USD');
-      await tester.tap(usdChip);
+      final dropdown = find.byKey(const Key('create_trip_currency_dropdown'));
+      expect(dropdown, findsOneWidget);
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text(r'$ USD (US Dollar)').last);
       await tester.pumpAndSettle();
 
       expect(createVm.currencyCode, 'USD');

@@ -20,13 +20,16 @@ class ApiClient {
 
   String? get authToken => _authToken;
 
-  Map<String, String> _buildHeaders() {
+  Map<String, String> _buildHeaders({Map<String, String>? extraHeaders}) {
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
     };
     if (_authToken != null && _authToken!.isNotEmpty) {
       headers['Authorization'] = 'Bearer $_authToken';
+    }
+    if (extraHeaders != null && extraHeaders.isNotEmpty) {
+      headers.addAll(extraHeaders);
     }
     return headers;
   }
@@ -53,11 +56,28 @@ class ApiClient {
           .get(uri, headers: _buildHeaders())
           .timeout(timeout);
       final isReachable = response.statusCode >= 200 && response.statusCode < 500;
-      onConnectivityChanged?.call(isReachable);
+      if (isReachable) {
+        onConnectivityChanged?.call(true);
+      }
       return isReachable;
     } catch (_) {
-      onConnectivityChanged?.call(false);
       return false;
+    }
+  }
+
+  /// Silently wakes a cold-starting Render backend in the background without
+  /// falsely flagging active 5G/Wi-Fi devices as offline.
+  Future<void> wakeUpBackendInBackground() async {
+    try {
+      final uri = _buildUri('/health');
+      final response = await _httpClient
+          .get(uri, headers: _buildHeaders())
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode >= 200 && response.statusCode < 500) {
+        onConnectivityChanged?.call(true);
+      }
+    } catch (_) {
+      // Ignore background wake-up timeouts
     }
   }
 
@@ -80,13 +100,20 @@ class ApiClient {
     }
   }
 
-  Future<dynamic> post(String path, {dynamic body}) async {
+  Future<dynamic> post(String path, {dynamic body}) =>
+      postWithHeaders(path, body: body);
+
+  Future<dynamic> postWithHeaders(
+    String path, {
+    dynamic body,
+    Map<String, String>? headers,
+  }) async {
     try {
       final uri = _buildUri(path);
       final response = await _httpClient
           .post(
             uri,
-            headers: _buildHeaders(),
+            headers: _buildHeaders(extraHeaders: headers),
             body: body != null ? jsonEncode(body) : null,
           )
           .timeout(_defaultTimeout);
@@ -149,11 +176,21 @@ class ApiClient {
     }
   }
 
-  Future<dynamic> delete(String path) async {
+  Future<dynamic> delete(String path) => deleteWithOptions(path);
+
+  Future<dynamic> deleteWithOptions(
+    String path, {
+    dynamic body,
+    Map<String, String>? headers,
+  }) async {
     try {
       final uri = _buildUri(path);
       final response = await _httpClient
-          .delete(uri, headers: _buildHeaders())
+          .delete(
+            uri,
+            headers: _buildHeaders(extraHeaders: headers),
+            body: body != null ? jsonEncode(body) : null,
+          )
           .timeout(_defaultTimeout);
       return _processResponse(response);
     } on SocketException catch (_) {
@@ -208,7 +245,10 @@ class ApiClient {
           onAccountDeleted?.call(message);
           throw AccountDeletedException(message: message, details: details);
         }
-        onSessionRevoked?.call();
+        final reqPath = response.request?.url.path ?? '';
+        if (!reqPath.contains('/auth/')) {
+          onSessionRevoked?.call();
+        }
         throw UnauthorizedException(message: message);
       case 403:
         if (code == 'ACCOUNT_DELETED' || message.toLowerCase().contains('permanently deleted')) {

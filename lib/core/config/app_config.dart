@@ -1,5 +1,13 @@
 library;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
+/// Supported build and release tracks for Kith.
+enum AppFlavor {
+  main,
+  beta,
+}
+
 /// Application configuration and environment separation.
 
 /// Supports runtime overrides and compile-time `--dart-define` injection for Staging / Production.
@@ -8,7 +16,44 @@ class AppConfig {
 
   AppConfig._();
 
+  static const String _envDefineFlavor = String.fromEnvironment('APP_FLAVOR');
 
+  static AppFlavor _resolveInitialFlavor() {
+    switch (_envDefineFlavor.trim().toLowerCase()) {
+      case 'beta':
+        return AppFlavor.beta;
+      case 'main':
+      case 'prod':
+      case 'production':
+      default:
+        return AppFlavor.main;
+    }
+  }
+
+  static AppFlavor _flavor = _resolveInitialFlavor();
+
+  /// Active application flavor (`main` for public production, `beta` for experimental track).
+  static AppFlavor get flavor => _flavor;
+
+  static bool get isMain => _flavor == AppFlavor.main;
+
+  static bool get isBeta => _flavor == AppFlavor.beta;
+
+  static String get flavorName => _flavor.name;
+
+  static String get applicationId => isBeta ? 'com.nirniq.kith.beta' : 'com.nirniq.kith';
+
+  static String get displayAppName => isBeta ? 'Kith Beta' : appName;
+
+  /// Explicitly sets the active runtime flavor from dedicated entrypoints (`main_prod.dart` / `main_beta.dart`).
+  static void setFlavor(AppFlavor flavor) {
+    _flavor = flavor;
+  }
+
+  @visibleForTesting
+  static void resetFlavorForTesting([AppFlavor flavor = AppFlavor.main]) {
+    _flavor = flavor;
+  }
 
   static const String appName = 'Kith';
 
@@ -95,12 +140,9 @@ class AppConfig {
 
 
 
-  // Deprecated: External IPO API URLs and keys are eliminated from Flutter.
-  // All market data is centrally ingested server-side into PostgreSQL (KITH-STAGING).
-  @Deprecated('External IPO API is replaced by centralized PostgreSQL caching')
-  static String get ipoApiBaseUrl => '';
-  @Deprecated('External IPO API is replaced by centralized PostgreSQL caching')
-  static String get ipoApiKey => '';
+  static bool get enableIpoModule =>
+      !isMain && const bool.fromEnvironment('ENABLE_IPO_MODULE', defaultValue: false);
+
   static String get baseUrl {
 
     if (_overrideBaseUrl != null) return _overrideBaseUrl!;

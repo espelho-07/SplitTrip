@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/network/api_exceptions.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../data/repositories/trip_repository.dart';
 import '../../domain/models/guest_user.dart';
@@ -12,6 +13,7 @@ class JoinTripViewModel extends ChangeNotifier {
   TripPreview? _preview;
   bool _isLoadingPreview = false;
   bool _isJoining = false;
+  bool _requiresReauth = false;
   String? _errorMessage;
 
   JoinTripViewModel({required this.tripRepo});
@@ -20,6 +22,7 @@ class JoinTripViewModel extends ChangeNotifier {
   TripPreview? get preview => _preview;
   bool get isLoadingPreview => _isLoadingPreview;
   bool get isJoining => _isJoining;
+  bool get requiresReauth => _requiresReauth;
   String? get errorMessage => _errorMessage;
 
   void setCode(String val) {
@@ -78,6 +81,7 @@ class JoinTripViewModel extends ChangeNotifier {
     }
 
     _isJoining = true;
+    _requiresReauth = false;
     _errorMessage = null;
     notifyListeners();
 
@@ -91,6 +95,10 @@ class JoinTripViewModel extends ChangeNotifier {
 
       return trip;
     } catch (e) {
+      _requiresReauth =
+          e is UnauthorizedException ||
+          (e is ApiException && e.statusCode == 401) ||
+          e.toString().toLowerCase().contains('session expired');
       _errorMessage = KithErrorFormatter.format(e, context: 'join');
       return null;
     } finally {

@@ -14,6 +14,7 @@ import '../../../core/widgets/kith_brand.dart';
 import '../../../core/widgets/kith_components.dart';
 import '../../../core/widgets/surface_card.dart';
 import '../../../domain/engine/qr_code_parser.dart';
+import '../../router/app_router.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/home_viewmodel.dart';
 import '../../viewmodels/join_trip_viewmodel.dart';
@@ -147,7 +148,7 @@ class _JoinTripViewState extends State<JoinTripView> {
     _focusNode.unfocus();
     HapticHelper.medium();
     final scannedCode = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => const QrScannerView()),
+      KithPredictiveSlidePage.route(builder: (_) => const QrScannerView()),
     );
 
     if (scannedCode != null && scannedCode.isNotEmpty && mounted) {

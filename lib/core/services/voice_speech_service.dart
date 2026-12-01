@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -33,6 +34,11 @@ enum VoiceInputState {
 
 /// Real functional speech-to-text service for hands-free voice expense logging.
 class VoiceSpeechService {
+  /// Automatically stops listening after 2 seconds of silence.
+  static const Duration defaultPauseFor = Duration(seconds: 2);
+  static const Duration defaultListenFor = Duration(seconds: 25);
+  static const Duration defaultFinalTimeout = Duration(milliseconds: 1200);
+
   final stt.SpeechToText _speech = stt.SpeechToText();
   bool _isInitialized = false;
   bool _isListening = false;
@@ -40,6 +46,8 @@ class VoiceSpeechService {
   VoiceDiagnosticStatus _diagnosticStatus = VoiceDiagnosticStatus.idle;
   VoiceInputState _voiceState = VoiceInputState.idle;
   String? _userFacingError;
+  Function(String status)? _activeOnStatus;
+  Function(SpeechRecognitionError error)? _activeOnError;
 
   final StreamController<double> _soundLevelController = StreamController<double>.broadcast();
   bool _hasDetectedVoice = false;
@@ -112,21 +120,25 @@ class VoiceSpeechService {
       }
 
       _isInitialized = await _speech.initialize(
+        finalTimeout: defaultFinalTimeout,
         onStatus: (status) {
           _isListening = _speech.isListening;
           if (_isListening) {
             _diagnosticStatus = VoiceDiagnosticStatus.listening;
             _voiceState = VoiceInputState.listening;
           } else if (status == 'done' || status == 'notListening') {
+            _isListening = false;
             _diagnosticStatus = VoiceDiagnosticStatus.ready;
             _voiceState = VoiceInputState.confirmation;
           }
+          _activeOnStatus?.call(status);
           onStatus?.call(status);
         },
         onError: (error) {
           _isListening = false;
           _voiceState = VoiceInputState.error;
           _handleSpeechError(error);
+          _activeOnError?.call(error);
           onError?.call(error);
         },
         debugLogging: false,
@@ -171,11 +183,16 @@ class VoiceSpeechService {
   Future<bool> startListening({
     required Function(String words, bool isFinal) onResult,
     Function(double soundLevel)? onSoundLevelChange,
+    Function(String status)? onStatus,
+    Function(SpeechRecognitionError error)? onError,
     String? localeId,
   }) async {
+    _activeOnStatus = onStatus;
+    _activeOnError = onError;
     final ok = await initialize();
     if (!ok) return false;
 
+    unawaited(HapticFeedback.mediumImpact());
     _lastWords = '';
     _hasDetectedVoice = false;
     _isListening = true;
@@ -229,8 +246,8 @@ class VoiceSpeechService {
           cancelOnError: false,
           partialResults: true,
           localeId: chosenLocale,
-          pauseFor: const Duration(seconds: 7),
-          listenFor: const Duration(seconds: 60),
+          pauseFor: defaultPauseFor,
+          listenFor: defaultListenFor,
         ),
       );
 

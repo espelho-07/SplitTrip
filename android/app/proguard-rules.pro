@@ -24,12 +24,16 @@
 -keep class de.ffuf.in_app_update.** { *; }
 -dontwarn com.google.android.play.core.**
 
-# ML Kit & Google Vision
--keep class com.google.mlkit.** { *; }
+# ML Kit, Mobile Scanner & Google Vision
+-keep class com.google.mlkit.vision.barcode.** { *; }
+-keep class com.google.mlkit.vision.text.** { *; }
+-keep class com.google.mlkit.vision.common.** { *; }
+-keep class dev.steenbakker.mobile_scanner.** { *; }
 -keep class com.google.android.gms.vision.** { *; }
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.vision.**
 
 # Firebase Messaging & Core
--keep class com.google.firebase.** { *; }
+-keep class com.google.firebase.messaging.** { *; }
+-keep class com.google.firebase.iid.** { *; }
 -dontwarn com.google.firebase.**

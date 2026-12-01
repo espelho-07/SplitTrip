@@ -38,15 +38,20 @@ async function migrateJsonToPostgres({
         const users = JSON.parse(fs.readFileSync(usersFile, 'utf8'));
         for (const user of users) {
           if (user.id && user.displayName) {
+            const fallbackKithId =
+              user.kithId ||
+              `KITH-${String(user.id).replace(/[^A-Z0-9]/gi, '').toUpperCase().padEnd(8, '0').substring(0, 4)}-${String(user.id).replace(/[^A-Z0-9]/gi, '').toUpperCase().padEnd(8, '0').substring(4, 8)}`;
             await client.query(
-              `INSERT INTO users (id, display_name, avatar_url, recovery_key_hash, is_guest, email, created_at, last_active_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+              `INSERT INTO users (id, kith_id, display_name, avatar_url, recovery_key_hash, is_guest, email, created_at, last_active_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                ON CONFLICT (id) DO UPDATE SET
+                 kith_id = COALESCE(users.kith_id, EXCLUDED.kith_id),
                  display_name = EXCLUDED.display_name,
                  avatar_url = EXCLUDED.avatar_url,
                  last_active_at = EXCLUDED.last_active_at`,
               [
                 user.id,
+                fallbackKithId,
                 user.displayName,
                 user.avatarUrl || null,
                 user.recoveryKeyHash || '',

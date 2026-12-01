@@ -1,4 +1,7 @@
+import '../../core/services/connectivity_service.dart';
 import '../../core/services/supabase_cloud_sync.dart';
+import '../../core/events/app_event_bus.dart';
+import '../../core/events/app_events.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -11,12 +14,14 @@ import 'package:uuid/uuid.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/api_exceptions.dart';
 import '../../core/network/realtime_client.dart';
+import '../../domain/engine/deterministic_ledger_reconciler.dart';
 import '../../domain/engine/expense_merge.dart';
 import '../../domain/models/expense.dart';
 import '../../domain/models/guest_user.dart';
 import '../../domain/models/trip.dart';
 import '../../domain/models/trip_member.dart';
 import '../repositories/trip_repository.dart';
+import 'auth_service.dart';
 import 'local_storage_service.dart';
 
 enum MutationType {
@@ -29,6 +34,7 @@ enum MutationType {
   addExpense,
   updateExpense,
   deleteExpense,
+  recordExpensePartialPayment,
   createPersonalExpense,
   updatePersonalExpense,
   deletePersonalExpense,
@@ -48,6 +54,31 @@ enum MutationType {
 enum SyncStatus { synced, syncing, pending, offline, reconnecting, error }
 
 enum SyncState { localPending, p2pShared, serverPending, serverAcked, failed, quarantined }
+
+/// Explicit persistent SQLite outbox state machine (`PENDING -> IN_FLIGHT -> ACKED`).
+enum OutboxStatus {
+  pending('PENDING'),
+  inFlight('IN_FLIGHT'),
+  acked('ACKED');
+
+  final String wireValue;
+  const OutboxStatus(this.wireValue);
+
+  static OutboxStatus parse(dynamic raw) {
+    final s = raw?.toString().trim().toUpperCase() ?? '';
+    switch (s) {
+      case 'IN_FLIGHT':
+      case 'INFLIGHT':
+      case 'SERVERPENDING':
+        return OutboxStatus.inFlight;
+      case 'ACKED':
+      case 'SERVERACKED':
+        return OutboxStatus.acked;
+      default:
+        return OutboxStatus.pending;
+    }
+  }
+}
 
 enum SyncOperationOutcome { success, partial, failed, skipped }
 
@@ -121,6 +152,7 @@ class TripSyncReport {
 
 class SyncMutation {
   final String id;
+  final String clientMutationId;
   final String idempotencyKey;
   final String? userId;
   final String payloadChecksum;
@@ -131,6 +163,7 @@ class SyncMutation {
   final DateTime? lastAttemptAt;
   final List<String> dependsOn;
   final SyncState syncState;
+  final OutboxStatus outboxStatus;
   final String? originDeviceId;
   final String? lastError;
   final int version;
@@ -140,6 +173,7 @@ class SyncMutation {
 
   SyncMutation({
     required this.id,
+    String? clientMutationId,
     String? idempotencyKey,
     this.userId,
     String? payloadChecksum,
@@ -150,14 +184,48 @@ class SyncMutation {
     this.lastAttemptAt,
     this.dependsOn = const [],
     this.syncState = SyncState.localPending,
+    OutboxStatus? outboxStatus,
     this.originDeviceId,
     this.lastError,
     this.version = 1,
     this.hopCount = 0,
     this.forwardedBy = const [],
     this.outcome,
-  }) : idempotencyKey = idempotencyKey ?? id,
+  }) : clientMutationId = clientMutationId ??
+           idempotencyKey ??
+           computeClientMutationId(
+             tripId: (payload['tripId'] ?? payload['id'])?.toString(),
+             entityId: (payload['id'] ??
+                     payload['expenseId'] ??
+                     payload['settlementId'] ??
+                     id)
+                 .toString(),
+             operationType: type.name,
+             logicalTimestampMs: createdAt.millisecondsSinceEpoch,
+           ),
+       idempotencyKey = idempotencyKey ??
+           clientMutationId ??
+           id,
+       outboxStatus = outboxStatus ??
+           (syncState == SyncState.serverAcked
+               ? OutboxStatus.acked
+               : (syncState == SyncState.serverPending
+                   ? OutboxStatus.inFlight
+                   : OutboxStatus.pending)),
        payloadChecksum = payloadChecksum ?? computePayloadChecksum(payload);
+
+  /// Generates a deterministic SHA-256 `client_mutation_id` from
+  /// `(tripId, entityId, operationType, logicalTimestampMs)`.
+  static String computeClientMutationId({
+    String? tripId,
+    String? entityId,
+    required String operationType,
+    required int logicalTimestampMs,
+  }) {
+    final canonical =
+        '${tripId ?? ''}|${entityId ?? ''}|$operationType|$logicalTimestampMs';
+    return sha256.convert(utf8.encode(canonical)).toString();
+  }
 
   /// Computes a deterministic SHA-256 hash of the canonical JSON representation of [payload].
   static String computePayloadChecksum(Map<String, dynamic> payload) {
@@ -220,6 +288,8 @@ class SyncMutation {
 
   Map<String, dynamic> toJson() => {
     'id': id,
+    'clientMutationId': clientMutationId,
+    'client_mutation_id': clientMutationId,
     'idempotencyKey': idempotencyKey,
     'userId': userId,
     'payloadChecksum': payloadChecksum,
@@ -230,6 +300,8 @@ class SyncMutation {
     'lastAttemptAt': lastAttemptAt?.toIso8601String(),
     'dependsOn': dependsOn,
     'syncState': syncState.name,
+    'outboxStatus': outboxStatus.wireValue,
+    'status': outboxStatus.wireValue,
     'originDeviceId': originDeviceId,
     'lastError': lastError,
     'version': version,
@@ -240,52 +312,73 @@ class SyncMutation {
     if (entityId != null) 'entityId': entityId,
   };
 
-  factory SyncMutation.fromJson(Map<String, dynamic> json) => SyncMutation(
-    id: json['id'] as String,
-    idempotencyKey: json['idempotencyKey'] as String? ?? json['id'] as String,
-    userId: json['userId'] as String?,
-    payloadChecksum: json['payloadChecksum'] as String?,
-    type: MutationType.values.firstWhere(
-      (e) => e.name == json['type'],
-      orElse: () => MutationType.addExpense,
-    ),
-    payload: json['payload'] is Map
-        ? Map<String, dynamic>.from(json['payload'] as Map)
-        : {},
-    createdAt: json['createdAt'] != null
-        ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
-        : DateTime.now(),
-    retryCount: json['retryCount'] as int? ?? 0,
-    lastAttemptAt: json['lastAttemptAt'] != null
-        ? DateTime.tryParse(json['lastAttemptAt'] as String)
-        : null,
-    dependsOn: json['dependsOn'] is List
-        ? (json['dependsOn'] as List).map((e) => e.toString()).toList()
-        : const [],
-    syncState: SyncState.values.firstWhere(
+  factory SyncMutation.fromJson(Map<String, dynamic> json) {
+    final parsedSyncState = SyncState.values.firstWhere(
       (e) => e.name == json['syncState'],
       orElse: () => SyncState.localPending,
-    ),
-    originDeviceId: json['originDeviceId'] as String?,
-    lastError: json['lastError'] as String?,
-    version: json['version'] as int? ?? 1,
-    hopCount: json['hopCount'] as int? ?? 0,
-    forwardedBy: json['forwardedBy'] is List
-        ? (json['forwardedBy'] as List).map((e) => e.toString()).toList()
-        : const [],
-    outcome: json['outcome'] != null
-        ? SyncOperationOutcome.values.firstWhere(
-            (e) => e.name == json['outcome'],
-            orElse: () => SyncOperationOutcome.success,
-          )
-        : null,
-  );
+    );
+    final rawOutbox = json['outboxStatus'] ?? json['status'];
+    final parsedOutbox = rawOutbox != null
+        ? OutboxStatus.parse(rawOutbox)
+        : (parsedSyncState == SyncState.serverAcked
+            ? OutboxStatus.acked
+            : (parsedSyncState == SyncState.serverPending
+                ? OutboxStatus.inFlight
+                : OutboxStatus.pending));
+    final mutId = json['id'] as String;
+    final clientMutId = (json['clientMutationId'] ??
+            json['client_mutation_id'] ??
+            json['idempotencyKey'] ??
+            mutId)
+        .toString();
+    return SyncMutation(
+      id: mutId,
+      clientMutationId: clientMutId,
+      idempotencyKey: json['idempotencyKey'] as String? ?? clientMutId,
+      userId: json['userId'] as String?,
+      payloadChecksum: json['payloadChecksum'] as String?,
+      type: MutationType.values.firstWhere(
+        (e) => e.name == json['type'],
+        orElse: () => MutationType.addExpense,
+      ),
+      payload: json['payload'] is Map
+          ? Map<String, dynamic>.from(json['payload'] as Map)
+          : {},
+      createdAt: json['createdAt'] != null
+          ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
+          : DateTime.now(),
+      retryCount: json['retryCount'] as int? ?? 0,
+      lastAttemptAt: json['lastAttemptAt'] != null
+          ? DateTime.tryParse(json['lastAttemptAt'] as String)
+          : null,
+      dependsOn: json['dependsOn'] is List
+          ? (json['dependsOn'] as List).map((e) => e.toString()).toList()
+          : const [],
+      syncState: parsedSyncState,
+      outboxStatus: parsedOutbox,
+      originDeviceId: json['originDeviceId'] as String?,
+      lastError: json['lastError'] as String?,
+      version: json['version'] as int? ?? 1,
+      hopCount: json['hopCount'] as int? ?? 0,
+      forwardedBy: json['forwardedBy'] is List
+          ? (json['forwardedBy'] as List).map((e) => e.toString()).toList()
+          : const [],
+      outcome: json['outcome'] != null
+          ? SyncOperationOutcome.values.firstWhere(
+              (e) => e.name == json['outcome'],
+              orElse: () => SyncOperationOutcome.success,
+            )
+          : null,
+    );
+  }
 
   SyncMutation copyWith({
     int? retryCount,
     DateTime? lastAttemptAt,
     List<String>? dependsOn,
     SyncState? syncState,
+    OutboxStatus? outboxStatus,
+    String? clientMutationId,
     String? originDeviceId,
     String? lastError,
     int? version,
@@ -297,6 +390,7 @@ class SyncMutation {
     Map<String, dynamic>? payload,
   }) => SyncMutation(
     id: id,
+    clientMutationId: clientMutationId ?? this.clientMutationId,
     idempotencyKey: idempotencyKey,
     userId: userId ?? this.userId,
     payloadChecksum: payloadChecksum ?? this.payloadChecksum,
@@ -307,6 +401,7 @@ class SyncMutation {
     lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
     dependsOn: dependsOn ?? this.dependsOn,
     syncState: syncState ?? this.syncState,
+    outboxStatus: outboxStatus ?? this.outboxStatus,
     originDeviceId: originDeviceId ?? this.originDeviceId,
     lastError: lastError ?? this.lastError,
     version: version ?? this.version,
@@ -330,18 +425,338 @@ class SyncService {
       StreamController<SyncStatus>.broadcast();
   StreamSubscription? _realtimeSubscription;
   Timer? _periodicSyncTimer;
+  Timer? _reconnectBackoffTimer;
+  Timer? _backOnlineBannerTimer;
   ApiClient? _registeredApiClient;
+  ConnectivityService? _connectivityService;
+  VoidCallback? _connectivityListener;
+  AppEventBus? _eventBus;
+  Future<void> Function()? _nearbyPeerSyncTrigger;
+
   bool _isSessionExpired = false;
+  bool _isAuthPaused = false;
+  bool _isRefreshingSession = false;
+  AuthService? _authService;
+  Future<bool> Function()? _sessionRefresher;
+  StreamSubscription<GuestUser>? _authRestoredSub;
   String? _lastErrorMessage;
+  bool _isNearbyPeerSyncing = false;
+  bool _backOnlineNoticeVisible = false;
+  bool _wasOfflineInSession = false;
+  int _reconnectAttempt = 0;
+  final StreamController<bool> _backOnlineController =
+      StreamController<bool>.broadcast();
+  final StreamController<bool> _nearbySyncController =
+      StreamController<bool>.broadcast();
+  final StreamController<int> _outboxCountController =
+      StreamController<int>.broadcast();
+
+  static const List<int> _reconnectBackoffMs = [500, 1000, 2000, 5000];
+
+  @visibleForTesting
+  List<int> get reconnectBackoffDelaysMs => _reconnectBackoffMs;
+  @visibleForTesting
+  int get reconnectAttemptCount => _reconnectAttempt;
+  Duration? get nextReconnectBackoffDelay {
+    if (_reconnectBackoffTimer == null || !_reconnectBackoffTimer!.isActive) {
+      return null;
+    }
+    final idx = _reconnectAttempt > 0
+        ? min(_reconnectAttempt - 1, _reconnectBackoffMs.length - 1)
+        : 0;
+    return Duration(milliseconds: _reconnectBackoffMs[idx]);
+  }
 
   bool get isSessionExpired => _isSessionExpired;
+  bool get isAuthPaused => _isAuthPaused;
   String? get lastErrorMessage => _lastErrorMessage;
+  bool get isNearbyPeerSyncing => _isNearbyPeerSyncing;
+  bool get isBackOnlineNoticeVisible => _backOnlineNoticeVisible;
+  Stream<bool> get backOnlineNoticeStream => _backOnlineController.stream;
+  Stream<bool> get nearbyPeerSyncStream => _nearbySyncController.stream;
+  Stream<int> get outboxCountStream => _outboxCountController.stream;
+
+  void _notifyOutboxChanged() {
+    if (!_outboxCountController.isClosed) {
+      _outboxCountController.add(pendingCount);
+    }
+  }
 
   SyncService(this._storage) {
     _storage.addOnClearDataListener(() {
       // Refresh status without destroying pending mutations in SQLite outbox
       _setStatus(SyncStatus.synced);
     });
+    _recoverInterruptedInFlightMutations();
+  }
+
+  /// Recovers any stale `IN_FLIGHT` outbox rows back to `PENDING` on startup.
+  void _recoverInterruptedInFlightMutations() {
+    try {
+      final queue = getAllMutations();
+      bool changed = false;
+      for (int i = 0; i < queue.length; i++) {
+        if (queue[i].outboxStatus == OutboxStatus.inFlight) {
+          queue[i] = queue[i].copyWith(
+            outboxStatus: OutboxStatus.pending,
+            syncState: SyncState.localPending,
+          );
+          changed = true;
+        }
+      }
+      if (changed) {
+        unawaited(_storage.saveMutationQueue(queue.map((m) => m.toJson()).toList()));
+      }
+    } catch (_) {}
+  }
+
+  /// Registers [ApiClient] and [ConnectivityService] for autonomous Trigger 2
+  /// (instant connectivity restore + `/health` reachability probe + exponential backoff).
+  void attachConnectivityService(
+    ConnectivityService connectivity, {
+    ApiClient? apiClient,
+  }) {
+    if (apiClient != null) {
+      _registeredApiClient = apiClient;
+    }
+    if (_connectivityListener != null && _connectivityService != null) {
+      _connectivityService!.removeListener(_connectivityListener!);
+    }
+    _connectivityService = connectivity;
+    bool wasOnline = connectivity.isOnline;
+    if (!wasOnline) {
+      _wasOfflineInSession = true;
+      _setStatus(SyncStatus.offline);
+    }
+    _connectivityListener = () {
+      final nowOnline = connectivity.isOnline;
+      if (nowOnline && !wasOnline) {
+        handleConnectivityChange(true);
+      } else if (!nowOnline && wasOnline) {
+        handleConnectivityChange(false);
+      }
+      wasOnline = nowOnline;
+    };
+    connectivity.addListener(_connectivityListener!);
+  }
+
+  void attachEventBus(AppEventBus eventBus) {
+    _eventBus = eventBus;
+  }
+
+  /// Registers a silent session refresher callback (e.g. `AuthService.refreshSession`).
+  void attachSessionRefresher(Future<bool> Function()? refresher) {
+    _sessionRefresher = refresher;
+  }
+
+  /// Attaches [AuthService] so `401` errors attempt one silent token refresh first
+  /// and explicit user sign-in automatically clears [isAuthPaused] and flushes.
+  void attachAuthService(
+    AuthService authService, {
+    ApiClient? apiClient,
+  }) {
+    _authService = authService;
+    if (apiClient != null) {
+      _registeredApiClient = apiClient;
+    }
+    _sessionRefresher = () => authService.refreshSession();
+    _authRestoredSub?.cancel();
+    _authRestoredSub = authService.sessionRestoredStream.listen((user) {
+      if (_isRefreshingSession) return;
+      final client = _registeredApiClient ?? authService.apiClient;
+      if (user.anonymousToken.isNotEmpty) {
+        client.setAuthToken(user.anonymousToken);
+      }
+      unawaited(onSessionRestored(client));
+    });
+  }
+
+  /// Clears terminal `401` pause state after user re-authentication and flushes
+  /// pending and retryable failed/quarantined mutations once.
+  Future<void> onSessionRestored([ApiClient? apiClient]) async {
+    _isAuthPaused = false;
+    _isSessionExpired = false;
+    _lastErrorMessage = null;
+    _reconnectAttempt = 0;
+
+    final client = apiClient ?? _registeredApiClient;
+    if (client == null || _isRefreshingSession || _tripLocks.containsKey('__outbox_queue__')) {
+      return;
+    }
+
+    if (getPendingMutations(includeQuarantined: true).isNotEmpty) {
+      await flushQueue(client, force: true, retryQuarantined: true);
+    } else {
+      _setStatus(SyncStatus.synced);
+    }
+  }
+
+  /// Registers Trigger 3 callback executed silently whenever nearby BLE/LAN peers
+  /// with matching trip tokens are detected while offline.
+  void attachNearbyPeerSyncTrigger(Future<void> Function() trigger) {
+    _nearbyPeerSyncTrigger = trigger;
+  }
+
+  void setNearbyPeerSyncing(bool syncing) {
+    if (_isNearbyPeerSyncing != syncing) {
+      _isNearbyPeerSyncing = syncing;
+      if (!_nearbySyncController.isClosed) {
+        _nearbySyncController.add(syncing);
+      }
+      if (!_statusController.isClosed) {
+        _statusController.add(_currentStatus);
+      }
+    }
+  }
+
+  /// Trigger 3 entry point: invokes silent P2P handshake when nearby peer detected.
+  Future<void> onNearbyPeerDiscovered() async {
+    if (_nearbyPeerSyncTrigger != null) {
+      try {
+        setNearbyPeerSyncing(true);
+        await _nearbyPeerSyncTrigger!();
+      } finally {
+        setNearbyPeerSyncing(false);
+      }
+    }
+  }
+
+  /// Trigger 3 cloud-handoff hook: invoked after a P2P exchange stores
+  /// `needs_cloud_upload = true` records and relays pending mutations.
+  /// If cloud `/health` is reachable, drains the outbox atomically under mutex.
+  Future<void> onP2PSyncCompleted({
+    ApiClient? apiClient,
+    String? tripId,
+  }) async {
+    final client = apiClient ?? _registeredApiClient;
+    if (client == null) return;
+    _registeredApiClient = client;
+    if (_isAuthPaused) return;
+
+    final hasPendingWork = _storage.hasEntitiesNeedingCloudUpload(tripId: tripId) ||
+        getPendingMutations(includeQuarantined: true).isNotEmpty;
+    if (!hasPendingWork) return;
+
+    try {
+      final reachable = await client.checkServerReachability(
+        timeout: const Duration(seconds: 2),
+      );
+      if (reachable) {
+        _connectivityService?.reportConnectivity(true);
+        await flushQueue(client, force: true, retryQuarantined: true);
+      }
+    } catch (_) {}
+  }
+
+  /// Trigger 4 entry point: invoked when the app returns to the foreground (`AppLifecycleState.resumed`).
+  Future<void> onAppResumed({ApiClient? apiClient}) async {
+    final client = apiClient ?? _registeredApiClient;
+    if (client == null) return;
+    _registeredApiClient = client;
+    if (_isAuthPaused) {
+      // Attempt silent recovery on resume before keeping the expired banner up.
+      bool recovered = false;
+      if (_authService != null) {
+        try {
+          final validUser = await _authService!.ensureValidSession();
+          if (validUser != null && validUser.anonymousToken.isNotEmpty) {
+            client.setAuthToken(validUser.anonymousToken);
+            recovered = true;
+          }
+        } catch (_) {}
+      } else if (_sessionRefresher != null) {
+        try {
+          recovered = await _sessionRefresher!();
+        } catch (_) {}
+      }
+      if (!recovered) return;
+      _isAuthPaused = false;
+      _isSessionExpired = false;
+      _lastErrorMessage = null;
+    }
+    try {
+      final hasInternet = _connectivityService != null
+          ? await _connectivityService!.hasActiveInternet()
+          : await client.checkServerReachability();
+      if (hasInternet) {
+        _connectivityService?.reportConnectivity(true);
+        handleConnectivityChange(true);
+        if (getPendingMutations(includeQuarantined: true).isNotEmpty) {
+          unawaited(flushOutbox(
+            apiClient: client,
+            force: true,
+            retryQuarantined: true,
+          ));
+        } else {
+          unawaited(client.wakeUpBackendInBackground());
+        }
+      } else {
+        handleConnectivityChange(false);
+        await onNearbyPeerDiscovered();
+      }
+    } catch (_) {}
+  }
+
+  void _showBackOnlineSyncedToast() {
+    _backOnlineBannerTimer?.cancel();
+    _backOnlineNoticeVisible = true;
+    if (!_backOnlineController.isClosed) {
+      _backOnlineController.add(true);
+    }
+    _backOnlineBannerTimer = Timer(const Duration(milliseconds: 2500), () {
+      _backOnlineNoticeVisible = false;
+      _wasOfflineInSession = false;
+      if (!_backOnlineController.isClosed) {
+        _backOnlineController.add(false);
+      }
+    });
+  }
+
+  void _scheduleReconnectFlushWithBackoff([ApiClient? apiClient]) {
+    final client = apiClient ?? _registeredApiClient;
+    if (client == null || _isAuthPaused) return;
+    _reconnectBackoffTimer?.cancel();
+    final idx = _reconnectAttempt < _reconnectBackoffMs.length
+        ? _reconnectAttempt
+        : _reconnectBackoffMs.length - 1;
+    final delayMs = _reconnectBackoffMs[idx];
+    _reconnectAttempt++;
+    _reconnectBackoffTimer = Timer(Duration(milliseconds: delayMs), () async {
+      if (_isAuthPaused || getPendingMutations(includeQuarantined: true).isEmpty) {
+        return;
+      }
+      try {
+        final reachable = await client.checkServerReachability(
+          timeout: const Duration(seconds: 2),
+        );
+        if (_isAuthPaused) return;
+        if (reachable) {
+          await flushQueue(client, force: true, retryQuarantined: true);
+        } else {
+          _scheduleReconnectFlushWithBackoff(client);
+        }
+      } catch (_) {
+        _scheduleReconnectFlushWithBackoff(client);
+      }
+    });
+  }
+
+  Future<void> _verifyHealthAndFlushOnReconnect(ApiClient client) async {
+    if (_isAuthPaused) return;
+    try {
+      final reachable = await client.checkServerReachability(
+        timeout: const Duration(seconds: 2),
+      );
+      if (_isAuthPaused) return;
+      if (reachable) {
+        _connectivityService?.reportConnectivity(true);
+        await flushQueue(client, force: true, retryQuarantined: true);
+      } else {
+        _scheduleReconnectFlushWithBackoff(client);
+      }
+    } catch (_) {
+      _scheduleReconnectFlushWithBackoff(client);
+    }
   }
 
   /// Starts continuous periodic background synchronization to ensure offline
@@ -353,7 +768,9 @@ class SyncService {
     _registeredApiClient = apiClient;
     _periodicSyncTimer?.cancel();
     _periodicSyncTimer = Timer.periodic(interval, (_) {
-      if (!isProcessing && getPendingMutations(includeQuarantined: false).isNotEmpty) {
+      if (!_isAuthPaused &&
+          !isProcessing &&
+          getPendingMutations(includeQuarantined: false).isNotEmpty) {
         unawaited(flushQueue(_registeredApiClient!));
       }
     });
@@ -362,6 +779,8 @@ class SyncService {
   void stopPeriodicSync() {
     _periodicSyncTimer?.cancel();
     _periodicSyncTimer = null;
+    _reconnectBackoffTimer?.cancel();
+    _reconnectBackoffTimer = null;
   }
 
   bool get isProcessing => _tripLocks.isNotEmpty;
@@ -410,10 +829,12 @@ class SyncService {
     return raw.map((json) => SyncMutation.fromJson(json)).toList();
   }
 
-  /// Returns actionable pending mutations. By default, quarantined mutations are excluded
-  /// to prevent infinite retry loops and UI lockups.
+  /// Returns actionable pending mutations. By default, quarantined and already-ACKED
+  /// mutations are excluded to prevent duplicate replays and UI lockups.
   List<SyncMutation> getPendingMutations({String? userId, bool includeQuarantined = false}) {
-    final all = getAllMutations(userId: userId);
+    final all = getAllMutations(userId: userId)
+        .where((m) => m.outboxStatus != OutboxStatus.acked && m.syncState != SyncState.serverAcked)
+        .toList();
     if (includeQuarantined) return all;
     return all.where((m) => m.syncState != SyncState.quarantined).toList();
   }
@@ -427,8 +848,11 @@ class SyncService {
 
   Future<void> clearQueue() async {
     await _storage.clearMutationQueue();
+    _isAuthPaused = false;
+    _isSessionExpired = false;
     _lastErrorMessage = null;
     _setStatus(SyncStatus.synced);
+    _notifyOutboxChanged();
   }
 
   /// Clears only quarantined mutations from the outbox after user review.
@@ -436,6 +860,7 @@ class SyncService {
     final queue = getAllMutations();
     queue.removeWhere((m) => m.syncState == SyncState.quarantined);
     await _storage.saveMutationQueue(queue.map((m) => m.toJson()).toList());
+    _notifyOutboxChanged();
     final remaining = queue.where((m) => m.syncState != SyncState.quarantined);
     if (remaining.isEmpty) {
       _lastErrorMessage = null;
@@ -497,7 +922,8 @@ class SyncService {
       return entityId == expenseId &&
           (m.type == MutationType.addExpense ||
            m.type == MutationType.updateExpense ||
-           m.type == MutationType.deleteExpense);
+           m.type == MutationType.deleteExpense ||
+           m.type == MutationType.recordExpensePartialPayment);
     });
   }
 
@@ -516,24 +942,50 @@ class SyncService {
 
   /// Reactively responds to network connectivity status changes detected by ApiClient or NetworkMonitor.
   void handleConnectivityChange(bool isOnline) {
+    if (_isAuthPaused) {
+      _reconnectBackoffTimer?.cancel();
+      _reconnectBackoffTimer = null;
+      _reconnectAttempt = 0;
+      if (!isOnline) {
+        _wasOfflineInSession = true;
+      } else if (getPendingMutations(includeQuarantined: false).isNotEmpty) {
+        _isSessionExpired = true;
+        _lastErrorMessage ??=
+            'Your session has expired. Sign in again to synchronize your changes.';
+        _setStatus(SyncStatus.error);
+      }
+      return;
+    }
+
     if (!isOnline) {
+      _wasOfflineInSession = true;
+      _reconnectAttempt = 0;
+      _reconnectBackoffTimer?.cancel();
       if (_currentStatus != SyncStatus.offline) {
         _setStatus(SyncStatus.offline);
       }
     } else {
-      if (_currentStatus == SyncStatus.offline || _currentStatus == SyncStatus.reconnecting) {
-        final pending = getPendingMutations(includeQuarantined: false);
+      if (_currentStatus == SyncStatus.syncing ||
+          _tripLocks.containsKey('__outbox_queue__')) {
+        return;
+      }
+      final wasOffline = _currentStatus == SyncStatus.offline ||
+          _currentStatus == SyncStatus.reconnecting ||
+          _wasOfflineInSession;
+      if (wasOffline) {
+        final pending = getPendingMutations(includeQuarantined: true);
         if (pending.isNotEmpty) {
           _setStatus(SyncStatus.pending);
-          if (_registeredApiClient != null && !isProcessing) {
-            unawaited(flushQueue(_registeredApiClient!));
+          if (_registeredApiClient != null) {
+            // Immediate Trigger 2 (/health probe + flush) with exponential backoff (500ms -> 1s -> 2s -> 5s)
+            unawaited(_verifyHealthAndFlushOnReconnect(_registeredApiClient!));
+          } else {
+            _scheduleReconnectFlushWithBackoff();
           }
         } else {
-          final quarantined = getQuarantinedMutations();
-          if (quarantined.isNotEmpty) {
-            _setStatus(SyncStatus.error);
-          } else {
-            _setStatus(SyncStatus.synced);
+          _setStatus(SyncStatus.synced);
+          if (_wasOfflineInSession) {
+            _wasOfflineInSession = false;
           }
         }
       }
@@ -544,21 +996,70 @@ class SyncService {
     MutationType type,
     Map<String, dynamic> payload, {
     String? idempotencyKey,
+    String? clientMutationId,
     String? userId,
     List<String>? dependsOn,
     ApiClient? backgroundApiClient,
   }) async {
     final mutationId = _uuid.v4();
+    final now = DateTime.now();
     final effectiveUserId = userId ??
         _storage.getSavedUser()?['id'] as String? ??
         _storage.getSavedUser()?['accountId'] as String?;
 
+    final targetTripId = (payload['tripId'] ?? (type == MutationType.createTrip ? payload['id'] : null))?.toString();
+    final targetEntityId = (payload['id'] ??
+            payload['expenseId'] ??
+            payload['settlementId'] ??
+            payload['debtId'] ??
+            mutationId)
+        .toString();
+
+    final resolvedClientMutationId = clientMutationId ??
+        payload['clientMutationId']?.toString() ??
+        payload['client_mutation_id']?.toString() ??
+        SyncMutation.computeClientMutationId(
+          tripId: targetTripId,
+          entityId: targetEntityId,
+          operationType: type.name,
+          logicalTimestampMs: now.millisecondsSinceEpoch,
+        );
+
+    final enrichedPayload = Map<String, dynamic>.from(payload)
+      ..putIfAbsent('clientMutationId', () => resolvedClientMutationId)
+      ..putIfAbsent('client_mutation_id', () => resolvedClientMutationId);
+
+    // State-Machine Safety: NEVER re-enqueue a client_mutation_id that is already ACKED.
+    if (_storage.isClientMutationProcessed(resolvedClientMutationId)) {
+      return SyncMutation(
+        id: mutationId,
+        clientMutationId: resolvedClientMutationId,
+        idempotencyKey: resolvedClientMutationId,
+        userId: effectiveUserId,
+        type: type,
+        payload: enrichedPayload,
+        createdAt: now,
+        syncState: SyncState.serverAcked,
+        outboxStatus: OutboxStatus.acked,
+        originDeviceId: _storage.getDeviceId(),
+      );
+    }
+
     final queue = getAllMutations();
+
+    // Prevent queueing an identical pending client_mutation_id twice for the same operation type
+    final existingIdx = queue.indexWhere((m) =>
+        m.clientMutationId == resolvedClientMutationId &&
+        m.type == type &&
+        m.outboxStatus != OutboxStatus.acked);
+    if (existingIdx != -1) {
+      return queue[existingIdx];
+    }
+
     final resolvedDependsOn = Set<String>.from(dependsOn ?? const []);
 
     // Automatic Causal Dependency Resolution:
     // Preserves causal ordering so child operations never sync before parent entities
-    final targetTripId = (payload['tripId'] ?? (type == MutationType.createTrip ? payload['id'] : null))?.toString();
     if (targetTripId != null && targetTripId.isNotEmpty) {
       if (type != MutationType.createTrip) {
         // Any mutation on a trip depends on its initial trip creation mutation if still pending
@@ -603,20 +1104,40 @@ class SyncService {
 
     final mutation = SyncMutation(
       id: mutationId,
-      idempotencyKey: idempotencyKey ?? mutationId,
+      clientMutationId: resolvedClientMutationId,
+      idempotencyKey: idempotencyKey ?? resolvedClientMutationId,
       userId: effectiveUserId,
       type: type,
-      payload: payload,
-      createdAt: DateTime.now(),
+      payload: enrichedPayload,
+      createdAt: now,
       dependsOn: resolvedDependsOn.toList(),
       syncState: SyncState.localPending,
+      outboxStatus: OutboxStatus.pending,
       originDeviceId: _storage.getDeviceId(),
     );
 
     queue.add(mutation);
     await _storage.saveMutationQueue(queue.map((m) => m.toJson()).toList());
+    _notifyOutboxChanged();
+
+    // Circuit-breaker & offline guard: keep mutation safely queued without flickering or firing network retries
+    // while auth-paused or while the device is offline.
+    final isDeviceOffline =
+        (_connectivityService != null && !_connectivityService!.isOnline) ||
+        _currentStatus == SyncStatus.offline;
+    if (_isAuthPaused) {
+      return mutation;
+    }
+    if (isDeviceOffline) {
+      if (_currentStatus != SyncStatus.offline) {
+        _setStatus(SyncStatus.offline);
+      }
+      return mutation;
+    }
+
     _setStatus(SyncStatus.pending);
 
+    // Trigger 1: Immediate post-write background sync attempt
     final client = backgroundApiClient ?? _registeredApiClient;
     if (client != null) {
       unawaited(flushQueue(client));
@@ -625,10 +1146,82 @@ class SyncService {
     return mutation;
   }
 
+  /// Marks an outbox item as `IN_FLIGHT` before network dispatch so it is never
+  /// prematurely deleted before server acknowledgement.
+  Future<void> _markMutationInFlight(String id) async {
+    final queue = getAllMutations();
+    final idx = queue.indexWhere((m) => m.id == id);
+    if (idx != -1) {
+      queue[idx] = queue[idx].copyWith(
+        outboxStatus: OutboxStatus.inFlight,
+        syncState: SyncState.serverPending,
+        lastAttemptAt: DateTime.now(),
+      );
+      await _storage.saveMutationQueue(queue.map((m) => m.toJson()).toList());
+    }
+  }
+
+  /// Public acknowledgment helper for online repository fast-paths:
+  /// transitions `mutation` to `ACKED`, writes `processed_mutations`, and clears
+  /// `needs_cloud_upload`.
+  Future<void> markMutationAcked(SyncMutation mutation) =>
+      _ackAndPruneMutation(mutation);
+
+  /// Transitions an outbox item to `ACKED`, writes `client_mutation_id` into
+  /// `processed_mutations` atomically, clears `needsCloudUpload` on the entity,
+  /// and prunes the acknowledged entry from the active pending queue.
+  Future<void> _ackAndPruneMutation(SyncMutation mutation) async {
+    final queue = getAllMutations();
+    final idx = queue.indexWhere((m) => m.id == mutation.id);
+    if (idx != -1) {
+      queue[idx] = queue[idx].copyWith(
+        outboxStatus: OutboxStatus.acked,
+        syncState: SyncState.serverAcked,
+      );
+      await _storage.saveMutationQueue(queue.map((m) => m.toJson()).toList());
+    }
+
+    await _storage.markClientMutationProcessed(
+      mutation.clientMutationId,
+      entityId: mutation.entityId,
+      tripId: mutation.tripId,
+      operationType: mutation.type.name,
+      payloadChecksum: mutation.payloadChecksum,
+      source: 'cloud',
+    );
+
+    if (mutation.tripId != null && mutation.entityId != null) {
+      await _storage.tagEntityNeedsCloudUpload(
+        tripId: mutation.tripId!,
+        expenseId: (mutation.type == MutationType.addExpense ||
+                mutation.type == MutationType.updateExpense ||
+                mutation.type == MutationType.recordExpensePartialPayment)
+            ? (mutation.payload['id']?.toString() ??
+                mutation.payload['expenseId']?.toString())
+            : null,
+        partialPaymentId: mutation.type == MutationType.recordExpensePartialPayment
+            ? mutation.payload['id']?.toString()
+            : null,
+        settlementId: mutation.type == MutationType.recordTripSettlement
+            ? mutation.entityId
+            : null,
+        memberId: (mutation.type == MutationType.addMember ||
+                mutation.type == MutationType.renameMember)
+            ? (mutation.payload['id']?.toString() ??
+                mutation.payload['memberId']?.toString())
+            : null,
+        needsUpload: false,
+      );
+    }
+
+    await removeMutation(mutation.id);
+  }
+
   Future<void> removeMutation(String id) async {
     final queue = getAllMutations();
     queue.removeWhere((m) => m.id == id);
     await _storage.saveMutationQueue(queue.map((m) => m.toJson()).toList());
+    _notifyOutboxChanged();
     final actionable = queue.where((m) => m.syncState != SyncState.quarantined);
     if (actionable.isEmpty) {
       if (queue.isEmpty) {
@@ -688,7 +1281,7 @@ class SyncService {
         return false;
       }
 
-      final queue = getPendingMutations();
+      final queue = getAllMutations();
       final duplicateInQueue = queue.any((m) => m.id == mutation.id);
       if (duplicateInQueue) {
         await storage.recordProcessedOperation(
@@ -715,32 +1308,12 @@ class SyncService {
               await storage.markP2POperationProcessed(mutation.id);
               return false;
             }
-
-            final expenses = storage.getSavedExpenses(tripId);
-            final idx = expenses.indexWhere((e) => e['id'] == expId);
-            if (idx != -1) {
-              // Existing expense: LWW reconciliation by timestamp
-              final localUpdated =
-                  DateTime.tryParse(
-                    expenses[idx]['updatedAt']?.toString() ?? '',
-                  ) ??
-                  DateTime.tryParse(
-                    expenses[idx]['createdAt']?.toString() ?? '',
-                  ) ??
-                  DateTime.fromMillisecondsSinceEpoch(0);
-              final remoteUpdated =
-                  DateTime.tryParse(payload['updatedAt']?.toString() ?? '') ??
-                  DateTime.tryParse(payload['createdAt']?.toString() ?? '') ??
-                  mutation.createdAt;
-
-              if (remoteUpdated.isAfter(localUpdated)) {
-                expenses[idx] = {...expenses[idx], ...payload};
-                await storage.saveExpenses(tripId, expenses);
-              }
-            } else {
-              expenses.insert(0, payload);
-              await storage.saveExpenses(tripId, expenses);
-            }
+            await _upsertRemoteExpenseIntoStorage(
+              storage: storage,
+              tripId: tripId,
+              expId: expId,
+              payload: payload,
+            );
           }
           break;
 
@@ -754,28 +1327,18 @@ class SyncService {
                 await storage.markP2POperationProcessed(mutation.id);
                 return false;
               }
-
-              final expenses = storage.getSavedExpenses(tripId);
-              final idx = expenses.indexWhere((e) => e['id'] == expId);
-              if (idx != -1) {
-                final localExpense = Expense.fromJson(expenses[idx]);
-                final incomingExpense = Expense.fromJson(payload);
-                final Expense? baseExpense = payload['baseExpense'] != null
-                    ? Expense.fromJson(payload['baseExpense'] as Map<String, dynamic>)
-                    : null;
-
-                final mergedExpense = ExpenseMergeEngine.merge3Way(
-                  local: localExpense,
-                  remote: incomingExpense,
-                  base: baseExpense,
-                );
-
-                expenses[idx] = mergedExpense.toJson();
-                await storage.saveExpenses(tripId, expenses);
-              } else {
-                expenses.insert(0, payload);
-                await storage.saveExpenses(tripId, expenses);
-              }
+              final baseExpense = payload['baseExpense'] != null
+                  ? Expense.fromJson(
+                      payload['baseExpense'] as Map<String, dynamic>,
+                    )
+                  : null;
+              await _upsertRemoteExpenseIntoStorage(
+                storage: storage,
+                tripId: tripId,
+                expId: expId,
+                payload: payload,
+                baseExpense: baseExpense,
+              );
             }
           }
           break;
@@ -797,13 +1360,74 @@ class SyncService {
           }
           break;
 
+        case MutationType.recordExpensePartialPayment:
+          if (tripId != null) {
+            final expId = payload['expenseId']?.toString() ?? '';
+            final paymentId = payload['id']?.toString() ?? '';
+            final paymentAmt = (payload['amountInPaise'] as num?)?.toInt() ?? 0;
+            if (expId.isNotEmpty && paymentAmt > 0 && !storage.isExpenseTombstoned(tripId, expId)) {
+              final expenses = storage.getSavedExpenses(tripId);
+              final idx = expenses.indexWhere((e) => e['id'] == expId);
+              if (idx != -1) {
+                final existing = Expense.fromJson(expenses[idx]);
+                final alreadyRecorded =
+                    paymentId.isNotEmpty && existing.partialPayments.any((p) => p.id == paymentId);
+                if (!alreadyRecorded && paymentAmt <= existing.remainingAmountInPaise) {
+                  final existingPayments = List<Map<String, dynamic>>.from(
+                    (expenses[idx]['partialPayments'] as List?)?.map((e) => Map<String, dynamic>.from(e as Map)) ?? [],
+                  );
+                  final cleanPaymentPayload = Map<String, dynamic>.from(payload)..remove('expenseUpdated');
+                  existingPayments.add(cleanPaymentPayload);
+                  final nextPaid = existing.paidAmountInPaise + paymentAmt;
+                  final nextRemaining = (existing.amountInPaise - nextPaid).clamp(0, existing.amountInPaise);
+                  final paidByMemberId = payload['paidByMemberId']?.toString() ?? existing.paidById;
+                  final nextPaidByMap = <String, int>{};
+                  for (final p in existingPayments) {
+                    final mId = p['paidByMemberId']?.toString() ?? existing.paidById;
+                    final amt = (p['amountInPaise'] as num?)?.toInt() ?? 0;
+                    if (amt > 0) nextPaidByMap[mId] = (nextPaidByMap[mId] ?? 0) + amt;
+                  }
+                  if (nextPaidByMap.isEmpty && paidByMemberId.isNotEmpty) {
+                    nextPaidByMap[paidByMemberId] = nextPaid;
+                  }
+                  final updatedEnvelope = payload['expenseUpdated'];
+                  final deterministicUpdatedAtIso =
+                      (updatedEnvelope is Map
+                          ? updatedEnvelope['updatedAt']?.toString()
+                          : null) ??
+                      payload['updatedAt']?.toString() ??
+                      payload['paidAt']?.toString() ??
+                      mutation.createdAt.toIso8601String();
+                  expenses[idx] = {
+                    ...expenses[idx],
+                    'isPartialPaymentEnabled': true,
+                    'paidAmountInPaise': nextPaid,
+                    'remainingAmountInPaise': nextRemaining,
+                    'paymentStatus': nextRemaining == 0 ? 'paid_full' : 'partially_paid',
+                    'paidByMap': nextPaidByMap,
+                    'partialPayments': existingPayments,
+                    'updatedAt': deterministicUpdatedAtIso,
+                  };
+                  await storage.saveExpenses(
+                    tripId,
+                    DeterministicLedgerReconciler.sortExpenseMaps(expenses),
+                  );
+                }
+              }
+            }
+          }
+          break;
+
         case MutationType.recordTripSettlement:
           if (tripId != null) {
             final settlements = storage.getSavedTripSettlements(tripId);
             final stlId = payload['id'] as String? ?? mutation.id;
             settlements.removeWhere((s) => s['id'] == stlId);
-            settlements.insert(0, payload);
-            await storage.saveTripSettlements(tripId, settlements);
+            settlements.add(Map<String, dynamic>.from(payload));
+            await storage.saveTripSettlements(
+              tripId,
+              DeterministicLedgerReconciler.sortSettlementMaps(settlements),
+            );
           }
           break;
 
@@ -818,7 +1442,10 @@ class SyncService {
               final idx = settlements.indexWhere((s) => s['id'] == stlId);
               if (idx != -1) {
                 settlements[idx] = {...settlements[idx], ...payload};
-                await storage.saveTripSettlements(tripId, settlements);
+                await storage.saveTripSettlements(
+                  tripId,
+                  DeterministicLedgerReconciler.sortSettlementMaps(settlements),
+                );
               }
             }
           }
@@ -951,7 +1578,7 @@ class SyncService {
           break;
       }
 
-      // Record in authoritative processed operations ledger
+      // Record in authoritative processed operations & processed mutations ledgers
       await storage.recordProcessedOperation(
         ProcessedOperationRecord(
           operationId: mutation.id,
@@ -961,18 +1588,56 @@ class SyncService {
         ),
       );
 
+      // Tag received entity with `needs_cloud_upload = true` for reliable cloud handoff
+      if (tripId != null && mutation.entityId != null) {
+        final expIdForTag = (mutation.type == MutationType.addExpense ||
+                mutation.type == MutationType.updateExpense)
+            ? (payload['id']?.toString() ?? mutation.id)
+            : (mutation.type == MutationType.recordExpensePartialPayment
+                ? payload['expenseId']?.toString()
+                : null);
+        final ppIdForTag = mutation.type == MutationType.recordExpensePartialPayment
+            ? payload['id']?.toString()
+            : null;
+        final stlIdForTag = mutation.type == MutationType.recordTripSettlement
+            ? mutation.entityId
+            : null;
+        final mbrIdForTag = (mutation.type == MutationType.addMember ||
+                mutation.type == MutationType.renameMember)
+            ? (payload['id']?.toString() ?? payload['memberId']?.toString())
+            : null;
+        if (expIdForTag != null ||
+            ppIdForTag != null ||
+            stlIdForTag != null ||
+            mbrIdForTag != null) {
+          await storage.tagEntityNeedsCloudUpload(
+            tripId: tripId,
+            expenseId: expIdForTag,
+            partialPaymentId: ppIdForTag,
+            settlementId: stlIdForTag,
+            memberId: mbrIdForTag,
+            needsUpload: true,
+          );
+        }
+      }
+
       // Store-and-Forward Replication:
-      // Enqueue in local outbox with incremented hopCount and tagged forwardedBy
-      // so this node can relay it to cloud and other peers
+      // Enqueue in local outbox with incremented hopCount, tagged forwardedBy,
+      // and PENDING outbox status so whichever peer reaches the internet first
+      // uploads this mutation idempotently via `clientMutationId`.
       final updatedForwardedBy = [...mutation.forwardedBy, myDeviceId];
       final p2pMutation = mutation.copyWith(
         syncState: SyncState.p2pShared,
+        outboxStatus: OutboxStatus.pending,
         hopCount: mutation.hopCount + 1,
         forwardedBy: updatedForwardedBy,
       );
       queue.add(p2pMutation);
       await storage.saveMutationQueue(queue.map((m) => m.toJson()).toList());
       _setStatus(SyncStatus.pending);
+      if (tripId != null) {
+        _eventBus?.emit(MeshSyncCompletedEvent(tripId: tripId, appliedCount: 1));
+      }
       return true;
     } catch (e) {
       debugPrint(
@@ -982,11 +1647,115 @@ class SyncService {
     }
   }
 
+  Map<String, dynamic> _mergeDeterministicClockMetadata({
+    required Map<String, dynamic> target,
+    required Map<String, dynamic> localSource,
+    required Map<String, dynamic> remoteSource,
+  }) {
+    final result = Map<String, dynamic>.from(target);
+    final localLogical = DeterministicLedgerReconciler.keyForRawMap(localSource);
+    final remoteLogical = DeterministicLedgerReconciler.keyForRawMap(remoteSource);
+    final hasExplicitLogical =
+        localSource['logicalTimestamp'] != null ||
+        localSource['logicalTimestampMs'] != null ||
+        remoteSource['logicalTimestamp'] != null ||
+        remoteSource['logicalTimestampMs'] != null;
+    if (hasExplicitLogical) {
+      final chosenLogical =
+          localLogical.logicalTimestamp <= remoteLogical.logicalTimestamp
+              ? localLogical.logicalTimestamp
+              : remoteLogical.logicalTimestamp;
+      result['logicalTimestamp'] = chosenLogical;
+    }
+
+    final mergedVector = <String, int>{};
+    for (final src in [localSource, remoteSource]) {
+      final rawVector = src['versionVector'] ?? src['version_vector'];
+      if (rawVector is Map) {
+        for (final entry in rawVector.entries) {
+          final k = entry.key.toString();
+          final v = (entry.value as num?)?.toInt() ??
+              int.tryParse(entry.value.toString()) ??
+              0;
+          if (v > (mergedVector[k] ?? -1)) {
+            mergedVector[k] = v;
+          }
+        }
+      }
+    }
+    if (mergedVector.isNotEmpty) {
+      result['versionVector'] = mergedVector;
+    }
+    return result;
+  }
+
+  Future<void> _upsertRemoteExpenseIntoStorage({
+    required LocalStorageService storage,
+    required String tripId,
+    required String expId,
+    required Map<String, dynamic> payload,
+    Expense? baseExpense,
+  }) async {
+    final expenses = storage.getSavedExpenses(tripId);
+    final compositeKey =
+        DeterministicLedgerReconciler.computeExpenseCompositeKeyFromMap(
+          tripId,
+          payload,
+        );
+    int idx = expenses.indexWhere((e) => e['id'] == expId);
+    if (idx == -1) {
+      idx = expenses.indexWhere(
+        (e) =>
+            DeterministicLedgerReconciler.computeExpenseCompositeKeyFromMap(
+              tripId,
+              e,
+            ) ==
+            compositeKey,
+      );
+    }
+    if (idx != -1) {
+      final localJson = expenses[idx];
+      final localExpense = Expense.fromJson(localJson);
+      final incomingExpense = Expense.fromJson(payload);
+      final mergedExpense = ExpenseMerge.mergeExpenses(
+        local: localExpense,
+        remote: incomingExpense,
+        base: baseExpense,
+      );
+      final canonicalId = localExpense.id.compareTo(incomingExpense.id) <= 0
+          ? localExpense.id
+          : incomingExpense.id;
+      final canonicalExpense = mergedExpense.id == canonicalId
+          ? mergedExpense
+          : mergedExpense.copyWith(
+              id: canonicalId,
+              partialPayments: mergedExpense.partialPayments
+                  .map((p) => p.copyWith(expenseId: canonicalId))
+                  .toList(),
+            );
+      final mergedJson = _mergeDeterministicClockMetadata(
+        target: canonicalExpense.toJson(),
+        localSource: localJson,
+        remoteSource: payload,
+      )..['expenseCompositeKey'] = compositeKey;
+      expenses[idx] = mergedJson;
+    } else {
+      final enrichedPayload = Map<String, dynamic>.from(payload)
+        ..['expenseCompositeKey'] = compositeKey;
+      expenses.add(enrichedPayload);
+    }
+    await storage.saveExpenses(
+      tripId,
+      DeterministicLedgerReconciler.sortExpenseMaps(expenses),
+    );
+  }
+
   Future<void> _updateMutationAttempt(
     String id,
     int retryCount, {
     String? errorMessage,
     SyncState syncState = SyncState.localPending,
+    OutboxStatus? outboxStatus,
   }) async {
     final queue = getAllMutations();
     final idx = queue.indexWhere((m) => m.id == id);
@@ -996,79 +1765,114 @@ class SyncService {
         lastAttemptAt: DateTime.now(),
         lastError: errorMessage,
         syncState: syncState,
+        outboxStatus: outboxStatus ?? OutboxStatus.pending,
       );
       await _storage.saveMutationQueue(queue.map((m) => m.toJson()).toList());
+      _notifyOutboxChanged();
     }
   }
 
-  /// Batch reconciles all pending mutations for a trip against the authoritative server endpoint.
+  /// Batch reconciles all pending mutations for a trip against the authoritative server endpoint
+  /// under the shared outbox mutex and strict `PENDING -> IN_FLIGHT -> ACKED` state machine.
   Future<int> syncTripBatchWithServer(
     ApiClient apiClient,
     String tripId,
   ) async {
-    final tripMutations = getPendingMutationsForTrip(tripId);
-    if (tripMutations.isEmpty) return 0;
+    return runWithTripLock('__outbox_queue__', () async {
+      final tripMutations = getPendingMutationsForTrip(tripId)
+          .where((m) => !_storage.isClientMutationProcessed(m.clientMutationId))
+          .toList();
+      if (tripMutations.isEmpty) return 0;
 
-    try {
-      final res = await apiClient.post(
-        '/trips/$tripId/sync-operations',
-        body: {'operations': tripMutations.map((m) => m.toJson()).toList()},
-      );
+      for (final m in tripMutations) {
+        await _markMutationInFlight(m.id);
+      }
 
-      final data = res is Map<String, dynamic> && res.containsKey('data')
-          ? res['data'] as Map<String, dynamic>
-          : (res is Map<String, dynamic> ? res : <String, dynamic>{});
+      try {
+        final res = await apiClient.post(
+          '/trips/$tripId/sync-operations',
+          body: {'operations': tripMutations.map((m) => m.toJson()).toList()},
+        );
 
-      final results = data['results'] as List<dynamic>? ?? [];
-      int ackedCount = 0;
+        final data = res is Map<String, dynamic> && res.containsKey('data')
+            ? res['data'] as Map<String, dynamic>
+            : (res is Map<String, dynamic> ? res : <String, dynamic>{});
 
-      for (final r in results) {
-        if (r is Map<String, dynamic>) {
-          final opId = r['operationId'] as String?;
-          final status = r['status'] as String?;
-          if (opId != null &&
-              (status == 'APPLIED' || status == 'ALREADY_PROCESSED')) {
-            await removeMutation(opId);
-            ackedCount++;
-          } else if (opId != null && status == 'FAILED') {
+        final results = data['results'] as List<dynamic>? ?? [];
+        int ackedCount = 0;
+
+        for (final r in results) {
+          if (r is Map<String, dynamic>) {
+            final opId = r['operationId'] as String?;
+            final clientMutId = (r['clientMutationId'] ?? r['client_mutation_id'])?.toString();
+            final status = r['status'] as String?;
+            final matched = tripMutations.where((m) =>
+                m.id == opId ||
+                (clientMutId != null && m.clientMutationId == clientMutId)).firstOrNull;
+            if (matched != null &&
+                (status == 'APPLIED' || status == 'ALREADY_PROCESSED')) {
+              await _ackAndPruneMutation(matched);
+              ackedCount++;
+            } else if (matched != null && status == 'FAILED') {
+              await _updateMutationAttempt(
+                matched.id,
+                matched.retryCount + 1,
+                errorMessage:
+                    r['errorMessage'] as String? ??
+                    'Operation rejected by server',
+                syncState: SyncState.failed,
+                outboxStatus: OutboxStatus.pending,
+              );
+            }
+          }
+        }
+
+        // Reset any un-acknowledged items still IN_FLIGHT back to PENDING
+        for (final m in getPendingMutationsForTrip(tripId)) {
+          if (m.outboxStatus == OutboxStatus.inFlight) {
             await _updateMutationAttempt(
-              opId,
-              1,
-              errorMessage:
-                  r['errorMessage'] as String? ??
-                  'Operation rejected by server',
-              syncState: SyncState.failed,
+              m.id,
+              m.retryCount,
+              syncState: m.syncState == SyncState.serverPending ? SyncState.localPending : m.syncState,
+              outboxStatus: OutboxStatus.pending,
             );
           }
         }
-      }
 
-      // Update local storage trip snapshot if returned
-      if (data.containsKey('trip') && data['trip'] is Map<String, dynamic>) {
-        final serverTrip = Trip.fromJson(data['trip'] as Map<String, dynamic>);
-        final trips = _storage.getSavedTrips();
-        final idx = trips.indexWhere((t) => t['id'] == tripId);
-        if (idx != -1) {
-          final localTrip = Trip.fromJson(trips[idx]);
-          final mergeResult = localTrip.mergeWithDetailed(serverTrip);
-          trips[idx] = mergeResult.mergedTrip.toJson();
-          if (mergeResult.memberIdMap.isNotEmpty) {
-            await _storage.translateMemberIds(
-              tripId: tripId,
-              translationMap: mergeResult.memberIdMap,
-            );
+        // Update local storage trip snapshot if returned
+        if (data.containsKey('trip') && data['trip'] is Map<String, dynamic>) {
+          final serverTrip = Trip.fromJson(data['trip'] as Map<String, dynamic>);
+          final trips = _storage.getSavedTrips();
+          final idx = trips.indexWhere((t) => t['id'] == tripId);
+          if (idx != -1) {
+            final localTrip = Trip.fromJson(trips[idx]);
+            final mergeResult = localTrip.mergeWithDetailed(serverTrip);
+            trips[idx] = mergeResult.mergedTrip.toJson();
+            await _storage.saveTrips(trips);
+            if (mergeResult.memberIdMap.isNotEmpty) {
+              await _storage.translateMemberIds(
+                tripId: tripId,
+                translationMap: mergeResult.memberIdMap,
+              );
+            }
           }
-        } else {
-          trips.add(serverTrip.toJson());
         }
-        await _storage.saveTrips(trips);
-      }
 
-      return ackedCount;
-    } catch (e) {
-      debugPrint('[SyncService] Batch sync notice for trip $tripId: $e');
-      return 0;
-    }
+        return ackedCount;
+      } catch (e) {
+        debugPrint('[SyncService] Batch sync error: $e');
+        for (final m in tripMutations) {
+          await _updateMutationAttempt(
+            m.id,
+            m.retryCount + 1,
+            errorMessage: e.toString(),
+            syncState: SyncState.localPending,
+            outboxStatus: OutboxStatus.pending,
+          );
+        }
+        return 0;
+      }
+    });
   }
 
   /// Comprehensive multi-source canonical reconciliation for a single trip.
@@ -1280,14 +2084,165 @@ class SyncService {
     );
   }
 
+  bool _isMutationOwnedOrRelayForUser(SyncMutation m, String? activeUserId) {
+    if (activeUserId == null ||
+        m.userId == null ||
+        m.userId!.isEmpty ||
+        m.userId == activeUserId) {
+      return true;
+    }
+    return m.syncState == SyncState.p2pShared &&
+        m.tripId != null &&
+        _storage.getSavedTrips().any((t) => t['id'] == m.tripId);
+  }
+
   /// Processes all pending offline mutations against the remote backend in dependency order.
-  Future<void> flushQueue(ApiClient apiClient, {bool force = false}) async {
+  /// Topological sort priority so parent entities (trip, members) always flush
+  /// strictly before child entities (expenses, partial payments, settlements).
+  static int _topologicalMutationPriority(MutationType type) {
+    switch (type) {
+      case MutationType.createTrip:
+        return 0;
+      case MutationType.joinTrip:
+      case MutationType.addMember:
+      case MutationType.renameMember:
+        return 1;
+      case MutationType.addExpense:
+      case MutationType.updateExpense:
+      case MutationType.recordTripSettlement:
+      case MutationType.updateTripLifecycle:
+      case MutationType.createPersonalExpense:
+      case MutationType.updatePersonalExpense:
+      case MutationType.createPersonalDebt:
+      case MutationType.updatePersonalDebt:
+      case MutationType.setPersonalBudget:
+      case MutationType.createJourneyMoment:
+        return 2;
+      case MutationType.recordExpensePartialPayment:
+      case MutationType.confirmTripSettlement:
+      case MutationType.disputeTripSettlement:
+      case MutationType.submitSettlementProof:
+      case MutationType.recordPersonalRepayment:
+      case MutationType.deleteExpense:
+      case MutationType.deletePersonalExpense:
+      case MutationType.deletePersonalDebt:
+      case MutationType.deleteJourneyMoment:
+      case MutationType.removeMember:
+        return 3;
+    }
+  }
+
+  /// Promotes retryable `failed` and `quarantined` outbox rows back to
+  /// `localPending` so transient errors, cold-start timeouts, or stale auth
+  /// tokens self-heal automatically when connectivity or auth recovers.
+  Future<int> _promoteRetryableQuarantinedMutations({
+    String? activeUserId,
+    bool resetRetryCount = true,
+  }) async {
+    final queue = getAllMutations();
+    int promoted = 0;
+    for (int i = 0; i < queue.length; i++) {
+      final m = queue[i];
+      if (!_isMutationOwnedOrRelayForUser(m, activeUserId)) continue;
+      if (m.outboxStatus == OutboxStatus.acked ||
+          m.syncState == SyncState.serverAcked) {
+        continue;
+      }
+      if (m.syncState == SyncState.quarantined ||
+          m.syncState == SyncState.failed) {
+        queue[i] = m.copyWith(
+          syncState: SyncState.localPending,
+          retryCount: resetRetryCount ? 0 : m.retryCount,
+          lastAttemptAt: null,
+        );
+        promoted++;
+      }
+    }
+    if (promoted > 0) {
+      await _storage.saveMutationQueue(queue.map((m) => m.toJson()).toList());
+      _notifyOutboxChanged();
+    }
+    return promoted;
+  }
+
+  /// Public self-healing outbox flush that ensures a valid auth session,
+  /// promotes retryable `FAILED` / `QUARANTINED` mutations, and flushes in
+  /// topological order.
+  Future<void> flushOutbox({
+    ApiClient? apiClient,
+    bool force = true,
+    bool retryQuarantined = true,
+  }) async {
+    final client = apiClient ?? _registeredApiClient;
+    if (client == null) return;
+    _registeredApiClient = client;
+    if (_authService != null) {
+      try {
+        final validUser = await _authService!.ensureValidSession();
+        if (validUser != null && validUser.anonymousToken.isNotEmpty) {
+          client.setAuthToken(validUser.anonymousToken);
+          _isAuthPaused = false;
+          _isSessionExpired = false;
+          _lastErrorMessage = null;
+        }
+      } catch (_) {}
+    } else if (_sessionRefresher != null &&
+        (_isAuthPaused ||
+            client.authToken == null ||
+            client.authToken!.isEmpty)) {
+      try {
+        final refreshed = await _sessionRefresher!();
+        if (refreshed) {
+          final refreshedToken =
+              _storage.getSavedUser()?['anonymousToken'] as String? ??
+              _storage.getSavedUser()?['token'] as String?;
+          if (refreshedToken != null && refreshedToken.isNotEmpty) {
+            client.setAuthToken(refreshedToken);
+          }
+          _isAuthPaused = false;
+          _isSessionExpired = false;
+          _lastErrorMessage = null;
+        }
+      } catch (_) {}
+    }
+    await flushQueue(client, force: force, retryQuarantined: retryQuarantined);
+  }
+
+  Future<void> flushQueue(
+    ApiClient apiClient, {
+    bool force = false,
+    bool retryQuarantined = false,
+  }) async {
+    _registeredApiClient = apiClient;
+    if (_isAuthPaused) {
+      debugPrint('[SyncService] Skipping flushQueue while auth-paused (awaiting sign-in).');
+      return;
+    }
     return runWithTripLock('__outbox_queue__', () async {
+      if (_isAuthPaused) {
+        return;
+      }
+      if (_authService != null &&
+          (apiClient.authToken == null || apiClient.authToken!.isEmpty)) {
+        try {
+          final validUser = await _authService!.ensureValidSession();
+          if (validUser != null && validUser.anonymousToken.isNotEmpty) {
+            apiClient.setAuthToken(validUser.anonymousToken);
+          }
+        } catch (_) {}
+      }
       final activeUser = _storage.getSavedUser();
       final activeUserId = activeUser?['id'] as String? ?? activeUser?['accountId'] as String?;
       final token = activeUser?['anonymousToken'] as String? ?? activeUser?['token'] as String?;
       if (token != null && token.isNotEmpty && (apiClient.authToken == null || apiClient.authToken!.isEmpty)) {
         apiClient.setAuthToken(token);
+      }
+
+      if (force || retryQuarantined) {
+        await _promoteRetryableQuarantinedMutations(
+          activeUserId: activeUserId,
+          resetRetryCount: true,
+        );
       }
 
       // Auto-adopt any mutations created on this device by earlier unassigned guest sessions
@@ -1320,8 +2275,23 @@ class SyncService {
         }
       }
 
-      final actionableQueue = getPendingMutations(userId: activeUserId, includeQuarantined: false);
-      final quarantinedQueue = getQuarantinedMutations(userId: activeUserId);
+      final actionableQueue = getPendingMutations(includeQuarantined: false)
+          .where((m) => _isMutationOwnedOrRelayForUser(m, activeUserId))
+          .toList()
+        ..sort((a, b) {
+          final pCmp = _topologicalMutationPriority(a.type)
+              .compareTo(_topologicalMutationPriority(b.type));
+          if (pCmp != 0) return pCmp;
+          return a.createdAt.compareTo(b.createdAt);
+        });
+      final quarantinedQueue = getQuarantinedMutations()
+          .where((m) => _isMutationOwnedOrRelayForUser(m, activeUserId))
+          .toList();
+      final int initialPendingCount = actionableQueue.length;
+      final bool wasOfflineBeforeFlush =
+          _wasOfflineInSession ||
+          _currentStatus == SyncStatus.offline ||
+          _currentStatus == SyncStatus.reconnecting;
 
       // Guard: Do not display "Sync in progress..." if there are no actionable operations!
       if (actionableQueue.isEmpty) {
@@ -1329,6 +2299,7 @@ class SyncService {
           _setStatus(SyncStatus.error);
           _lastErrorMessage = '${quarantinedQueue.length} change${quarantinedQueue.length > 1 ? "s" : ""} could not be synced.';
         } else {
+          _isAuthPaused = false;
           _isSessionExpired = false;
           _lastErrorMessage = null;
           _setStatus(SyncStatus.synced);
@@ -1343,15 +2314,14 @@ class SyncService {
 
         final blockedTripIds = <String>{};
         final completedMutationIds = <String>{};
+        bool attemptedSessionRefresh = false;
 
         for (final mutation in actionableQueue) {
           final tId = mutation.tripId;
 
           // Multi-user safety: Skip mutations created by a different user account
-          if (activeUserId != null &&
-              mutation.userId != null &&
-              mutation.userId!.isNotEmpty &&
-              mutation.userId != activeUserId) {
+          // unless received via authenticated P2P trip mesh for carrier upload.
+          if (!_isMutationOwnedOrRelayForUser(mutation, activeUserId)) {
             continue;
           }
 
@@ -1385,10 +2355,20 @@ class SyncService {
             }
           }
 
+          // Skip if already ACKED in processed_mutations ledger
+          if (_storage.isClientMutationProcessed(mutation.clientMutationId)) {
+            completedMutationIds.add(mutation.id);
+            await _ackAndPruneMutation(mutation);
+            continue;
+          }
+
           try {
+            // State Machine: PENDING -> IN_FLIGHT -> ACKED (never delete before server ACK)
+            await _markMutationInFlight(mutation.id);
             await _executeMutation(apiClient, mutation);
             completedMutationIds.add(mutation.id);
-            await removeMutation(mutation.id);
+            _reconnectAttempt = 0;
+            await _ackAndPruneMutation(mutation);
 
             if (mutation.type == MutationType.updateTripLifecycle &&
                 tId != null) {
@@ -1400,8 +2380,14 @@ class SyncService {
               }
             }
           } on NetworkException catch (_) {
+            _wasOfflineInSession = true;
             _lastErrorMessage = 'No internet connection. Changes saved locally.';
-            await _updateMutationAttempt(mutation.id, mutation.retryCount + 1);
+            await _updateMutationAttempt(
+              mutation.id,
+              mutation.retryCount + 1,
+              errorMessage: _lastErrorMessage,
+              syncState: SyncState.localPending,
+            );
             if (tId != null) blockedTripIds.add(tId);
             _setStatus(SyncStatus.offline);
             break;
@@ -1411,7 +2397,9 @@ class SyncService {
             _setStatus(SyncStatus.error);
             break;
           } on ApiException catch (e) {
-            if (e.code == 'ACCOUNT_DELETED' || e.message.toLowerCase().contains('permanently deleted')) {
+            if (e.code == 'ACCOUNT_DELETED' ||
+                (e.message.toLowerCase().contains('account') &&
+                    e.message.toLowerCase().contains('permanently deleted'))) {
               debugPrint('[SyncService] Global account deletion code encountered during flush: ${e.message}');
               await clearQueue();
               _setStatus(SyncStatus.error);
@@ -1422,10 +2410,94 @@ class SyncService {
             );
             _lastErrorMessage = e.message;
             if (e.statusCode == 401) {
+              bool refreshedAndSucceeded = false;
+              ApiException? retryApiError;
+
+              if (!attemptedSessionRefresh && _sessionRefresher != null) {
+                attemptedSessionRefresh = true;
+                bool refreshed = false;
+                _isRefreshingSession = true;
+                try {
+                  refreshed = await _sessionRefresher!();
+                } catch (_) {
+                  refreshed = false;
+                } finally {
+                  _isRefreshingSession = false;
+                }
+
+                if (refreshed) {
+                  final refreshedToken =
+                      _storage.getSavedUser()?['anonymousToken'] as String? ??
+                      _storage.getSavedUser()?['token'] as String?;
+                  if (refreshedToken != null && refreshedToken.isNotEmpty) {
+                    apiClient.setAuthToken(refreshedToken);
+                  }
+                  try {
+                    await _executeMutation(apiClient, mutation);
+                    completedMutationIds.add(mutation.id);
+                    _reconnectAttempt = 0;
+                    _isAuthPaused = false;
+                    _isSessionExpired = false;
+                    _lastErrorMessage = null;
+                    await _ackAndPruneMutation(mutation);
+                    if (mutation.type == MutationType.updateTripLifecycle &&
+                        tId != null) {
+                      final targetLifecycle =
+                          mutation.payload['lifecycleState'] as String?;
+                      if (targetLifecycle == 'completed' ||
+                          targetLifecycle == 'settled') {
+                        _promoteLocalTripLifecycle(tId, targetLifecycle!);
+                      }
+                    }
+                    refreshedAndSucceeded = true;
+                  } on NetworkException catch (_) {
+                    _wasOfflineInSession = true;
+                    _lastErrorMessage = 'No internet connection. Changes saved locally.';
+                    await _updateMutationAttempt(
+                      mutation.id,
+                      mutation.retryCount + 1,
+                      errorMessage: _lastErrorMessage,
+                      syncState: SyncState.localPending,
+                    );
+                    if (tId != null) blockedTripIds.add(tId);
+                    _setStatus(SyncStatus.offline);
+                    break;
+                  } on ApiException catch (retryEx) {
+                    retryApiError = retryEx;
+                  }
+                }
+              }
+
+              if (refreshedAndSucceeded) {
+                continue;
+              }
+
+              if (retryApiError != null && retryApiError.statusCode != 401) {
+                _lastErrorMessage = retryApiError.message;
+                await _updateMutationAttempt(
+                  mutation.id,
+                  mutation.retryCount + 1,
+                  errorMessage: retryApiError.message,
+                  syncState: retryApiError.statusCode >= 500
+                      ? SyncState.localPending
+                      : SyncState.failed,
+                );
+                if (tId != null) blockedTripIds.add(tId);
+                if (retryApiError.statusCode >= 500) {
+                  _setStatus(SyncStatus.reconnecting);
+                  break;
+                }
+                continue;
+              }
+
               debugPrint(
                 '[SyncService] Authentication expired (401). Pausing sync queue.',
               );
               _isSessionExpired = true;
+              _isAuthPaused = true;
+              _reconnectBackoffTimer?.cancel();
+              _reconnectBackoffTimer = null;
+              _reconnectAttempt = 0;
               _lastErrorMessage =
                   'Your session has expired. Sign in again to synchronize your changes.';
               _setStatus(SyncStatus.error);
@@ -1449,8 +2521,17 @@ class SyncService {
               if (tId != null) blockedTripIds.add(tId);
               _setStatus(SyncStatus.reconnecting);
               break;
-            } else if (e.statusCode == 409) {
-              // Already resolved conflict / duplicate -> acknowledge safely
+            } else if (e.statusCode == 409 ||
+                e.message.toLowerCase().contains('already processed') ||
+                e.message.toLowerCase().contains('already exists')) {
+              // Already resolved conflict / duplicate -> mark ACKED safely
+              completedMutationIds.add(mutation.id);
+              await _ackAndPruneMutation(mutation);
+            } else if (e.statusCode == 410) {
+              // Permanently deleted / tombstoned on server -> prune obsolete row cleanly
+              debugPrint(
+                '[SyncService] Pruning permanently deleted mutation ${mutation.id} (410): ${e.message}',
+              );
               completedMutationIds.add(mutation.id);
               await removeMutation(mutation.id);
             } else if (e.statusCode == 403 &&
@@ -1465,8 +2546,11 @@ class SyncService {
                 _promoteLocalTripLifecycle(tId, 'active');
               }
             } else if (e.statusCode == 404 &&
-                mutation.type == MutationType.deleteExpense &&
-                e.message.toLowerCase().contains('expense not found')) {
+                (mutation.type == MutationType.deleteExpense ||
+                    mutation.type == MutationType.deletePersonalExpense ||
+                    mutation.type == MutationType.deletePersonalDebt ||
+                    mutation.type == MutationType.deleteJourneyMoment ||
+                    mutation.type == MutationType.removeMember)) {
               completedMutationIds.add(mutation.id);
               await removeMutation(mutation.id);
             } else if (e.statusCode == 404 &&
@@ -1501,21 +2585,25 @@ class SyncService {
                     if (expensePayload['title'] == null || (expensePayload['title'] as String).trim().isEmpty) {
                       expensePayload['title'] = 'Expense';
                     }
-                    await apiClient.post('/trips/$tId/expenses', body: expensePayload);
+                    await apiClient.postWithHeaders(
+                      '/trips/$tId/expenses',
+                      body: expensePayload,
+                      headers: {'X-Idempotency-Key': mutation.clientMutationId},
+                    );
                     completedMutationIds.add(mutation.id);
-                    await removeMutation(mutation.id);
+                    await _ackAndPruneMutation(mutation);
                     expenseHealed = true;
                   } else {
                     // CASE C: The expense was intentionally deleted locally. Acknowledge safely!
                     completedMutationIds.add(mutation.id);
-                    await removeMutation(mutation.id);
+                    await _ackAndPruneMutation(mutation);
                     expenseHealed = true;
                   }
                 } catch (createErr) {
                   debugPrint('[SyncService] Failed to auto-create missing expense on server: $createErr');
                   if (createErr is ApiException && createErr.statusCode == 409) {
                     completedMutationIds.add(mutation.id);
-                    await removeMutation(mutation.id);
+                    await _ackAndPruneMutation(mutation);
                     expenseHealed = true;
                   } else if (createErr is ApiException && createErr.statusCode == 404 &&
                       (createErr.message.toLowerCase().contains('trip not found') ||
@@ -1539,29 +2627,38 @@ class SyncService {
             } else if (e.statusCode == 404 &&
                 (e.message.toLowerCase().contains('trip not found') ||
                  e.message.toLowerCase().contains('not found'))) {
-              // Self-healing: Trip is missing on server! Re-create trip on server and retry.
+              // Self-healing: Trip is missing on server! Re-create trip on server and retry
+              // ONLY if the trip still exists locally; otherwise prune obsolete outbox row.
               final tripId = mutation.tripId;
-              bool autoHealed = false;
-              if (tripId != null) {
+              final localTripExists = tripId != null &&
+                  _storage.getSavedTrips().any((t) => t['id'] == tripId);
+              if (!localTripExists) {
+                debugPrint(
+                  '[SyncService] Pruning stale mutation ${mutation.id} (404): trip $tripId no longer exists locally.',
+                );
+                completedMutationIds.add(mutation.id);
+                await removeMutation(mutation.id);
+              } else {
+                bool autoHealed = false;
                 final healed = await _ensureTripOnServer(apiClient, tripId);
                 if (healed) {
                   try {
                     await _executeMutation(apiClient, mutation);
                     completedMutationIds.add(mutation.id);
-                    await removeMutation(mutation.id);
+                    await _ackAndPruneMutation(mutation);
                     autoHealed = true;
                   } catch (_) {}
                 }
-              }
-              if (!autoHealed) {
-                _lastErrorMessage = e.message;
-                await _updateMutationAttempt(
-                  mutation.id,
-                  mutation.retryCount + 1,
-                  errorMessage: e.message,
-                  syncState: SyncState.failed,
-                );
-                if (tId != null) blockedTripIds.add(tId);
+                if (!autoHealed) {
+                  _lastErrorMessage = e.message;
+                  await _updateMutationAttempt(
+                    mutation.id,
+                    mutation.retryCount + 1,
+                    errorMessage: e.message,
+                    syncState: SyncState.failed,
+                  );
+                  if (tId != null) blockedTripIds.add(tId);
+                }
               }
             } else {
               final msgLower = e.message.toLowerCase();
@@ -1581,7 +2678,7 @@ class SyncService {
                   try {
                     await _executeMutation(apiClient, mutation);
                     completedMutationIds.add(mutation.id);
-                    await removeMutation(mutation.id);
+                    await _ackAndPruneMutation(mutation);
                     autoHealed = true;
                   } catch (_) {}
                 }
@@ -1631,8 +2728,12 @@ class SyncService {
           }
         }
 
-        final remainingActionable = getPendingMutations(userId: activeUserId, includeQuarantined: false);
-        final remainingQuarantined = getQuarantinedMutations(userId: activeUserId);
+        final remainingActionable = getPendingMutations(includeQuarantined: false)
+            .where((m) => _isMutationOwnedOrRelayForUser(m, activeUserId))
+            .toList();
+        final remainingQuarantined = getQuarantinedMutations()
+            .where((m) => _isMutationOwnedOrRelayForUser(m, activeUserId))
+            .toList();
 
         if (remainingActionable.isEmpty) {
           _isSessionExpired = false;
@@ -1641,7 +2742,27 @@ class SyncService {
             _setStatus(SyncStatus.error);
             _lastErrorMessage = '${remainingQuarantined.length} change${remainingQuarantined.length > 1 ? "s" : ""} could not be synced.';
           } else {
+            _reconnectAttempt = 0;
             _setStatus(SyncStatus.synced);
+            if (completedMutationIds.isNotEmpty) {
+              final flushedTripIds = actionableQueue
+                  .where((m) => completedMutationIds.contains(m.id) && m.tripId != null && m.tripId!.isNotEmpty)
+                  .map((m) => m.tripId!)
+                  .toSet();
+              for (final tid in flushedTripIds) {
+                try {
+                  await pullTripDelta(tid, apiClient: apiClient);
+                } catch (pullErr) {
+                  debugPrint('[SyncService] Post-flush delta pull notice ($tid): $pullErr');
+                }
+              }
+              _eventBus?.emit(OutboxSyncedEvent(syncedCount: completedMutationIds.length));
+            }
+            if (wasOfflineBeforeFlush && initialPendingCount > 0 && completedMutationIds.isNotEmpty) {
+              _showBackOnlineSyncedToast();
+            } else {
+              _wasOfflineInSession = false;
+            }
           }
         } else if (_currentStatus != SyncStatus.offline &&
             _currentStatus != SyncStatus.error &&
@@ -1744,12 +2865,164 @@ class SyncService {
     }
   }
 
+  /// Pulls the latest canonical state/delta for [tripId] from the cloud,
+  /// merges expenses via [ExpenseMerge] (preserving soft-delete tombstones),
+  /// merges settlements & canonical members, updates the local sync cursor,
+  /// and recomputes the deterministic [LedgerReconciliationSnapshot].
+  Future<LedgerReconciliationSnapshot?> pullTripDelta(
+    String tripId, {
+    ApiClient? apiClient,
+    int? lastSyncedVersion,
+  }) async {
+    final client = apiClient ?? _registeredApiClient;
+    if (client == null || _isAuthPaused || tripId.trim().isEmpty) {
+      return null;
+    }
+
+    final cursorKey = 'kith_trip_rev_$tripId';
+    final sinceRev = lastSyncedVersion ?? _storage.getInt(cursorKey) ?? 0;
+
+    final res = await client.get(
+      '/trips/$tripId',
+      queryParams: {'sinceRevision': sinceRev},
+    );
+    if (res is! Map<String, dynamic>) return null;
+
+    final serverTripMap = res['trip'] is Map
+        ? Map<String, dynamic>.from(res['trip'] as Map)
+        : Map<String, dynamic>.from(res);
+
+    // 1. Merge canonical trip metadata & members (preserving canonical member.id)
+    final trips = _storage.getSavedTrips();
+    final existingIdx = trips.indexWhere((t) => t['id'] == tripId);
+    Trip canonicalTrip;
+    final serverTrip = Trip.fromJson(serverTripMap);
+    if (existingIdx != -1) {
+      final localTrip = Trip.fromJson(trips[existingIdx]);
+      final merged = localTrip.mergeWithDetailed(serverTrip);
+      canonicalTrip = merged.mergedTrip;
+      trips[existingIdx] = canonicalTrip.toJson();
+      if (merged.memberIdMap.isNotEmpty) {
+        await _storage.translateMemberIds(
+          tripId: tripId,
+          translationMap: merged.memberIdMap,
+        );
+      }
+    } else {
+      canonicalTrip = serverTrip;
+      trips.insert(0, canonicalTrip.toJson());
+    }
+    await _storage.saveTrips(trips);
+
+    // 2. Pull and merge expenses via ExpenseMerge (respecting soft-delete tombstones)
+    List<Map<String, dynamic>> serverExpensesRaw = const [];
+    if (res['expenses'] is List) {
+      serverExpensesRaw = (res['expenses'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    } else {
+      try {
+        final expRes = await client.get(
+          '/trips/$tripId/expenses',
+          queryParams: {'includeDeleted': true, 'sinceRevision': sinceRev},
+        );
+        if (expRes is List) {
+          serverExpensesRaw = expRes
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        } else if (expRes is Map && expRes['expenses'] is List) {
+          serverExpensesRaw = (expRes['expenses'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      } catch (_) {}
+    }
+
+    if (serverExpensesRaw.isNotEmpty) {
+      final localExpenses = _storage
+          .getSavedExpenses(tripId)
+          .map(Expense.fromJson)
+          .toList();
+      final serverExpenses = serverExpensesRaw.map(Expense.fromJson).toList();
+      final tombstonedIds = _storage
+          .getDeletedExpenseTombstones(tripId)
+          .keys
+          .toSet();
+      final mergeOutcome = mergeAuthoritativeExpenses(
+        localExpenses: localExpenses,
+        serverExpenses: serverExpenses,
+        pendingDeletedIds: const <String>{},
+        pendingUpserts: const <String, Expense>{},
+        tombstonedIds: tombstonedIds,
+      );
+      await _storage.saveExpenses(
+        tripId,
+        mergeOutcome.expenses.map((e) => e.toJson()).toList(),
+      );
+      for (final exp in mergeOutcome.expenses) {
+        if (exp.isDeleted) {
+          await _storage.markExpenseTombstoned(tripId, exp.id);
+        }
+      }
+    }
+
+    // 3. Merge settlements if returned in trip payload
+    if (res['settlements'] is List) {
+      final serverSettlements = (res['settlements'] as List)
+          .whereType<Map>()
+          .map((s) => Map<String, dynamic>.from(s))
+          .toList();
+      final localSettlements = _storage.getSavedTripSettlements(tripId);
+      final byId = <String, Map<String, dynamic>>{
+        for (final s in localSettlements)
+          if (s['id'] != null) s['id'].toString(): Map<String, dynamic>.from(s),
+      };
+      for (final s in serverSettlements) {
+        final sid = s['id']?.toString();
+        if (sid != null && sid.isNotEmpty) {
+          byId[sid] = s;
+        }
+      }
+      await _storage.saveTripSettlements(tripId, byId.values.toList());
+    }
+
+    // 4. Advance revision cursor & recompute deterministic ledger fingerprint
+    final serverRev = (serverTripMap['revision'] as num?)?.toInt();
+    if (serverRev != null && serverRev > sinceRev) {
+      await _storage.setInt(cursorKey, serverRev);
+    }
+
+    final snapshot = DeterministicLedgerReconciler.reconcileRawMaps(
+      members: canonicalTrip.members,
+      rawExpenses: _storage.getSavedExpenses(tripId),
+      rawSettlements: _storage.getSavedTripSettlements(tripId),
+    );
+    _eventBus?.emit(TripUpdatedEvent(trip: canonicalTrip));
+    return snapshot;
+  }
+
   /// Authoritative incremental Delta Cloud reconciliation using Supabase.
   /// Fetches only changes that occurred after the last sync cursor to protect Supabase Free Tier.
   Future<TripSyncReport> reconcileWithCloud(
     String accountId, {
     ApiClient? apiClient,
   }) async {
+    if (_isAuthPaused) {
+      return TripSyncReport(
+        tripId: accountId,
+        timestamp: DateTime.now(),
+        sources: const [],
+        totalChangesSent: 0,
+        totalChangesReceived: 0,
+        pendingChangesCount: pendingCount,
+        isFullySynced: false,
+        errorMessage: _lastErrorMessage,
+        outcome: SyncOperationOutcome.skipped,
+      );
+    }
     _setStatus(SyncStatus.syncing);
     final sources = <SyncSourceResult>[];
     int totalSent = 0;
@@ -2157,6 +3430,16 @@ await _cloudSync.syncTrip(
           case MutationType.updateExpense:
 await _cloudSync.syncExpense(payload, accountId: accountId);
             break;
+          case MutationType.recordExpensePartialPayment:
+            await _cloudSync.syncExpensePartialPayment(payload);
+            final expenseUpdated = payload['expenseUpdated'];
+            if (expenseUpdated is Map) {
+              await _cloudSync.syncExpense(
+                Map<String, dynamic>.from(expenseUpdated),
+                accountId: accountId,
+              );
+            }
+            break;
           case MutationType.deleteExpense:
             final tripId = mutation.payload['tripId'] as String? ?? '';
             final expenseId =
@@ -2255,7 +3538,10 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
       case MutationType.addExpense:
       case MutationType.updateExpense:
         final tripId = mutation.tripId ?? (mutation.payload['tripId'] as String?) ?? 'general';
-        final expensePayload = Map<String, dynamic>.from(payload);
+        final expensePayload = Map<String, dynamic>.from(payload)
+          ..['clientMutationId'] = mutation.clientMutationId
+          ..['client_mutation_id'] = mutation.clientMutationId
+          ..['idempotencyKey'] = mutation.clientMutationId;
 
         // Dynamic member ID self-healing: rewrite any merged or translated member IDs in payload
         final tripJson = _storage.getSavedTrips().where((t) => t['id'] == tripId).firstOrNull;
@@ -2305,11 +3591,34 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
         }
         break;
 
+      case MutationType.recordExpensePartialPayment:
+        final tripId = mutation.tripId ?? (mutation.payload['tripId'] as String?) ?? '';
+        final expenseId = payload['expenseId']?.toString() ?? payload['expense_id']?.toString() ?? '';
+        if (tripId.isNotEmpty && expenseId.isNotEmpty) {
+          final body = Map<String, dynamic>.from(payload)
+            ..remove('expenseUpdated')
+            ..['clientMutationId'] = mutation.clientMutationId
+            ..['client_mutation_id'] = mutation.clientMutationId
+            ..['idempotencyKey'] = mutation.clientMutationId;
+          await apiClient.post(
+            '/trips/$tripId/expenses/$expenseId/partial-payments',
+            body: body,
+          );
+        }
+        break;
+
       case MutationType.deleteExpense:
         final tripId = mutation.tripId ?? (mutation.payload['tripId'] as String?) ?? 'general';
         final expenseId =
             payload['id'] as String? ?? payload['expenseId'] as String? ?? mutation.id;
-        await apiClient.delete('/trips/$tripId/expenses/$expenseId');
+        await apiClient.deleteWithOptions(
+          '/trips/$tripId/expenses/$expenseId',
+          body: {
+            'clientMutationId': mutation.clientMutationId,
+            'client_mutation_id': mutation.clientMutationId,
+          },
+          headers: {'X-Idempotency-Key': mutation.clientMutationId},
+        );
         break;
 
       case MutationType.createPersonalExpense:
@@ -2373,7 +3682,11 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
       case MutationType.recordTripSettlement:
         final tripId = mutation.payload['tripId'] as String? ?? mutation.tripId;
         if (tripId != null && tripId.isNotEmpty) {
-          await apiClient.post('/trips/$tripId/settlements', body: payload);
+          final body = Map<String, dynamic>.from(payload)
+            ..['clientMutationId'] = mutation.clientMutationId
+            ..['client_mutation_id'] = mutation.clientMutationId
+            ..['idempotencyKey'] = mutation.clientMutationId;
+          await apiClient.post('/trips/$tripId/settlements', body: body);
         }
         break;
 
@@ -2423,7 +3736,7 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
     _realtimeSubscription?.cancel();
     _realtimeSubscription = realtimeClient.events.listen((event) {
       if (event.type == 'trip_sync_requested') {
-        if (apiClient != null) {
+        if (apiClient != null && !_isAuthPaused) {
           flushQueue(apiClient, force: true);
         }
       }
@@ -2432,7 +3745,15 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
 
   void dispose() {
     stopPeriodicSync();
+    _backOnlineBannerTimer?.cancel();
+    if (_connectivityListener != null && _connectivityService != null) {
+      _connectivityService!.removeListener(_connectivityListener!);
+    }
+    _authRestoredSub?.cancel();
     _realtimeSubscription?.cancel();
     _statusController.close();
+    _backOnlineController.close();
+    _nearbySyncController.close();
+    _outboxCountController.close();
   }
 }

@@ -114,6 +114,37 @@ class Trip {
     return members.any((m) => (m.userId == userId || m.id == userId) && m.isCreator);
   }
 
+  /// Number of distinct registered, claimed (non-virtual) user accounts/devices
+  /// belonging to this trip.
+  int get realJoinedMembersCount {
+    if (members.isEmpty) {
+      return creatorId.trim().isNotEmpty &&
+              !creatorId.startsWith('unclaimed_') &&
+              !creatorId.startsWith('virtual_')
+          ? 1
+          : 0;
+    }
+    final realUserIds = <String>{};
+    for (final m in members) {
+      if (!m.isVirtual && !m.isMerged && m.isRegistered) {
+        realUserIds.add(m.userId);
+      }
+    }
+    return realUserIds.length;
+  }
+
+  /// Returns `true` when at least one other real, joined device/account exists
+  /// on this trip (`realJoinedMembersCount >= 2` or another real user besides
+  /// [currentUserId]). Solo or virtual-only trips return `false`.
+  bool hasOtherRealDevices([String? currentUserId]) {
+    if (realJoinedMembersCount >= 2) return true;
+    final cleanUid = currentUserId?.trim() ?? '';
+    if (cleanUid.isEmpty || members.isEmpty) return false;
+    return members.any(
+      (m) => !m.isVirtual && !m.isMerged && m.isRegistered && m.userId != cleanUid,
+    );
+  }
+
   Trip mergeWith(Trip other) => mergeWithDetailed(other).mergedTrip;
 
   /// Safely merges this local trip aggregate with a remote or cached snapshot,

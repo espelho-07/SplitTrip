@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/design_system/motion.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
@@ -84,15 +85,12 @@ class _KithGoogleAuthButtonState extends State<KithGoogleAuthButton> {
                   ? Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
-                            ),
-                          ),
+                        const KithBouncingDotsLoader(
+                          dotSize: 5.0,
+                          spacing: 4.0,
+                          dotColor: AppColors.rauschPrimary,
+                          elevatedPill: false,
+                          padding: EdgeInsets.zero,
                         ),
                         const SizedBox(width: 12),
                         Text(

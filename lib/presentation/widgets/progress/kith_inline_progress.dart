@@ -1,4 +1,5 @@
 ﻿import 'package:flutter/material.dart';
+import '../../../core/design_system/motion.dart';
 import '../../../core/theme/app_colors.dart';
 
 /// Lightweight, calm inline progress indicator for short operations (~300ms - 2s).
@@ -19,15 +20,15 @@ class KithInlineProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final effectiveColor = color ?? (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary);
+    final effectiveColor = color ?? AppColors.rauschPrimary;
+    final dotSize = (size * 0.28).clamp(4.0, 7.0);
 
-    final indicator = SizedBox(
-      width: size,
-      height: size,
-      child: CircularProgressIndicator(
-        strokeWidth: strokeWidth,
-        valueColor: AlwaysStoppedAnimation<Color>(effectiveColor),
-      ),
+    final indicator = KithBouncingDotsLoader(
+      dotSize: dotSize,
+      spacing: dotSize * 0.75,
+      dotColor: effectiveColor,
+      elevatedPill: false,
+      padding: EdgeInsets.zero,
     );
 
     if (message == null || message!.isEmpty) {

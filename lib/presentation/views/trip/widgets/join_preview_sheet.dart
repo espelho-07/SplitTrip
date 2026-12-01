@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/design_system/motion.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
@@ -373,10 +374,14 @@ class JoinPreviewSheet extends StatelessWidget {
               ),
               alignment: Alignment.center,
               child: isJoining
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2.2, valueColor: AlwaysStoppedAnimation(Colors.white)),
+                  ? KithBouncingDotsLoader(
+                      dotSize: 5.5,
+                      spacing: 5.0,
+                      dotColor: unclaimed.isNotEmpty
+                          ? (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary)
+                          : Colors.white,
+                      elevatedPill: false,
+                      padding: EdgeInsets.zero,
                     )
                   : Row(
                       mainAxisAlignment: MainAxisAlignment.center,

@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../../../core/design_system/motion.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/services/permission_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/haptic_feedback_helper.dart';
 import '../../../../data/services/p2p_sync_service.dart';
 import '../../../../data/services/sync_service.dart';
+import '../../../../data/sync/trip_sync_security_guard.dart';
 
 /// Interactive, production-grade bottom sheet for Trip Synchronization.
 /// Shows real-time multi-source transparency across Kith Cloud (Supabase) and nearby P2P friends.
@@ -119,62 +121,6 @@ class _TripSyncSheetState extends State<TripSyncSheet>
     }
   }
 
-  Future<void> _syncWithSpecificPeer(NearbyPeer peer) async {
-    setState(() {
-      _isReconciling = true;
-      _syncingSourceName = peer.displayName;
-    });
-    HapticHelper.selection();
-
-    final result = await widget.p2pService.syncWithPeer(peer);
-
-    // Refresh overall report
-    final updatedReport = await widget.syncService.reconcileTripWithAllSources(
-      tripId: widget.tripId,
-      apiClient: widget.apiClient,
-      p2pService: widget.p2pService,
-    );
-
-    if (mounted) {
-      setState(() {
-        _isReconciling = false;
-        _syncReport = updatedReport;
-        _syncingSourceName = null;
-      });
-
-      if (result.success) {
-        HapticHelper.success();
-      } else {
-        HapticHelper.error();
-      }
-
-      widget.onSyncCompleted?.call();
-    }
-  }
-
-  Future<void> _retryCloudSync() async {
-    setState(() {
-      _isReconciling = true;
-      _syncingSourceName = 'Kith Cloud (Supabase)';
-    });
-    HapticHelper.selection();
-
-    final updatedReport = await widget.syncService.reconcileTripWithAllSources(
-      tripId: widget.tripId,
-      apiClient: widget.apiClient,
-      p2pService: widget.p2pService,
-    );
-
-    if (mounted) {
-      setState(() {
-        _isReconciling = false;
-        _syncReport = updatedReport;
-        _syncingSourceName = null;
-      });
-      widget.onSyncCompleted?.call();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -232,7 +178,7 @@ class _TripSyncSheetState extends State<TripSyncSheet>
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: const Icon(
-                          Icons.sync_rounded,
+                          Icons.cloud_done_outlined,
                           color: AppColors.emeraldPrimary,
                           size: 20,
                         ),
@@ -274,8 +220,11 @@ class _TripSyncSheetState extends State<TripSyncSheet>
               // Active Loading / Reconciling Banner
               if (_isReconciling)
                 _buildSyncingBanner(theme, isDark)
-              else if (_syncReport != null)
+              else if (_syncReport != null) ...[
                 _buildSummaryBadge(theme, isDark, _syncReport!),
+                const SizedBox(height: 10),
+                _buildLedgerFingerprintPill(isDark),
+              ],
 
               const SizedBox(height: 16),
 
@@ -300,35 +249,20 @@ class _TripSyncSheetState extends State<TripSyncSheet>
 
               const SizedBox(height: 18),
 
-              // Action Buttons: Done / Retry All
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _isReconciling ? null : _performFullTripSync,
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('Sync All Again', style: TextStyle(fontWeight: FontWeight.w600)),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      ),
-                    ),
+              // Dismiss Button (autonomous sync handles reconciliation automatically)
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.emeraldPrimary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    elevation: 0,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.emeraldPrimary,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        elevation: 0,
-                      ),
-                      child: const Text('Done', style: TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-                ],
+                  child: const Text('Done', style: TextStyle(fontWeight: FontWeight.w700)),
+                ),
               ),
             ],
           ),
@@ -338,25 +272,61 @@ class _TripSyncSheetState extends State<TripSyncSheet>
   }
 
   Widget _buildSyncingBanner(ThemeData theme, bool isDark) {
+    final accent = isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: AppColors.emeraldPrimary.withValues(alpha: 0.1),
+        color: AppColors.emeraldPrimary.withValues(alpha: isDark ? 0.14 : 0.08),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.emeraldPrimary.withValues(alpha: 0.25)),
       ),
       child: Row(
         children: [
-          const SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2.5, color: AppColors.emeraldPrimary),
+          KithBouncingDotsLoader(
+            elevatedPill: false,
+            dotColor: accent,
+            dotSize: 4,
+            spacing: 3,
+            padding: EdgeInsets.zero,
           ),
           const SizedBox(width: 14),
           Expanded(
             child: Text(
               'Reconciling changes with ${_syncingSourceName ?? "sources"}...',
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.emeraldPrimary),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: accent),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLedgerFingerprintPill(bool isDark) {
+    final fp = TripSyncSecurityGuard.computeTripLedgerSnapshot(
+      storage: widget.p2pService.storage,
+      tripId: widget.tripId,
+    ).fingerprint;
+    final accent = isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary;
+    return Container(
+      key: const Key('trip_sync_sheet_fingerprint_pill'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.emeraldPrimary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.emeraldPrimary.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.verified_rounded, size: 16, color: accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Ledger Verification • Code: $fp',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: accent,
+              ),
             ),
           ),
         ],
@@ -464,7 +434,7 @@ class _TripSyncSheetState extends State<TripSyncSheet>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Kith Cloud (Supabase)',
+                  'Kith Cloud',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                 ),
                 const SizedBox(height: 2),
@@ -483,14 +453,21 @@ class _TripSyncSheetState extends State<TripSyncSheet>
             ),
           ),
           if (isFailed || isOffline)
-            TextButton(
-              onPressed: _retryCloudSync,
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: (isFailed ? const Color(0xFFEF4444) : const Color(0xFFF59E0B))
+                    .withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
               ),
-              child: const Text('Retry', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              child: Text(
+                isFailed ? 'Auto-Retry' : 'Queued',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: isFailed ? const Color(0xFFEF4444) : const Color(0xFFF59E0B),
+                ),
+              ),
             )
           else if (isSuccess)
             const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 18),
@@ -634,18 +611,20 @@ class _TripSyncSheetState extends State<TripSyncSheet>
               ],
             ),
           ),
-          ElevatedButton(
-            onPressed: _isReconciling ? null : () => _syncWithSpecificPeer(peer),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.emeraldPrimary,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              elevation: 0,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: AppColors.emeraldPrimary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(10),
             ),
-            child: Text(isTripPeer ? 'Sync' : 'Pair & Sync', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+            child: Text(
+              isPeerSuccess ? 'Auto-Synced' : 'In Range',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.emeraldPrimary,
+              ),
+            ),
           ),
         ],
       ),

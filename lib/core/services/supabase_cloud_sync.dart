@@ -56,6 +56,8 @@ class SupabaseCloudSync {
 
   static const String tableExpenses = 'expenses';
 
+  static const String tableExpensePartialPayments = 'expense_partial_payments';
+
   static const String tableMembers = 'trip_members';
 
   static const String tableSettlements = 'settlements';
@@ -262,6 +264,8 @@ class SupabaseCloudSync {
     String? avatarUrl,
 
     String? deviceId,
+
+    String? kithId,
   }) async {
     if (!isAvailable) return false;
 
@@ -301,6 +305,8 @@ class SupabaseCloudSync {
             'p_display_name': displayName,
 
             'p_device_id': deviceId ?? 'primary',
+
+            if (kithId != null && kithId.isNotEmpty) 'p_kith_id': kithId,
           },
         );
       } catch (rpcError) {
@@ -316,6 +322,8 @@ class SupabaseCloudSync {
           'anonymous_token': salt,
 
           'session_token_hash': tokenHash,
+
+          if (kithId != null && kithId.isNotEmpty) 'kith_id': kithId,
 
           'last_seen_at': nowIso,
         }, onConflict: 'id');
@@ -599,6 +607,9 @@ class SupabaseCloudSync {
 
             'accountId': accountId,
 
+            if (rpcRes['kithId'] != null || rpcRes['kith_id'] != null)
+              'kithId': (rpcRes['kithId'] ?? rpcRes['kith_id']).toString(),
+
             'displayName': resolvedName,
 
             'display_name': resolvedName,
@@ -644,7 +655,7 @@ class SupabaseCloudSync {
       final response = await _client
           .from(tableGuestSessions)
           .select(
-            'id, recovery_key, display_name, anonymous_token, created_at, last_seen_at',
+            'id, kith_id, recovery_key, display_name, anonymous_token, created_at, last_seen_at',
           );
 
       final rows = response as List<dynamic>? ?? [];
@@ -721,6 +732,9 @@ class SupabaseCloudSync {
             'id': accountId,
 
             'accountId': accountId,
+
+            if (row['kith_id'] != null)
+              'kithId': row['kith_id'].toString(),
 
             'displayName': resolvedName,
 
@@ -867,10 +881,29 @@ class SupabaseCloudSync {
               .inFilter('trip_id', tripIds)
               .eq('is_deleted', false);
 
+          Map<String, List<Map<String, dynamic>>> partialByExpense = {};
+          try {
+            final partialData = await _client
+                .from(tableExpensePartialPayments)
+                .select('*')
+                .inFilter('trip_id', tripIds);
+            for (final p in (partialData as List<dynamic>? ?? [])) {
+              final pMap = Map<String, dynamic>.from(p as Map);
+              final eId = pMap['expense_id']?.toString() ?? '';
+              if (eId.isNotEmpty) {
+                partialByExpense.putIfAbsent(eId, () => []).add(pMap);
+              }
+            }
+          } catch (_) {}
+
           final expensesByTrip = <String, List<Map<String, dynamic>>>{};
 
           for (final e in (expensesData as List<dynamic>? ?? [])) {
             final expMap = Map<String, dynamic>.from(e as Map);
+            final eId = expMap['id']?.toString() ?? '';
+            if (partialByExpense.containsKey(eId)) {
+              expMap['partialPayments'] = partialByExpense[eId];
+            }
 
             final tid = expMap['trip_id'] as String;
 
@@ -1333,6 +1366,30 @@ class SupabaseCloudSync {
           expenseJson['paidByMemberId'] ??
           expenseJson['paid_by_member_id'];
 
+      final totalPaise = (expenseJson['amountInPaise'] as num?)?.toInt() ??
+          (expenseJson['amount_in_paise'] as num?)?.toInt() ??
+          0;
+      final bool partialEnabled = expenseJson['isPartialPaymentEnabled'] == true ||
+          expenseJson['is_partial_payment_enabled'] == true ||
+          expenseJson['isPartialPaymentEnabled'] == 1 ||
+          expenseJson['is_partial_payment_enabled'] == 1;
+      final int paidPaise = partialEnabled
+          ? ((expenseJson['paidAmountInPaise'] as num?)?.toInt() ??
+                  (expenseJson['paid_amount_in_paise'] as num?)?.toInt() ??
+                  totalPaise)
+              .clamp(0, totalPaise)
+          : totalPaise;
+      final int remainingPaise =
+          partialEnabled ? (totalPaise - paidPaise).clamp(0, totalPaise) : 0;
+      final String paymentStatus = (expenseJson['paymentStatus'] ??
+              expenseJson['payment_status'] ??
+              (partialEnabled
+                  ? (paidPaise <= 0
+                      ? 'unpaid'
+                      : (paidPaise < totalPaise ? 'partially_paid' : 'paid_full'))
+                  : 'paid_full'))
+          .toString();
+
       await _client.from(tableExpenses).upsert({
         'id': expenseJson['id'],
 
@@ -1340,8 +1397,15 @@ class SupabaseCloudSync {
 
         'title': expenseJson['title'],
 
-        'amount_in_paise':
-            expenseJson['amountInPaise'] ?? expenseJson['amount_in_paise'],
+        'amount_in_paise': totalPaise,
+
+        'is_partial_payment_enabled': partialEnabled,
+
+        'paid_amount_in_paise': paidPaise,
+
+        'remaining_amount_in_paise': remainingPaise,
+
+        'payment_status': paymentStatus,
 
         'category': expenseJson['category'] ?? 'general',
 
@@ -1377,10 +1441,49 @@ class SupabaseCloudSync {
             DateTime.now().toIso8601String(),
       }, onConflict: 'id');
 
+      final rawPayments =
+          expenseJson['partialPayments'] ?? expenseJson['partial_payments'];
+      if (rawPayments is List && rawPayments.isNotEmpty) {
+        for (final item in rawPayments) {
+          if (item is Map) {
+            await syncExpensePartialPayment(Map<String, dynamic>.from(item));
+          }
+        }
+      }
+
       return true;
     } catch (e) {
       debugPrint('[SupabaseCloudSync] syncExpense error: $e');
 
+      return false;
+    }
+  }
+
+  /// Synchronizes an individual partial expense installment ledger entry.
+  Future<bool> syncExpensePartialPayment(Map<String, dynamic> paymentJson) async {
+    if (!isAvailable) return false;
+    try {
+      await _client.from(tableExpensePartialPayments).upsert({
+        'id': paymentJson['id'],
+        'expense_id': paymentJson['expenseId'] ?? paymentJson['expense_id'],
+        'trip_id': paymentJson['tripId'] ?? paymentJson['trip_id'],
+        'paid_by_member_id':
+            paymentJson['paidByMemberId'] ?? paymentJson['paid_by_member_id'],
+        'amount_in_paise':
+            paymentJson['amountInPaise'] ?? paymentJson['amount_in_paise'],
+        'note': paymentJson['note'],
+        'payment_method':
+            paymentJson['paymentMethod'] ?? paymentJson['payment_method'] ?? 'direct',
+        'paid_at': paymentJson['paidAt'] ??
+            paymentJson['paid_at'] ??
+            DateTime.now().toIso8601String(),
+        'created_at': paymentJson['createdAt'] ??
+            paymentJson['created_at'] ??
+            DateTime.now().toIso8601String(),
+      }, onConflict: 'id');
+      return true;
+    } catch (e) {
+      debugPrint('[SupabaseCloudSync] syncExpensePartialPayment error: $e');
       return false;
     }
   }

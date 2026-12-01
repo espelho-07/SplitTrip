@@ -7,6 +7,7 @@ import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/member_avatar.dart';
 import '../../../data/repositories/expense_repository.dart';
+import '../../../data/services/local_storage_service.dart';
 import '../../../domain/models/payment_verification_request.dart';
 import '../../../domain/services/notification_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
@@ -24,21 +25,124 @@ class PaymentVerificationView extends StatefulWidget {
     this.onVerified,
   });
 
+  static final Set<String> _activePaymentDialogIds = <String>{};
+  static final Set<String> _handledPaymentEventIds = <String>{};
+
+  static bool isResolvedStatus(String? status) {
+    final s = status?.toLowerCase().trim() ?? '';
+    return s == 'confirmed' ||
+        s == 'settled' ||
+        s == 'paid' ||
+        s == 'rejected' ||
+        s == 'disputed' ||
+        s == 'not_received';
+  }
+
+  static bool isConfirmedPaidStatus(String? status) {
+    final s = status?.toLowerCase().trim() ?? '';
+    return s == 'confirmed' || s == 'settled' || s == 'paid';
+  }
+
+  static Set<String> _canonicalIds(PaymentVerificationRequest req) {
+    final ids = <String>{};
+    final id = req.id.trim();
+    final sid = req.settlementId.trim();
+    if (id.isNotEmpty) ids.add(id);
+    if (sid.isNotEmpty) {
+      ids.add(sid);
+      ids.add('pvr_$sid');
+    }
+    if (id.startsWith('pvr_') && id.length > 4) {
+      ids.add(id.substring(4));
+    }
+    return ids;
+  }
+
+  static void markResolvedInCache(PaymentVerificationRequest req) {
+    _handledPaymentEventIds.addAll(_canonicalIds(req));
+  }
+
+  @visibleForTesting
+  static void resetGuardsForTesting() {
+    _activePaymentDialogIds.clear();
+    _handledPaymentEventIds.clear();
+  }
+
+  static PaymentVerificationRequest resolveLatestRequest(
+    BuildContext context,
+    PaymentVerificationRequest fallback,
+  ) {
+    try {
+      final storage = Provider.of<LocalStorageService?>(context, listen: false);
+      if (storage == null) return fallback;
+      final saved = storage.getSavedPaymentVerifications();
+      final ids = _canonicalIds(fallback);
+      for (final raw in saved) {
+        final rId = raw['id']?.toString().trim() ?? '';
+        final rSid = raw['settlementId']?.toString().trim() ?? '';
+        if (ids.contains(rId) || ids.contains(rSid)) {
+          final latest = PaymentVerificationRequest.fromJson(raw);
+          if (isResolvedStatus(latest.status) || !isResolvedStatus(fallback.status)) {
+            return latest;
+          }
+        }
+      }
+      if (fallback.tripId.isNotEmpty && fallback.settlementId.isNotEmpty) {
+        final settlements = storage.getSavedTripSettlements(fallback.tripId);
+        for (final s in settlements) {
+          if (s['id']?.toString() == fallback.settlementId &&
+              isConfirmedPaidStatus(s['status']?.toString())) {
+            return fallback.copyWith(status: 'confirmed');
+          }
+        }
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
   static Future<bool?> show(
     BuildContext context, {
     required PaymentVerificationRequest request,
     VoidCallback? onVerified,
-  }) {
-    return showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      enableDrag: true,
-      builder: (ctx) => PaymentVerificationView(
-        request: request,
-        onVerified: onVerified,
-      ),
-    );
+    bool allowReadOnlyIfResolved = false,
+  }) async {
+    final effectiveRequest = resolveLatestRequest(context, request);
+    final ids = _canonicalIds(effectiveRequest);
+
+    // 1. Prevent duplicate stacked dialogs for the same payment/settlement.
+    if (_activePaymentDialogIds.any(ids.contains)) {
+      return null;
+    }
+
+    // 2. For automatic background/WebSocket triggers, skip already-resolved payments.
+    final alreadyHandled =
+        _handledPaymentEventIds.any(ids.contains) ||
+        isResolvedStatus(effectiveRequest.status);
+    if (alreadyHandled && !allowReadOnlyIfResolved) {
+      return null;
+    }
+
+    final displayRequest =
+        (_handledPaymentEventIds.any(ids.contains) &&
+            !isConfirmedPaidStatus(effectiveRequest.status))
+        ? effectiveRequest.copyWith(status: 'confirmed')
+        : effectiveRequest;
+
+    _activePaymentDialogIds.addAll(ids);
+    try {
+      return await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        enableDrag: true,
+        builder: (ctx) => PaymentVerificationView(
+          request: displayRequest,
+          onVerified: onVerified,
+        ),
+      );
+    } finally {
+      _activePaymentDialogIds.removeAll(ids);
+    }
   }
 
   @override
@@ -49,12 +153,15 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
   bool _isProcessing = false;
   bool _isProofExpanded = false;
   String? _errorMessage;
+  String? _localResolvedStatus;
+
+  String get _effectiveStatus => _localResolvedStatus ?? widget.request.status;
 
   bool get _isAlreadyConfirmed =>
-      widget.request.status == 'confirmed' || widget.request.status == 'settled' || widget.request.status == 'paid';
+      PaymentVerificationView.isConfirmedPaidStatus(_effectiveStatus);
 
   bool get _isDisputed =>
-      widget.request.status == 'disputed' || widget.request.status == 'not_received';
+      _effectiveStatus == 'disputed' || _effectiveStatus == 'not_received';
 
   bool get _hasProof =>
       (widget.request.proofImageUrl != null && widget.request.proofImageUrl!.isNotEmpty) ||
@@ -99,11 +206,14 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
         tripId: widget.request.tripId,
       );
 
+      PaymentVerificationView.markResolvedInCache(widget.request);
+
       if (tripDetailVm != null && tripDetailVm.trip?.id == widget.request.tripId) {
         await tripDetailVm.refresh(currentUserId);
       }
 
       if (mounted) {
+        _localResolvedStatus = 'confirmed';
         Navigator.pop(context, true);
         widget.onVerified?.call();
         ScaffoldMessenger.of(context).showSnackBar(
@@ -127,7 +237,20 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
   }
 
   Future<void> _handleDisputeNotReceived() async {
-    if (_isProcessing || _isAlreadyConfirmed) return;
+    final latest = PaymentVerificationView.resolveLatestRequest(context, widget.request);
+    if (_isProcessing ||
+        _isAlreadyConfirmed ||
+        PaymentVerificationView.isConfirmedPaidStatus(latest.status) ||
+        PaymentVerificationView._handledPaymentEventIds
+            .any(PaymentVerificationView._canonicalIds(widget.request).contains)) {
+      if (mounted) {
+        setState(() {
+          _localResolvedStatus = 'confirmed';
+          _errorMessage = null;
+        });
+      }
+      return;
+    }
 
     // Confirm dialog before raising dispute
     final confirmed = await showDialog<bool>(
@@ -634,9 +757,58 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
                         ),
                       ),
                     ] else ...[
+                      if (_isAlreadyConfirmed) ...[
+                        Container(
+                          key: const Key('already_marked_paid_card'),
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF16A34A).withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: const Color(0xFF16A34A).withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              const Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.verified_rounded,
+                                    color: Color(0xFF16A34A),
+                                    size: 20,
+                                  ),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'Already marked as paid ✓',
+                                    style: TextStyle(
+                                      color: Color(0xFF16A34A),
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                '${widget.request.payerName} • $formattedAmount • ${_formatTimestamp(widget.request.respondedAt ?? widget.request.markedAt)}',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: isDark ? Colors.white70 : Colors.black87,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
                       SizedBox(
                         width: double.infinity,
                         child: FilledButton(
+                          key: const Key('payment_verification_done_button'),
                           style: FilledButton.styleFrom(
                             backgroundColor: isDark ? const Color(0xFF1E2430) : const Color(0xFFE2E8F0),
                             foregroundColor: isDark ? Colors.white : Colors.black87,

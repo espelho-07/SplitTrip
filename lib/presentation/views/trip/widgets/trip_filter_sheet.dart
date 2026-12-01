@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../../../core/design_system/motion.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_typography.dart';
 import '../../../../core/utils/haptic_feedback_helper.dart';
 import '../../../../domain/models/trip.dart';
 
@@ -212,6 +214,7 @@ class _TripFilterSheetState extends State<TripFilterSheet> {
   late TripStatusFilter _status;
   late TripDateFilter _date;
   late TripSortFilter _sort;
+  RangeValues _budgetRange = const RangeValues(0, 100);
 
   @override
   void initState() {
@@ -226,21 +229,19 @@ class _TripFilterSheetState extends State<TripFilterSheet> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final l10n = context.l10n;
     final currentCriteria = TripFilterCriteria(status: _status, date: _date, sort: _sort);
+    final ink = isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary;
+    final sheetBg = isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface;
+    final hairline = isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle;
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F1418) : Colors.white,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        border: Border(
-          top: BorderSide(
-            color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0),
-            width: 1,
-          ),
-        ),
+        color: sheetBg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: hairline, width: 1)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.6 : 0.15),
-            blurRadius: 30,
+            color: Colors.black.withValues(alpha: isDark ? 0.55 : 0.14),
+            blurRadius: 28,
             offset: const Offset(0, -8),
           ),
         ],
@@ -248,177 +249,183 @@ class _TripFilterSheetState extends State<TripFilterSheet> {
       padding: EdgeInsets.only(
         left: 20,
         right: 20,
-        top: 14,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 28,
+        top: 12,
+        bottom: MediaQuery.viewInsetsOf(context).bottom + 24,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Drag handle
-          Center(
-            child: Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
-                borderRadius: BorderRadius.circular(2),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Drag handle (36dp x 4dp #DDDDDD)
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.darkBorderStrong : AppColors.divider,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 16),
+            const SizedBox(height: 16),
 
-          // Header Row
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Text(
-                l10n.tripFilterTitle,
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
-                  color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+            // Header Row
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Text(
+                  l10n.tripFilterTitle,
+                  style: AppTypography.sectionHeader(isDark: isDark),
                 ),
-              ),
-              if (currentCriteria.isFiltered)
-                GestureDetector(
-                  onTap: () {
-                    HapticHelper.light();
-                    setState(() {
-                      _status = TripStatusFilter.all;
-                      _date = TripDateFilter.allTime;
-                      _sort = TripSortFilter.newestFirst;
-                    });
-                  },
-                  child: Text(
-                    l10n.tripFilterClear,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                if (currentCriteria.isFiltered || _budgetRange.start > 0 || _budgetRange.end < 100)
+                  GestureDetector(
+                    onTap: () {
+                      HapticHelper.light();
+                      setState(() {
+                        _status = TripStatusFilter.all;
+                        _date = TripDateFilter.allTime;
+                        _sort = TripSortFilter.newestFirst;
+                        _budgetRange = const RangeValues(0, 100);
+                      });
+                    },
+                    child: Text(
+                      l10n.tripFilterClear,
+                      style: AppTypography.bodyMedium(isDark: isDark).copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: ink,
+                        decoration: TextDecoration.underline,
+                      ),
                     ),
                   ),
-                ),
-            ],
-          ),
+              ],
+            ),
 
-          const SizedBox(height: 22),
+            const SizedBox(height: 20),
 
-          // 1. Status Section
-          _buildSectionTitle(l10n.tripFilterStatusHeader.toUpperCase(), isDark),
-          const SizedBox(height: 10),
-          _buildChoiceRow<TripStatusFilter>(
-            options: TripStatusFilter.values,
-            selected: _status,
-            labelOf: (val) => val.getLocalizedLabel(l10n),
-            onSelected: (val) {
-              HapticHelper.selection();
-              setState(() => _status = val);
-            },
-            isDark: isDark,
-          ),
+            // Animated Equalizer Expense Distribution Histogram
+            _buildSectionTitle('EXPENSE DISTRIBUTION', isDark),
+            const SizedBox(height: 10),
+            _ExpenseDistributionEqualizer(
+              range: _budgetRange,
+              isDark: isDark,
+              onChanged: (next) {
+                HapticHelper.selection();
+                setState(() => _budgetRange = next);
+              },
+            ),
 
-          const SizedBox(height: 20),
+            const SizedBox(height: 20),
 
-          // 2. Date Section
-          _buildSectionTitle(l10n.tripFilterDateHeader.toUpperCase(), isDark),
-          const SizedBox(height: 10),
-          _buildChoiceWrap<TripDateFilter>(
-            options: TripDateFilter.values,
-            selected: _date,
-            labelOf: (val) => val.getLocalizedLabel(l10n),
-            onSelected: (val) {
-              HapticHelper.selection();
-              setState(() => _date = val);
-            },
-            isDark: isDark,
-          ),
+            // 1. Status Section
+            _buildSectionTitle(l10n.tripFilterStatusHeader.toUpperCase(), isDark),
+            const SizedBox(height: 10),
+            _buildChoiceRow<TripStatusFilter>(
+              options: TripStatusFilter.values,
+              selected: _status,
+              labelOf: (val) => val.getLocalizedLabel(l10n),
+              onSelected: (val) {
+                HapticHelper.selection();
+                setState(() => _status = val);
+              },
+              isDark: isDark,
+            ),
 
-          const SizedBox(height: 20),
+            const SizedBox(height: 20),
 
-          // 3. Sort Section
-          _buildSectionTitle(l10n.tripFilterSortHeader.toUpperCase(), isDark),
-          const SizedBox(height: 10),
-          _buildChoiceWrap<TripSortFilter>(
-            options: TripSortFilter.values,
-            selected: _sort,
-            labelOf: (val) => val.getLocalizedLabel(l10n),
-            onSelected: (val) {
-              HapticHelper.selection();
-              setState(() => _sort = val);
-            },
-            isDark: isDark,
-          ),
+            // 2. Date Section
+            _buildSectionTitle(l10n.tripFilterDateHeader.toUpperCase(), isDark),
+            const SizedBox(height: 10),
+            _buildChoiceWrap<TripDateFilter>(
+              options: TripDateFilter.values,
+              selected: _date,
+              labelOf: (val) => val.getLocalizedLabel(l10n),
+              onSelected: (val) {
+                HapticHelper.selection();
+                setState(() => _date = val);
+              },
+              isDark: isDark,
+            ),
 
-          const SizedBox(height: 28),
+            const SizedBox(height: 20),
 
-          // Action Buttons
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () {
-                    HapticHelper.light();
-                    Navigator.of(context).pop();
-                  },
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    side: BorderSide(
-                      color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFCBD5E1),
+            // 3. Sort Section
+            _buildSectionTitle(l10n.tripFilterSortHeader.toUpperCase(), isDark),
+            const SizedBox(height: 10),
+            _buildChoiceWrap<TripSortFilter>(
+              options: TripSortFilter.values,
+              selected: _sort,
+              labelOf: (val) => val.getLocalizedLabel(l10n),
+              onSelected: (val) {
+                HapticHelper.selection();
+                setState(() => _sort = val);
+              },
+              isDark: isDark,
+            ),
+
+            const SizedBox(height: 24),
+
+            // Action Buttons (Airbnb hairline cancel + Rausch Coral CTA Radius 12)
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () {
+                      HapticHelper.light();
+                      Navigator.of(context).pop();
+                    },
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      side: BorderSide(
+                        color: isDark ? AppColors.darkBorderStrong : AppColors.borderStrong,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: Text(
-                    l10n.tripFilterCancelBtn,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () {
-                    HapticHelper.medium();
-                    final criteria = TripFilterCriteria(
-                      status: _status,
-                      date: _date,
-                      sort: _sort,
-                    );
-                    widget.onApply(criteria);
-                    Navigator.of(context).pop(criteria);
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.emeraldPrimary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: Text(
-                    currentCriteria.isFiltered
-                        ? l10n.tripFilterApplyCount(currentCriteria.activeFilterCount)
-                        : l10n.tripFilterApplyBtn,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                    child: Text(
+                      l10n.tripFilterCancelBtn,
+                      style: AppTypography.bodyMedium(isDark: isDark).copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: ink,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-        ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: KithTactileScale(
+                    onTap: () {
+                      HapticHelper.medium();
+                      final criteria = TripFilterCriteria(
+                        status: _status,
+                        date: _date,
+                        sort: _sort,
+                      );
+                      widget.onApply(criteria);
+                      Navigator.of(context).pop(criteria);
+                    },
+                    child: Container(
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: AppColors.rauschPrimary,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        currentCriteria.isFiltered
+                            ? l10n.tripFilterApplyCount(currentCriteria.activeFilterCount)
+                            : l10n.tripFilterApplyBtn,
+                        style: AppTypography.buttonText(color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -427,10 +434,10 @@ class _TripFilterSheetState extends State<TripFilterSheet> {
     return Text(
       title,
       style: TextStyle(
-        fontSize: 12,
+        fontSize: 11.5,
         fontWeight: FontWeight.w700,
         letterSpacing: 0.8,
-        color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+        color: isDark ? AppColors.darkTextSecondary : AppColors.inkSecondary,
       ),
     );
   }
@@ -442,6 +449,7 @@ class _TripFilterSheetState extends State<TripFilterSheet> {
     required ValueChanged<T> onSelected,
     required bool isDark,
   }) {
+    final activeInk = isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary;
     return Row(
       children: options.map((opt) {
         final isSelected = opt == selected;
@@ -451,18 +459,19 @@ class _TripFilterSheetState extends State<TripFilterSheet> {
             child: GestureDetector(
               onTap: () => onSelected(opt),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                duration: AppMotion.duration(context, const Duration(milliseconds: 180)),
+                curve: KithMotionTokens.standardCurve,
+                padding: const EdgeInsets.symmetric(vertical: 11),
                 decoration: BoxDecoration(
                   color: isSelected
-                      ? (isDark ? AppColors.emeraldPrimary.withValues(alpha: 0.22) : const Color(0xFFECFDF5))
-                      : (isDark ? const Color(0xFF161D24) : const Color(0xFFF8FAFC)),
+                      ? (isDark ? AppColors.darkSurfaceElevated : AppColors.canvasBackground)
+                      : Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: isSelected
-                        ? AppColors.emeraldPrimary
-                        : (isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0)),
-                    width: isSelected ? 1.4 : 1,
+                        ? activeInk
+                        : (isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong),
+                    width: isSelected ? 1.5 : 1.0,
                   ),
                 ),
                 alignment: Alignment.center,
@@ -472,8 +481,8 @@ class _TripFilterSheetState extends State<TripFilterSheet> {
                     fontSize: 13,
                     fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                     color: isSelected
-                        ? (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary)
-                        : (isDark ? AppColors.darkTextSecondary : const Color(0xFF475569)),
+                        ? activeInk
+                        : (isDark ? AppColors.darkTextSecondary : AppColors.inkSecondary),
                   ),
                 ),
               ),
@@ -491,6 +500,7 @@ class _TripFilterSheetState extends State<TripFilterSheet> {
     required ValueChanged<T> onSelected,
     required bool isDark,
   }) {
+    final activeInk = isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary;
     return Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -499,18 +509,19 @@ class _TripFilterSheetState extends State<TripFilterSheet> {
         return GestureDetector(
           onTap: () => onSelected(opt),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            duration: AppMotion.duration(context, const Duration(milliseconds: 180)),
+            curve: KithMotionTokens.standardCurve,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: isSelected
-                  ? (isDark ? AppColors.emeraldPrimary.withValues(alpha: 0.22) : const Color(0xFFECFDF5))
-                  : (isDark ? const Color(0xFF161D24) : const Color(0xFFF8FAFC)),
+                  ? (isDark ? AppColors.darkSurfaceElevated : AppColors.canvasBackground)
+                  : Colors.transparent,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: isSelected
-                    ? AppColors.emeraldPrimary
-                    : (isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0)),
-                width: isSelected ? 1.4 : 1,
+                    ? activeInk
+                    : (isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong),
+                width: isSelected ? 1.5 : 1.0,
               ),
             ),
             child: Text(
@@ -519,13 +530,98 @@ class _TripFilterSheetState extends State<TripFilterSheet> {
                 fontSize: 13,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                 color: isSelected
-                    ? (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary)
-                    : (isDark ? AppColors.darkTextSecondary : const Color(0xFF475569)),
+                    ? activeInk
+                    : (isDark ? AppColors.darkTextSecondary : AppColors.inkSecondary),
               ),
             ),
           ),
         );
       }).toList(),
+    );
+  }
+}
+
+/// Animated equalizer bar histogram visualizer with dual-thumb range filter.
+class _ExpenseDistributionEqualizer extends StatelessWidget {
+  final RangeValues range;
+  final bool isDark;
+  final ValueChanged<RangeValues> onChanged;
+
+  const _ExpenseDistributionEqualizer({
+    required this.range,
+    required this.isDark,
+    required this.onChanged,
+  });
+
+  static const List<double> _heights = [
+    0.22, 0.36, 0.54, 0.78, 0.92, 1.0, 0.85, 0.68, 0.82, 0.60, 0.42, 0.28,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final activeBarColor = isDark ? AppColors.rauschPrimary : AppColors.inkPrimary;
+    final inactiveBarColor = isDark ? AppColors.darkSurfaceSubtle : AppColors.borderSubtle;
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 52,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: List.generate(_heights.length, (i) {
+              final bucketPct = (i / (_heights.length - 1)) * 100.0;
+              final inRange = bucketPct >= range.start && bucketPct <= range.end;
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: AnimatedContainer(
+                    duration: AppMotion.duration(context, const Duration(milliseconds: 220)),
+                    curve: KithMotionTokens.standardCurve,
+                    height: 10 + (_heights[i] * 38),
+                    decoration: BoxDecoration(
+                      color: inRange ? activeBarColor : inactiveBarColor,
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            activeTrackColor: activeBarColor,
+            inactiveTrackColor: inactiveBarColor,
+            thumbColor: isDark ? Colors.white : AppColors.cardSurface,
+            overlayColor: AppColors.rauschPrimary.withValues(alpha: 0.12),
+            trackHeight: 2.5,
+          ),
+          child: RangeSlider(
+            values: range,
+            min: 0,
+            max: 100,
+            divisions: 10,
+            onChanged: onChanged,
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Min · ₹${(range.start * 500).round()}',
+              style: AppTypography.caption(isDark: isDark).copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            Text(
+              range.end >= 100 ? 'Max · ₹50,000+' : 'Max · ₹${(range.end * 500).round()}',
+              style: AppTypography.caption(isDark: isDark).copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

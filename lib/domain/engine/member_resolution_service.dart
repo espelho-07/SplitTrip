@@ -70,11 +70,20 @@ class MemberResolutionService {
     );
     final selfMatch = selfRegex.firstMatch(clauseLower);
 
+    final paidByMatch = RegExp(
+      r'\bpaid\s+by\s+([a-zA-Z]+)\b',
+      caseSensitive: false,
+    ).firstMatch(clauseLower);
+
     final payerRegex = RegExp(
       r'\b([a-zA-Z]+)\s+(?:ne|e|ae|paid|diye|gave|spent|bhara|bheje|chuka|dediye|chukavya|aapyi|aapiya|bharya|didha|karyu)\b',
       caseSensitive: false,
     );
-    final thirdPartyMatch = payerRegex.firstMatch(clauseLower);
+    final thirdPartyMatch = (paidByMatch != null &&
+            paidByMatch.group(1)?.toLowerCase() != 'me' &&
+            paidByMatch.group(1)?.toLowerCase() != 'myself')
+        ? paidByMatch
+        : payerRegex.firstMatch(clauseLower);
 
     const nonPayerWords = {
       'maine', 'i', 'mera', 'humne', 'we', 'me', 'mara', 'hu',

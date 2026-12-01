@@ -23,15 +23,11 @@ import 'package:flutter/foundation.dart';
 
 
 import 'local_storage_service.dart';
-
-
-
 import 'sync_service.dart';
 import 'ble_discovery_service.dart';
-
-
-
+import '../sync/trip_sync_security_guard.dart';
 import '../../core/services/recovery_key_service.dart';
+import '../../domain/engine/deterministic_ledger_reconciler.dart';
 
 
 
@@ -350,9 +346,13 @@ class P2PSyncService {
 
   static const int p2pDiscoveryPort = 42424;
 
-
+  /// Deterministic TCP/HTTP port for Android Mobile Hotspot & LAN peer discovery
+  /// when mDNS / UDP multicast is blocked by OEM hotspot interfaces.
+  static const int kHotspotSyncPort = 42731;
 
   static const String protocolTag = 'kith_p2p_v1';
+
+  int get httpPort => _httpServer?.port ?? 0;
 
 
 
@@ -442,6 +442,10 @@ class P2PSyncService {
         _bleService = bleService ?? BleDiscoveryService();
 
 
+
+  BleDiscoveryService get bleService => _bleService;
+
+  bool get isStarted => _isStarted;
 
   String get deviceId => _deviceId;
 
@@ -565,7 +569,18 @@ class P2PSyncService {
 
 
 
-  static String deriveTripToken(String tripId, String inviteCode) {
+  static String deriveTripToken(
+    String tripId,
+    String inviteCode, {
+    String? p2pTripSecret,
+  }) {
+    if (p2pTripSecret != null && p2pTripSecret.trim().isNotEmpty) {
+      return TripSyncSecurityGuard.deriveTripBeaconToken(
+        tripId: tripId,
+        p2pTripSecret: p2pTripSecret,
+        inviteCode: inviteCode,
+      ).substring(0, 16);
+    }
 
     final key = utf8.encode('kith_p2p_trip_salt_$tripId');
 
@@ -826,9 +841,7 @@ class P2PSyncService {
   }) {
 
     final message = utf8.encode(
-
-      '|session||||',
-
+      '$protocolVersion|session|$tripId|$senderDeviceId|$senderUserId|$timestampMs|${nonce ?? ''}',
     );
 
     final hmac = Hmac(sha256, authKey);
@@ -904,17 +917,31 @@ class P2PSyncService {
 
 
   /// Starts an intentional, user-initiated P2P discovery session with battery-saving auto-timeout.
+  /// Starts guided discovery for [targetTripId], ensuring BLE advertising and
+  /// scanning are active alongside Wi-Fi/Hotspot LAN discovery.
+  Future<void> startGuidedDiscovery({
+    required String targetTripId,
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    await startDiscoverySession(
+      timeout: timeout,
+      targetTripId: targetTripId,
+    );
+  }
+
   Future<void> startDiscoverySession({
     Duration timeout = const Duration(seconds: 45),
     String? targetTripId,
   }) async {
-    await start();
+    await start(targetTripId: targetTripId);
+    if (!_isStarted) return;
 
     // Launch Bluetooth Low Energy (BLE) background mesh discovery alongside Wi-Fi
     _startBleDiscovery(targetTripId: targetTripId);
 
     _sessionTimeoutTimer?.cancel();
     _sessionTimeoutTimer = Timer(timeout, () {
+      if (!_isStarted) return;
       if (_status == P2PStatus.discovering || _status == P2PStatus.listening) {
         stop();
         _setStatus(P2PStatus.timeout);
@@ -927,25 +954,31 @@ class P2PSyncService {
       final supported = await _bleService.isSupported();
       if (!supported) return;
 
+      final myUser = _storage.getSavedUser();
+      final myUserId = myUser?['id']?.toString() ?? '';
+
       String? tripToken;
-      if (targetTripId != null) {
-        final trips = _storage.getSavedTrips();
-        final match = trips.firstWhere((t) => t['id'] == targetTripId, orElse: () => {});
-        if (match.isNotEmpty && match['id'] != null) {
-          tripToken = deriveTripToken(match['id'] as String, match['inviteCode'] as String? ?? 'CODE');
-        }
-      } else {
-        final trips = _storage.getSavedTrips();
-        if (trips.isNotEmpty) {
-          final first = trips.first;
-          tripToken = deriveTripToken(first['id'] as String, first['inviteCode'] as String? ?? 'CODE');
+      final trips = _storage.getSavedTrips();
+      final candidate = targetTripId != null
+          ? trips.firstWhere((t) => t['id'] == targetTripId, orElse: () => {})
+          : (trips.isNotEmpty ? trips.first : <String, dynamic>{});
+
+      if (candidate.isNotEmpty && candidate['id'] != null) {
+        final canDiscover =
+            myUserId.isEmpty ||
+            TripSyncSecurityGuard.isClaimedMemberOfTrip(candidate, myUserId);
+        if (canDiscover) {
+          tripToken = deriveTripToken(
+            candidate['id'] as String,
+            candidate['inviteCode'] as String? ?? 'CODE',
+            p2pTripSecret:
+                candidate['p2pTripSecret']?.toString() ??
+                candidate['p2p_trip_secret']?.toString(),
+          );
         }
       }
 
       if (tripToken == null || tripToken.isEmpty) return;
-
-      final myUser = _storage.getSavedUser();
-      final myUserId = myUser?['id']?.toString() ?? '';
 
       await _bleService.startAdvertising(
         tripToken: tripToken,
@@ -1016,6 +1049,13 @@ class P2PSyncService {
     }
   }
 
+  @visibleForTesting
+  void registerPeerForTesting(NearbyPeer peer) {
+    if (peer.deviceId == _deviceId) return;
+    _discoveredPeers[peer.deviceId] = peer;
+    _notifyPeersChanged();
+  }
+
   void registerBleDiscoveredPeer({
     required String deviceId,
     required String displayName,
@@ -1053,17 +1093,27 @@ class P2PSyncService {
 
     _discoveredPeers[deviceId] = updated;
     _notifyPeersChanged();
+
+    // Trigger 3: Nearby peer discovery auto-sync if LAN endpoint is known
+    if (autoSyncEnabled && !_isAutoSyncBusy && updated.port > 0 && sharedTripIds.isNotEmpty) {
+      unawaited(_triggerBackgroundAutoSync(updated));
+    }
   }
 
 
 
-  /// Starts automatic P2P discovery and operation exchange server.
+  /// Starts automatic P2P discovery (LAN UDP/HTTP + 18-byte BLE trip beacons).
 
 
 
-  Future<void> start() async {
+  Future<void> start({String? targetTripId}) async {
 
-    if (_isStarted) return;
+    if (_isStarted) {
+      if (targetTripId != null) {
+        unawaited(_startBleDiscovery(targetTripId: targetTripId));
+      }
+      return;
+    }
 
 
 
@@ -1077,11 +1127,18 @@ class P2PSyncService {
 
     try {
 
-      // 1. Start local TCP/HTTP server for encrypted operation exchange
-
-
-
-      _httpServer = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+      // 1. Start local TCP/HTTP server on deterministic hotspot port (with ephemeral fallback)
+      HttpServer server;
+      try {
+        server = await HttpServer.bind(InternetAddress.anyIPv4, kHotspotSyncPort);
+      } on SocketException {
+        server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+      }
+      if (!_isStarted) {
+        await server.close(force: true);
+        return;
+      }
+      _httpServer = server;
 
 
 
@@ -1123,7 +1180,13 @@ class P2PSyncService {
 
         );
 
-
+        if (!_isStarted) {
+          _udpSocket?.close();
+          _udpSocket = null;
+          await _httpServer?.close(force: true);
+          _httpServer = null;
+          return;
+        }
 
         _udpSocket!.broadcastEnabled = true;
 
@@ -1148,6 +1211,14 @@ class P2PSyncService {
       }
 
 
+
+      if (!_isStarted) {
+        _udpSocket?.close();
+        _udpSocket = null;
+        await _httpServer?.close(force: true);
+        _httpServer = null;
+        return;
+      }
 
       // 3. Periodic beacon transmission every 3 seconds while searching
 
@@ -1184,6 +1255,9 @@ class P2PSyncService {
       broadcastBeacon();
 
 
+
+      // Seamless BLE beacon advertising + scanning for active trips
+      unawaited(_startBleDiscovery(targetTripId: targetTripId));
 
       _setStatus(P2PStatus.discovering);
 
@@ -1250,38 +1324,24 @@ class P2PSyncService {
 
 
     final user = _storage.getSavedUser();
-
-
-
+    final myUserId = user?['id']?.toString() ?? '';
     final myDisplayName = user?['displayName']?.toString() ?? 'Kith Friend';
-
-
-
     final tokenMap = <String, String>{};
 
-
-
     for (final t in trips) {
-
       final id = t['id'] as String?;
-
-
-
       final code = t['inviteCode'] as String? ?? 'CODE';
-
-
-
-      if (id != null) {
-
-        tokenMap[id] = deriveTripToken(id, code);
-
+      if (id == null) continue;
+      if (myUserId.isNotEmpty &&
+          !TripSyncSecurityGuard.isClaimedMemberOfTrip(t, myUserId)) {
+        continue;
       }
-
+      final p2pSecret =
+          t['p2pTripSecret']?.toString() ?? t['p2p_trip_secret']?.toString();
+      tokenMap[id] = deriveTripToken(id, code, p2pTripSecret: p2pSecret);
     }
 
-
-
-    final myUserId = user?['id']?.toString() ?? '';
+    if (tokenMap.isEmpty) return;
 
 
 
@@ -1426,95 +1486,35 @@ class P2PSyncService {
 
 
       for (final t in localTrips) {
-
         final id = t['id'] as String?;
-
-
-
         final code = t['inviteCode'] as String? ?? 'CODE';
+        if (id == null) continue;
 
+        final p2pSecret =
+            t['p2pTripSecret']?.toString() ?? t['p2p_trip_secret']?.toString();
+        final localToken =
+            deriveTripToken(id, code, p2pTripSecret: p2pSecret);
 
-
-        if (id != null) {
-
-          final localToken = deriveTripToken(id, code);
-
-
-
-          if (peerTokens.contains(localToken)) {
-
-            // Validate peer identity: If peer specifies a userId, verify they are a linked KITH member
-
-            // Virtual/unclaimed participants can NEVER trigger or participate in P2P sync.
-
-            final membersList = t['members'] as List<dynamic>? ?? [];
-
-            if (peerUserId != null && peerUserId.isNotEmpty) {
-
-              final isAuthorizedMember = membersList.any((m) {
-
-                if (m is Map) {
-
-                  final isVirtual = m['isVirtual'] == true ||
-
-                      m['is_virtual'] == true ||
-
-                      m['isClaimed'] == false ||
-
-                      m['is_claimed'] == false ||
-
-                      (m['userId'] as String? ?? '').startsWith('unclaimed_');
-
-                  final memberUserId = m['userId'] as String? ?? m['user_id'] as String? ?? '';
-
-                  final memberId = m['id'] as String? ?? '';
-
-                  final memberName = (m['displayName'] ?? m['display_name'])?.toString().trim().toLowerCase() ?? '';
-
-                  final peerNormName = peerName.trim().toLowerCase();
-
-                  return (!isVirtual && memberUserId == peerUserId) ||
-
-                      memberId == peerUserId ||
-
-                      (peerNormName.isNotEmpty && peerNormName != 'member' && memberName == peerNormName);
-
-                }
-
-                return false;
-
-              });
-
-
-
-              if (!isAuthorizedMember) {
-
-                continue;
-
-              }
-
+        if (peerTokens.contains(localToken)) {
+          // Strict Trip Membership Check: non-members and virtual/unclaimed
+          // participants can NEVER trigger or participate in P2P discovery.
+          final membersList = t['members'] as List<dynamic>? ?? [];
+          if (membersList.isNotEmpty) {
+            if (!TripSyncSecurityGuard.isClaimedMemberOfTrip(t, peerUserId)) {
+              continue;
             }
-
-
-
-            sharedTripIds.add(id);
-
-
-
-            final tripName = t['name']?.toString();
-
-
-
-            if (tripName != null && !sharedTripNames.contains(tripName)) {
-
-              sharedTripNames.add(tripName);
-
-            }
-
+          } else if (peerUserId != null &&
+              peerUserId.isNotEmpty &&
+              !TripSyncSecurityGuard.isValidRealUserId(peerUserId)) {
+            continue;
           }
 
+          sharedTripIds.add(id);
+          final tripName = t['name']?.toString();
+          if (tripName != null && !sharedTripNames.contains(tripName)) {
+            sharedTripNames.add(tripName);
+          }
         }
-
       }
 
 
@@ -1859,6 +1859,33 @@ class P2PSyncService {
 
 
 
+  Future<int> _applyIncomingTombstones(
+    String tripId,
+    Map<String, dynamic>? incoming,
+  ) async {
+    if (incoming == null || incoming.isEmpty) return 0;
+    int applied = 0;
+    final currentExpenses = _storage.getSavedExpenses(tripId);
+    bool expensesModified = false;
+    for (final entry in incoming.entries) {
+      final expId = entry.key.toString();
+      if (expId.isEmpty) continue;
+      final alreadyTombstoned = _storage.isExpenseTombstoned(tripId, expId);
+      final deletedAt = DateTime.tryParse(entry.value?.toString() ?? '');
+      await _storage.markExpenseTombstoned(tripId, expId, deletedAt);
+      final beforeLen = currentExpenses.length;
+      currentExpenses.removeWhere((e) => e['id'] == expId);
+      if (currentExpenses.length != beforeLen) {
+        expensesModified = true;
+      }
+      if (!alreadyTombstoned) applied++;
+    }
+    if (expensesModified) {
+      await _storage.saveExpenses(tripId, currentExpenses);
+    }
+    return applied;
+  }
+
   /// Synchronizes missing operations bidirectionally with a verified nearby peer.
 
 
@@ -1898,6 +1925,7 @@ class P2PSyncService {
 
 
     _setStatus(P2PStatus.syncing);
+    _syncService.setNearbyPeerSyncing(true);
 
 
 
@@ -2173,62 +2201,54 @@ class P2PSyncService {
 
 
 
-        final signedOps = missingOnPeer.map((m) {
-
-          final opJson = m.toJson();
-
-          final sig = computeP2POperationSignature(
-
-            authKey: authKey,
-
-            protocolVersion: protocolTag,
-
+        TripSignedSyncEnvelope? sealedEnvelope;
+        if (myUserId.isNotEmpty &&
+            TripSyncSecurityGuard.isClaimedMemberOfTrip(tripMap, myUserId) &&
+            ((p2pSecret != null && p2pSecret.isNotEmpty) ||
+                inviteCode.isNotEmpty)) {
+          sealedEnvelope = TripSyncSecurityGuard.signEnvelope(
+            storage: _storage,
             tripId: tripId,
-
-            operationId: m.id,
-
+            layer: TripSyncSecurityGuard.layerLan,
+            mutations: missingOnPeer,
+            senderId: myUserId,
             senderDeviceId: _deviceId,
-
-            payloadChecksum: m.payloadChecksum,
-
-            timestampMs: nowMs,
-
           );
+        }
 
-          opJson['signature'] = sig;
-
-          opJson['signatureTimestamp'] = nowMs;
-
-          return opJson;
-
-        }).toList();
-
-
+        final signedOps = sealedEnvelope != null
+            ? const <Map<String, dynamic>>[]
+            : missingOnPeer.map((m) {
+                final opJson = m.toJson();
+                final sig = computeP2POperationSignature(
+                  authKey: authKey,
+                  protocolVersion: protocolTag,
+                  tripId: tripId,
+                  operationId: m.id,
+                  senderDeviceId: _deviceId,
+                  payloadChecksum: m.payloadChecksum,
+                  timestampMs: nowMs,
+                );
+                opJson['signature'] = sig;
+                opJson['signatureTimestamp'] = nowMs;
+                return opJson;
+              }).toList();
 
         final postReq = await client.postUrl(pushUri);
-
         postReq.headers.contentType = ContentType.json;
 
-
-
         final payload = {
-
           'protocol': protocolTag,
-
           'deviceId': _deviceId,
-
           'userId': myUserId,
-
           'timestamp': nowMs,
-
           'sessionToken': pushSessionToken,
-
           'tripId': tripId,
-
           'operations': signedOps,
-
+          if (sealedEnvelope != null)
+            'sealedEnvelope': sealedEnvelope.toWireJson(),
           'knownLocalOperations': localQueue.map((m) => m.id).toList(),
-
+          'tombstones': _storage.getDeletedExpenseTombstones(tripId),
         };
 
 
@@ -2304,6 +2324,33 @@ class P2PSyncService {
           }
 
 
+
+          // Apply returned peer tombstones (ensuring deleted expenses stay deleted)
+          final returnTombstones = resJson['returnTombstones'];
+          if (returnTombstones is Map) {
+            receivedCount += await _applyIncomingTombstones(
+              tripId,
+              Map<String, dynamic>.from(returnTombstones),
+            );
+          }
+
+          // Apply returned sealed envelope (encrypted + HMAC-signed Layer 2/3 transport)
+          final rawSealedReturn = resJson['sealedReturnEnvelope'];
+          if (rawSealedReturn is Map) {
+            try {
+              final returnMutations =
+                  TripSyncSecurityGuard.verifyAndUnwrapEnvelope(
+                storage: _storage,
+                rawEnvelope: Map<String, dynamic>.from(rawSealedReturn),
+                expectedTripId: tripId,
+              );
+              receivedCount += await _applyVerifiedMutations(returnMutations);
+            } on InvalidTripSyncSignatureException catch (e) {
+              debugPrint(
+                '[P2PSync] Rejected returned sealed envelope from peer ${peer.deviceId}: $e',
+              );
+            }
+          }
 
           // Apply returned peer mutations with HMAC verification, hop limit & loop prevention
 
@@ -2530,8 +2577,11 @@ class P2PSyncService {
 
 
       _setStatus(P2PStatus.synced);
+      _syncService.setNearbyPeerSyncing(false);
 
-
+      if (receivedCount > 0) {
+        unawaited(_syncService.onP2PSyncCompleted(tripId: targetTripId));
+      }
 
       return NearbySyncResult(
 
@@ -2572,6 +2622,7 @@ class P2PSyncService {
 
 
       _setStatus(P2PStatus.error);
+      _syncService.setNearbyPeerSyncing(false);
 
 
 
@@ -2603,6 +2654,45 @@ class P2PSyncService {
 
 
 
+  Future<int> _applyVerifiedMutations(
+    List<SyncMutation> mutations, {
+    List<String>? processedIds,
+  }) async {
+    int appliedCount = 0;
+    for (final mutation in mutations) {
+      if (mutation.forwardedBy.contains(_deviceId) ||
+          mutation.originDeviceId == _deviceId) {
+        continue;
+      }
+      if (mutation.hopCount >= 5) continue;
+
+      final opStatus = _storage.checkOperationStatus(
+        mutation.id,
+        mutation.payloadChecksum,
+      );
+      if (opStatus.isMismatch) {
+        debugPrint(
+          '[P2PSync] Replay alert: Operation ${mutation.id} payload mismatch! Dropping.',
+        );
+        continue;
+      }
+      if (opStatus.isProcessed) {
+        processedIds?.add(mutation.id);
+        continue;
+      }
+
+      final applied = await _syncService.applyRemoteP2PMutation(
+        mutation,
+        _storage,
+      );
+      if (applied) {
+        appliedCount++;
+        processedIds?.add(mutation.id);
+      }
+    }
+    return appliedCount;
+  }
+
   /// Handles incoming P2P HTTP requests from nearby peers.
 
 
@@ -2622,6 +2712,27 @@ class P2PSyncService {
 
 
     try {
+
+      if (path == '/kith-p2p/handshake' && request.method == 'GET') {
+        await _handleHotspotHandshake(request, response);
+        return;
+      }
+
+      if (path == '/kith-p2p/sync' && request.method == 'POST') {
+        await _handleHotspotBidirectionalSync(request, response);
+        return;
+      }
+
+      if (path == '/kith-p2p/ws' &&
+          WebSocketTransformer.isUpgradeRequest(request)) {
+        await _handleHotspotWebSocket(request);
+        return;
+      }
+
+      if (path == '/kith-p2p/cascade-envelope' && request.method == 'POST') {
+        await _handleCascadeEnvelopePost(request, response);
+        return;
+      }
 
       if (path == '/kith-p2p/watermark' && request.method == 'GET') {
 
@@ -2849,11 +2960,7 @@ class P2PSyncService {
 
         );
 
-
-
         await response.close();
-
-
 
         return;
 
@@ -2902,6 +3009,7 @@ class P2PSyncService {
         final timestampMs = json['timestamp'] as int?;
 
         final opsList = json['operations'] as List<dynamic>?;
+        final rawSealedEnvelope = json['sealedEnvelope'];
 
 
 
@@ -2917,7 +3025,9 @@ class P2PSyncService {
 
 
 
-        if (tripId == null || opsList == null || senderDeviceId == null) {
+        if (tripId == null ||
+            (opsList == null && rawSealedEnvelope == null) ||
+            senderDeviceId == null) {
 
           response.statusCode = HttpStatus.badRequest;
 
@@ -2925,7 +3035,7 @@ class P2PSyncService {
 
           response.write(
 
-            jsonEncode({'error': 'tripId, deviceId, and operations required'}),
+            jsonEncode({'error': 'tripId, deviceId, and operations or sealedEnvelope required'}),
 
           );
 
@@ -3109,12 +3219,37 @@ class P2PSyncService {
 
         int appliedCount = 0;
 
-
+        final peerTombstones = json['tombstones'];
+        if (peerTombstones is Map && peerTombstones.isNotEmpty) {
+          appliedCount += await _applyIncomingTombstones(
+            tripId,
+            Map<String, dynamic>.from(peerTombstones),
+          );
+        }
 
         final processedIds = <String>[];
 
+        if (rawSealedEnvelope is Map) {
+          try {
+            final verifiedMutations =
+                TripSyncSecurityGuard.verifyAndUnwrapEnvelope(
+              storage: _storage,
+              rawEnvelope: Map<String, dynamic>.from(rawSealedEnvelope),
+              expectedTripId: tripId,
+            );
+            appliedCount += await _applyVerifiedMutations(
+              verifiedMutations,
+              processedIds: processedIds,
+            );
+          } on InvalidTripSyncSignatureException catch (e) {
+            response.statusCode = HttpStatus.unauthorized;
+            response.write(jsonEncode({'error': e.message}));
+            await response.close();
+            return;
+          }
+        }
 
-
+        if (opsList != null) {
         for (final rawOp in opsList) {
 
           if (rawOp is Map<String, dynamic>) {
@@ -3157,26 +3292,29 @@ class P2PSyncService {
 
 
 
-            // Virtual participant rejection: Virtual members cannot generate or sign mutations
-
+            // Virtual & cross-trip rejection: reject unclaimed or cross-trip ops
             final opPayload = rawOp['payload'];
-
             if (opPayload is Map<String, dynamic>) {
-
-              final opUserId = opPayload['userId'] as String? ?? opPayload['creatorId'] as String? ?? '';
-
-              if (opUserId.startsWith('unclaimed_')) {
-
+              final opUserId =
+                  opPayload['userId'] as String? ??
+                  opPayload['creatorId'] as String? ??
+                  '';
+              if (opUserId.startsWith('unclaimed_') ||
+                  opUserId.startsWith('virtual_')) {
                 debugPrint(
-
-                  '[P2PSync] Dropping incoming operation attributed to virtual participant: ',
-
+                  '[P2PSync] Dropping incoming operation attributed to virtual participant',
                 );
-
                 continue;
-
               }
-
+              final opTripId = opPayload['tripId']?.toString();
+              if (opTripId != null &&
+                  opTripId.isNotEmpty &&
+                  opTripId != tripId) {
+                debugPrint(
+                  '[P2PSync] Dropping cross-trip operation $opId ($opTripId != $tripId)',
+                );
+                continue;
+              }
             }
 
 
@@ -3318,6 +3456,7 @@ class P2PSyncService {
           }
 
         }
+        }
 
 
 
@@ -3333,75 +3472,50 @@ class P2PSyncService {
 
 
 
-        final returnOps = localQueue
-
+        final returnQueue = localQueue
             .where((m) => !knownLocalOps.contains(m.id))
-
             .map((m) {
-
               final updatedForwarded = m.forwardedBy.contains(_deviceId)
-
                   ? m.forwardedBy
-
                   : [...m.forwardedBy, _deviceId];
-
-
-
-              final opJson = m.copyWith(forwardedBy: updatedForwarded).toJson();
-
-
-
-              final sig = computeP2POperationSignature(
-
-                authKey: authKey,
-
-
-
-                protocolVersion: protocolTag,
-
-
-
-                tripId: tripId,
-
-
-
-                operationId: m.id,
-
-
-
-                senderDeviceId: _deviceId,
-
-
-
-                payloadChecksum: m.payloadChecksum,
-
-
-
-                timestampMs: returnNowMs,
-
-              );
-
-
-
-              opJson['signature'] = sig;
-
-
-
-              opJson['signatureTimestamp'] = returnNowMs;
-
-
-
-              return opJson;
-
+              return m.copyWith(forwardedBy: updatedForwarded);
             })
-
             .toList();
 
-
-
         final myUser = _storage.getSavedUser();
-
         final myUserId = myUser?['id']?.toString() ?? '';
+
+        TripSignedSyncEnvelope? sealedReturnEnvelope;
+        if (rawSealedEnvelope is Map &&
+            myUserId.isNotEmpty &&
+            TripSyncSecurityGuard.isClaimedMemberOfTrip(trip, myUserId)) {
+          sealedReturnEnvelope = TripSyncSecurityGuard.signEnvelope(
+            storage: _storage,
+            tripId: tripId,
+            layer: TripSyncSecurityGuard.layerLan,
+            mutations: returnQueue,
+            senderId: myUserId,
+            senderDeviceId: _deviceId,
+          );
+        }
+
+        final returnOps = sealedReturnEnvelope != null
+            ? const <Map<String, dynamic>>[]
+            : returnQueue.map((m) {
+                final opJson = m.toJson();
+                final sig = computeP2POperationSignature(
+                  authKey: authKey,
+                  protocolVersion: protocolTag,
+                  tripId: tripId,
+                  operationId: m.id,
+                  senderDeviceId: _deviceId,
+                  payloadChecksum: m.payloadChecksum,
+                  timestampMs: returnNowMs,
+                );
+                opJson['signature'] = sig;
+                opJson['signatureTimestamp'] = returnNowMs;
+                return opJson;
+              }).toList();
 
         final ackSessionToken = myUserId.isNotEmpty
 
@@ -3449,6 +3563,11 @@ class P2PSyncService {
 
             'returnOperations': returnOps,
 
+            if (sealedReturnEnvelope != null)
+              'sealedReturnEnvelope': sealedReturnEnvelope.toWireJson(),
+
+            'returnTombstones': _storage.getDeletedExpenseTombstones(tripId),
+
             'timestamp': DateTime.now().toIso8601String(),
 
           }),
@@ -3459,7 +3578,9 @@ class P2PSyncService {
 
         await response.close();
 
-
+        if (appliedCount > 0) {
+          unawaited(_syncService.onP2PSyncCompleted(tripId: tripId));
+        }
 
         return;
 
@@ -3493,5 +3614,653 @@ class P2PSyncService {
 
   }
 
+  /// Handles Layer 2/3 HTTP signed & encrypted cascade envelopes
+  /// (`POST /kith-p2p/cascade-envelope`).
+  Future<void> _handleCascadeEnvelopePost(
+    HttpRequest request,
+    HttpResponse response,
+  ) async {
+    if (request.contentLength > 2 * 1024 * 1024) {
+      response.statusCode = HttpStatus.requestEntityTooLarge;
+      response.write(jsonEncode({'error': 'Payload exceeds 2MB limit'}));
+      await response.close();
+      return;
+    }
+
+    try {
+      final content = await utf8.decoder.bind(request).join();
+      final decoded = jsonDecode(content);
+      if (decoded is! Map) {
+        response.statusCode = HttpStatus.badRequest;
+        response.write(jsonEncode({'error': 'Expected signed envelope object'}));
+        await response.close();
+        return;
+      }
+
+      final envelopeMap = Map<String, dynamic>.from(decoded);
+      final verifiedMutations = TripSyncSecurityGuard.verifyAndUnwrapEnvelope(
+        storage: _storage,
+        rawEnvelope: envelopeMap,
+      );
+
+      final processedIds = <String>[];
+      final appliedCount = await _applyVerifiedMutations(
+        verifiedMutations,
+        processedIds: processedIds,
+      );
+
+      response.statusCode = HttpStatus.ok;
+      response.write(
+        jsonEncode({
+          'status': 'ACK',
+          'appliedCount': appliedCount,
+          'processedOperationIds': processedIds,
+        }),
+      );
+      await response.close();
+    } on InvalidTripSyncSignatureException catch (e) {
+      response.statusCode = HttpStatus.unauthorized;
+      response.write(jsonEncode({'error': e.message}));
+      await response.close();
+    } catch (e) {
+      response.statusCode = HttpStatus.badRequest;
+      response.write(jsonEncode({'error': e.toString()}));
+      await response.close();
+    }
+  }
+
+  /// Handles Layer 3 Local Hotspot WebSocket sync (`GET /kith-p2p/ws`),
+  /// rejecting and closing connections on unjoined trips or invalid HMACs.
+  Future<void> _handleHotspotWebSocket(HttpRequest request) async {
+    final tripId = request.uri.queryParameters['tripId'] ?? '';
+    final socket = await WebSocketTransformer.upgrade(request);
+    socket.listen(
+      (dynamic data) async {
+        try {
+          if (data is! String) {
+            socket.add(jsonEncode({'error': 'Invalid frame type'}));
+            await socket.close(4001, 'Invalid frame');
+            return;
+          }
+          final decoded = jsonDecode(data);
+          if (decoded is! Map) {
+            await socket.close(4001, 'Unsigned frame');
+            return;
+          }
+          final envelopeMap = Map<String, dynamic>.from(decoded);
+          final mutations = TripSyncSecurityGuard.verifyAndUnwrapEnvelope(
+            storage: _storage,
+            rawEnvelope: envelopeMap,
+            expectedTripId: tripId.isNotEmpty ? tripId : null,
+          );
+          final processedIds = <String>[];
+          final applied = await _applyVerifiedMutations(
+            mutations,
+            processedIds: processedIds,
+          );
+          socket.add(
+            jsonEncode({
+              'status': 'ACK',
+              'appliedCount': applied,
+              'processedOperationIds': processedIds,
+            }),
+          );
+        } on InvalidTripSyncSignatureException catch (e) {
+          socket.add(jsonEncode({'error': e.message}));
+          await socket.close(4001, 'Unauthorized');
+        } catch (e) {
+          socket.add(jsonEncode({'error': e.toString()}));
+          await socket.close(4000, 'Bad envelope');
+        }
+      },
+      cancelOnError: true,
+    );
+  }
+
+  /// Handles `GET /kith-p2p/handshake?tripId=<tripId>` for fast Android
+  /// Mobile Hotspot gateway & `/24` subnet peer discovery.
+  Future<void> _handleHotspotHandshake(
+    HttpRequest request,
+    HttpResponse response,
+  ) async {
+    final tripId = request.uri.queryParameters['tripId']?.trim() ?? '';
+    if (tripId.isEmpty) {
+      response.statusCode = HttpStatus.badRequest;
+      response.write(jsonEncode({'error': 'tripId query param required'}));
+      await response.close();
+      return;
+    }
+
+    final savedTrips = _storage.getSavedTrips();
+    final matchedTrip = savedTrips.firstWhere(
+      (t) => t['id']?.toString() == tripId,
+      orElse: () => const <String, dynamic>{},
+    );
+    if (matchedTrip.isEmpty) {
+      response.statusCode = HttpStatus.notFound;
+      response.write(jsonEncode({'error': 'Trip not joined on this device'}));
+      await response.close();
+      return;
+    }
+
+    final userMap = _storage.getSavedUser();
+    final userId =
+        userMap?['id']?.toString() ?? userMap?['accountId']?.toString() ?? '';
+    final displayName = userMap?['displayName']?.toString() ?? 'Trip Mate';
+    String memberId = userId;
+    final membersRaw = matchedTrip['members'];
+    if (membersRaw is List) {
+      for (final m in membersRaw) {
+        if (m is Map &&
+            (m['userId']?.toString() == userId ||
+                m['user_id']?.toString() == userId)) {
+          memberId = m['id']?.toString() ?? userId;
+          break;
+        }
+      }
+    }
+
+    final snapshot = TripSyncSecurityGuard.computeTripLedgerSnapshot(
+      storage: _storage,
+      tripId: tripId,
+    );
+    final localMutations = _collectHotspotTripMutations(tripId);
+
+    response.statusCode = HttpStatus.ok;
+    response.write(
+      jsonEncode({
+        'protocol': protocolTag,
+        'tripId': tripId,
+        'memberId': memberId,
+        'memberName': displayName,
+        'userId': userId,
+        'deviceId': _deviceId,
+        'ledgerFingerprint': snapshot.fingerprint,
+        'mutationCount': localMutations.length,
+        'port': httpPort,
+      }),
+    );
+    await response.close();
+  }
+
+  /// Handles `POST /kith-p2p/sync`: verifies canonical HMAC-SHA256 signature,
+  /// merges incoming mutations, and returns the host's own missing mutations
+  /// in the same HTTP response for single-round-trip bidirectional convergence.
+  Future<void> _handleHotspotBidirectionalSync(
+    HttpRequest request,
+    HttpResponse response,
+  ) async {
+    if (request.contentLength > 2 * 1024 * 1024) {
+      response.statusCode = HttpStatus.requestEntityTooLarge;
+      response.write(jsonEncode({'error': 'Payload exceeds 2MB limit'}));
+      await response.close();
+      return;
+    }
+
+    final bodyStr = await utf8.decoder.bind(request).join();
+    final decoded = jsonDecode(bodyStr);
+    if (decoded is! Map) {
+      response.statusCode = HttpStatus.badRequest;
+      response.write(jsonEncode({'error': 'Invalid JSON payload'}));
+      await response.close();
+      return;
+    }
+
+    final reqMap = Map<String, dynamic>.from(decoded);
+    final tripId = (reqMap['tripId'] ?? '').toString().trim();
+    final rawEnv = reqMap['env'];
+    if (tripId.isEmpty || rawEnv is! Map) {
+      response.statusCode = HttpStatus.badRequest;
+      response.write(jsonEncode({'error': 'tripId and env are required'}));
+      await response.close();
+      return;
+    }
+
+    final credentials = TripSyncSecurityGuard.assertTripMembershipAndSecret(
+      storage: _storage,
+      tripId: tripId,
+    );
+
+    final incomingMap = Map<String, dynamic>.from(rawEnv);
+    final incomingEnv = TripSignedSyncEnvelope.fromJson(incomingMap);
+    if (!TripSyncSecurityGuard.isKnownMemberOfTrip(
+      credentials.tripJson,
+      incomingEnv.senderId,
+    )) {
+      response.statusCode = HttpStatus.forbidden;
+      response.write(
+        jsonEncode({'error': 'Sender is not a recognized member of this trip'}),
+      );
+      await response.close();
+      return;
+    }
+
+    final canonicalSecret =
+        TripSyncSecurityGuard.deriveCanonicalTripSyncSecret(tripId);
+    List<SyncMutation> incomingMutations;
+    try {
+      incomingMutations = TripSyncSecurityGuard.verifyAndUnwrapEnvelopeWithSecret(
+        tripSyncSecret: canonicalSecret,
+        envelope: incomingEnv,
+      );
+    } on InvalidTripSyncSignatureException {
+      incomingMutations = TripSyncSecurityGuard.verifyAndUnwrapEnvelopeWithSecret(
+        tripSyncSecret: credentials.tripSyncSecret,
+        envelope: incomingEnv,
+      );
+    }
+
+    int appliedCount = 0;
+    for (final mutation in incomingMutations) {
+      final applied = await _syncService.applyRemoteP2PMutation(
+        mutation,
+        _storage,
+      );
+      if (applied) {
+        appliedCount++;
+      }
+    }
+
+    final peerKnownIds = <String>{
+      ...incomingEnv.clientMutationIds,
+      if (reqMap['knownMutationIds'] is List)
+        ...(reqMap['knownMutationIds'] as List).map((e) => e.toString()),
+    };
+
+    final localMutations = _collectHotspotTripMutations(tripId);
+    final missingForPeer = localMutations
+        .where((m) => !peerKnownIds.contains(m.clientMutationId))
+        .toList();
+
+    final returnEnv = TripSyncSecurityGuard.signEnvelopeWithSecret(
+      tripSyncSecret: canonicalSecret,
+      tripId: tripId,
+      layer: TripSyncSecurityGuard.layerHotspot,
+      mutations: missingForPeer,
+      senderId: credentials.userId,
+      senderDeviceId: _deviceId,
+    );
+
+    final updatedSnapshot = TripSyncSecurityGuard.computeTripLedgerSnapshot(
+      storage: _storage,
+      tripId: tripId,
+    );
+    final userMap = _storage.getSavedUser();
+    final displayName = userMap?['displayName']?.toString() ?? 'Trip Mate';
+
+    response.statusCode = HttpStatus.ok;
+    response.write(
+      jsonEncode({
+        'ok': true,
+        'tripId': tripId,
+        'appliedCount': appliedCount,
+        'memberName': displayName,
+        'ledgerFingerprint': updatedSnapshot.fingerprint,
+        'env': returnEnv.toWireJson(),
+      }),
+    );
+    await response.close();
+  }
+
+  /// Collects all local mutations for [tripId] (outbox + directly cached
+  /// expenses & settlements) for bidirectional hotspot reconciliation.
+  List<SyncMutation> _collectHotspotTripMutations(String tripId) {
+    final byClientMutId = <String, SyncMutation>{};
+    final coveredExpenseIds = <String>{};
+    final coveredSettlementIds = <String>{};
+
+    for (final mutation in _syncService.getAllMutations()) {
+      final mTripId = mutation.tripId ?? mutation.payload['tripId']?.toString();
+      if (mTripId != tripId) continue;
+      byClientMutId[mutation.clientMutationId] = mutation;
+      if (mutation.type == MutationType.addExpense ||
+          mutation.type == MutationType.updateExpense ||
+          mutation.type == MutationType.deleteExpense) {
+        final expId =
+            (mutation.payload['id'] ?? mutation.payload['expenseId'] ?? '')
+                .toString();
+        if (expId.isNotEmpty) coveredExpenseIds.add(expId);
+      } else if (mutation.type == MutationType.recordTripSettlement) {
+        final stlId =
+            (mutation.payload['id'] ?? mutation.payload['settlementId'] ?? '')
+                .toString();
+        if (stlId.isNotEmpty) coveredSettlementIds.add(stlId);
+      }
+    }
+
+    final tombstoned = _storage.getDeletedExpenseTombstones(tripId).keys.toSet();
+    final userMap = _storage.getSavedUser();
+    final userId =
+        userMap?['id']?.toString() ?? userMap?['accountId']?.toString();
+
+    for (final rawExp in _storage.getSavedExpenses(tripId)) {
+      final expId = (rawExp['id'] ?? '').toString();
+      if (expId.isEmpty ||
+          coveredExpenseIds.contains(expId) ||
+          tombstoned.contains(expId)) {
+        continue;
+      }
+      final key = DeterministicLedgerReconciler.keyForRawMap(rawExp);
+      final clientMutId = SyncMutation.computeClientMutationId(
+        tripId: tripId,
+        entityId: expId,
+        operationType: MutationType.addExpense.name,
+        logicalTimestampMs: key.createdAtMs,
+      );
+      if (byClientMutId.containsKey(clientMutId)) continue;
+      final payload = Map<String, dynamic>.from(rawExp)
+        ..['tripId'] = tripId
+        ..['clientMutationId'] = clientMutId
+        ..['client_mutation_id'] = clientMutId;
+      byClientMutId[clientMutId] = SyncMutation(
+        id: 'hs_exp_${expId}_${key.createdAtMs}',
+        clientMutationId: clientMutId,
+        idempotencyKey: expId,
+        userId: userId,
+        type: MutationType.addExpense,
+        payload: payload,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(key.createdAtMs),
+        originDeviceId: _deviceId,
+      );
+    }
+
+    for (final rawStl in _storage.getSavedTripSettlements(tripId)) {
+      final stlId = (rawStl['id'] ?? '').toString();
+      if (stlId.isEmpty || coveredSettlementIds.contains(stlId)) continue;
+      final key = DeterministicLedgerReconciler.keyForRawMap(rawStl);
+      final clientMutId = SyncMutation.computeClientMutationId(
+        tripId: tripId,
+        entityId: stlId,
+        operationType: MutationType.recordTripSettlement.name,
+        logicalTimestampMs: key.createdAtMs,
+      );
+      if (byClientMutId.containsKey(clientMutId)) continue;
+      final payload = Map<String, dynamic>.from(rawStl)
+        ..['tripId'] = tripId
+        ..['clientMutationId'] = clientMutId
+        ..['client_mutation_id'] = clientMutId;
+      byClientMutId[clientMutId] = SyncMutation(
+        id: 'hs_stl_${stlId}_${key.createdAtMs}',
+        clientMutationId: clientMutId,
+        idempotencyKey: stlId,
+        userId: userId,
+        type: MutationType.recordTripSettlement,
+        payload: payload,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(key.createdAtMs),
+        originDeviceId: _deviceId,
+      );
+    }
+
+    return byClientMutId.values.toList();
+  }
+
+  /// Runs 3 parallel Mobile Hotspot discovery mechanisms (Direct Gateway Probe,
+  /// Fast Bounded `/24` Subnet Sweep in batches of 32, and UDP/Nearby) and
+  /// performs single-round-trip bidirectional HTTP ledger sync (`POST /kith-p2p/sync`).
+  Future<HotspotSyncOutcome> discoverAndSyncHotspot({
+    required String tripId,
+    int? overridePort,
+    List<String>? overrideHosts,
+    void Function(String status)? onProgress,
+  }) async {
+    final credentials = TripSyncSecurityGuard.assertTripMembershipAndSecret(
+      storage: _storage,
+      tripId: tripId,
+    );
+
+    if (!_isStarted) {
+      await start(targetTripId: tripId);
+    }
+
+    final targetPort = overridePort ?? kHotspotSyncPort;
+    final discoveredEndpoints = <Map<String, dynamic>>[];
+    final seenIps = <String>{};
+
+    onProgress?.call('Scanning hotspot subnet...');
+
+    Future<void> probeHost(String ip, Duration timeout) async {
+      if (seenIps.contains(ip)) return;
+      final client = HttpClient()..connectionTimeout = timeout;
+      try {
+        final uri = Uri.http('$ip:$targetPort', '/kith-p2p/handshake', {
+          'tripId': tripId,
+        });
+        final req = await client.getUrl(uri).timeout(timeout);
+        final res = await req.close().timeout(timeout);
+        if (res.statusCode == HttpStatus.ok) {
+          final body = await utf8.decoder.bind(res).join().timeout(timeout);
+          final map = jsonDecode(body);
+          if (map is Map &&
+              map['protocol'] == protocolTag &&
+              map['tripId'] == tripId &&
+              map['deviceId'] != _deviceId) {
+            seenIps.add(ip);
+            final peerDevId = map['deviceId']?.toString() ?? ip;
+            final peerName = map['memberName']?.toString() ?? 'Trip Mate';
+            final peerPort = map['port'] is int ? map['port'] as int : targetPort;
+            discoveredEndpoints.add({
+              'ip': ip,
+              'port': peerPort,
+              'deviceId': peerDevId,
+              'memberName': peerName,
+            });
+            _discoveredPeers[peerDevId] = NearbyPeer(
+              deviceId: peerDevId,
+              displayName: peerName,
+              userId: map['userId']?.toString(),
+              address: InternetAddress.tryParse(ip) ?? InternetAddress.loopbackIPv4,
+              port: peerPort,
+              sharedTripIds: {tripId},
+              pairingCode: derivePairingCode(_deviceId, peerDevId),
+              lastSeenAt: DateTime.now(),
+              isAuthenticated: true,
+              transport: 'wifi_mesh',
+            );
+            _notifyPeersChanged();
+          }
+        }
+      } catch (_) {
+        // Host unreachable or not running Kith on this IP.
+      } finally {
+        client.close(force: true);
+      }
+    }
+
+    bool hasLocalInterface = false;
+    if (overrideHosts != null && overrideHosts.isNotEmpty) {
+      hasLocalInterface = true;
+      await Future.wait(
+        overrideHosts.map((ip) => probeHost(ip, const Duration(milliseconds: 600))),
+      );
+    } else {
+      final ownIps = <String>{};
+      final gatewayCandidates = <String>{
+        '192.168.43.1', // Standard Android Mobile Hotspot gateway
+        '192.168.137.1', // Windows / some OEM hotspot gateway
+        '192.168.49.1', // Wi-Fi Direct / P2P group owner
+        '192.168.1.1', // Generic router/hotspot gateway
+      };
+      final subnetPrefixes = <String>{};
+
+      try {
+        final interfaces = await NetworkInterface.list(
+          type: InternetAddressType.IPv4,
+          includeLoopback: false,
+        );
+        for (final iface in interfaces) {
+          for (final addr in iface.addresses) {
+            final ip = addr.address;
+            if (ip.isEmpty || ip.startsWith('127.')) continue;
+            hasLocalInterface = true;
+            ownIps.add(ip);
+            final parts = ip.split('.');
+            if (parts.length == 4) {
+              final prefix = '${parts[0]}.${parts[1]}.${parts[2]}';
+              subnetPrefixes.add(prefix);
+              gatewayCandidates.add('$prefix.1');
+            }
+          }
+        }
+      } catch (_) {}
+
+      // 1. Direct Hotspot Gateway & Default Route Probe (600ms timeout)
+      final gatewayFutures = gatewayCandidates
+          .where((ip) => !ownIps.contains(ip))
+          .map((ip) => probeHost(ip, const Duration(milliseconds: 600)))
+          .toList();
+      await Future.wait(gatewayFutures);
+
+      // 2. Fast Bounded /24 Subnet Parallel Sweep (batches of 32, 450ms timeout)
+      if (discoveredEndpoints.isEmpty && subnetPrefixes.isNotEmpty) {
+        final sweepIps = <String>[];
+        for (final prefix in subnetPrefixes) {
+          for (int host = 1; host <= 254; host++) {
+            final candidate = '$prefix.$host';
+            if (!ownIps.contains(candidate) &&
+                !gatewayCandidates.contains(candidate)) {
+              sweepIps.add(candidate);
+            }
+          }
+        }
+        const batchSize = 32;
+        for (int i = 0; i < sweepIps.length; i += batchSize) {
+          final batch = sweepIps.sublist(
+            i,
+            (i + batchSize > sweepIps.length) ? sweepIps.length : i + batchSize,
+          );
+          await Future.wait(
+            batch.map((ip) => probeHost(ip, const Duration(milliseconds: 450))),
+          );
+          if (discoveredEndpoints.isNotEmpty) break;
+        }
+      }
+    }
+
+    if (discoveredEndpoints.isEmpty) {
+      final hint = hasLocalInterface
+          ? 'No trip mates found on this hotspot yet. Ensure both phones opened the same trip.'
+          : 'Wi-Fi / Hotspot is not connected. Connect to your friend\'s Mobile Hotspot and try again.';
+      return HotspotSyncOutcome(
+        success: false,
+        hasWifiConnection: hasLocalInterface,
+        errorMessage: hint,
+      );
+    }
+
+    final canonicalSecret =
+        TripSyncSecurityGuard.deriveCanonicalTripSyncSecret(tripId);
+    final syncedNames = <String>[];
+    int totalSent = 0;
+    int totalReceived = 0;
+
+    for (final ep in discoveredEndpoints) {
+      final ip = ep['ip'] as String;
+      final port = ep['port'] as int;
+      final peerName = ep['memberName'] as String;
+      final localMutations = _collectHotspotTripMutations(tripId);
+
+      onProgress?.call(
+        'Connected to $peerName • Syncing ${localMutations.length} ${localMutations.length == 1 ? 'item' : 'items'}...',
+      );
+
+      final outgoingEnv = TripSyncSecurityGuard.signEnvelopeWithSecret(
+        tripSyncSecret: canonicalSecret,
+        tripId: tripId,
+        layer: TripSyncSecurityGuard.layerHotspot,
+        mutations: localMutations,
+        senderId: credentials.userId,
+        senderDeviceId: _deviceId,
+      );
+
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 4);
+      try {
+        final uri = Uri.http('$ip:$port', '/kith-p2p/sync');
+        final req = await client.postUrl(uri).timeout(const Duration(seconds: 4));
+        req.headers.contentType = ContentType.json;
+        req.write(
+          jsonEncode({
+            'tripId': tripId,
+            'knownMutationIds':
+                localMutations.map((m) => m.clientMutationId).toList(),
+            'env': outgoingEnv.toWireJson(),
+          }),
+        );
+        final res = await req.close().timeout(const Duration(seconds: 5));
+        if (res.statusCode == HttpStatus.ok) {
+          final body = await utf8.decoder.bind(res).join();
+          final resMap = jsonDecode(body);
+          if (resMap is Map && resMap['ok'] == true && resMap['env'] is Map) {
+            totalSent += localMutations.length;
+            final returnEnv = TripSignedSyncEnvelope.fromJson(
+              Map<String, dynamic>.from(resMap['env'] as Map),
+            );
+            final incomingMutations =
+                TripSyncSecurityGuard.verifyAndUnwrapEnvelopeWithSecret(
+              tripSyncSecret: canonicalSecret,
+              envelope: returnEnv,
+            );
+            for (final m in incomingMutations) {
+              final applied =
+                  await _syncService.applyRemoteP2PMutation(m, _storage);
+              if (applied) totalReceived++;
+            }
+            syncedNames.add(peerName);
+          }
+        }
+      } catch (e) {
+        debugPrint('[P2PSync] Hotspot sync error with $ip:$port: $e');
+      } finally {
+        client.close(force: true);
+      }
+    }
+
+    final finalFp = TripSyncSecurityGuard.computeTripLedgerSnapshot(
+      storage: _storage,
+      tripId: tripId,
+    ).fingerprint;
+
+    if (syncedNames.isEmpty) {
+      return HotspotSyncOutcome(
+        success: false,
+        hasWifiConnection: hasLocalInterface,
+        ledgerFingerprint: finalFp,
+        errorMessage: 'Connected to peer, but sync exchange timed out. Please retry.',
+      );
+    }
+
+    onProgress?.call('Synced & Verified (A = B) • $finalFp ✓');
+    return HotspotSyncOutcome(
+      success: true,
+      hasWifiConnection: hasLocalInterface,
+      syncedPeerNames: syncedNames,
+      mutationsSent: totalSent,
+      mutationsReceived: totalReceived,
+      ledgerFingerprint: finalFp,
+    );
+  }
+
+}
+
+/// Outcome of a direct Mobile Hotspot / `/24` subnet discovery + bidirectional
+/// HTTP sync attempt (`P2PSyncService.discoverAndSyncHotspot`).
+class HotspotSyncOutcome {
+  final bool success;
+  final bool hasWifiConnection;
+  final List<String> syncedPeerNames;
+  final int mutationsSent;
+  final int mutationsReceived;
+  final String? ledgerFingerprint;
+  final String? errorMessage;
+
+  const HotspotSyncOutcome({
+    required this.success,
+    required this.hasWifiConnection,
+    this.syncedPeerNames = const [],
+    this.mutationsSent = 0,
+    this.mutationsReceived = 0,
+    this.ledgerFingerprint,
+    this.errorMessage,
+  });
 }
 

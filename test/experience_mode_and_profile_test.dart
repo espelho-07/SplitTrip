@@ -120,14 +120,14 @@ themeVm = ThemeViewModel(storage: storage);
       expect(authVm.appExperienceMode, AppExperienceMode.tripsOnly);
     });
 
-    testWidgets('2. HomeView strictly renders trip-dedicated destinations (Home, Trips, Profile)',
+    testWidgets('2. HomeView strictly renders trip-dedicated destinations (Trips, Balances, Profile)',
         (tester) async {
       await tester.pumpWidget(wrapWithProviders(const HomeView()));
       await tester.pumpAndSettle();
 
-      // Trips-only mode -> 3 tabs: Home, Trips, Profile (Expenses and IPO removed)
-      expect(find.text('Home'), findsOneWidget);
+      // Redesigned 3-tab navigation: Trips, Balances, Profile
       expect(find.text('Trips'), findsOneWidget);
+      expect(find.text('Balances'), findsOneWidget);
       expect(find.text('Expenses'), findsNothing);
       expect(find.text('IPO'), findsNothing);
       expect(find.text('Profile'), findsOneWidget);

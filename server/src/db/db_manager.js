@@ -37,6 +37,7 @@ class DatabaseManager {
           console.log('[Kith Database] Migration summary:', migrationResult);
           const { db } = require('./database');
           db.setPostgresAdapter(this.pgAdapter);
+          await db.hydrateFromPostgres();
           this.isReady = true;
           this.lastError = null;
         })();
@@ -49,9 +50,21 @@ class DatabaseManager {
       } catch (err) {
         this.isReady = false;
         this.lastError = err.message;
-        console.error('[Kith Database] PostgreSQL initialization warning:', err.message);
+        console.error('[Kith Database] PostgreSQL initialization error:', err.message);
+        if (process.env.NODE_ENV === 'production') {
+          throw err;
+        }
       }
     } else {
+      if (process.env.NODE_ENV === 'production' && process.env.DB_ENGINE !== 'memory') {
+        const msg =
+          '[Kith Database] FATAL: DATABASE_URL is required when NODE_ENV=production. ' +
+          'Refusing ephemeral local JSON storage fallback to prevent cloud trip data loss.';
+        console.error(msg);
+        this.isReady = false;
+        this.lastError = 'DATABASE_URL is required in production mode';
+        throw new Error(msg);
+      }
       console.log(`[Kith Database] Using file-based storage fallback at: ${env.DATA_DIR}`);
       try {
         if (!fs.existsSync(env.DATA_DIR)) {

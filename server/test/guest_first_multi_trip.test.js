@@ -251,7 +251,7 @@ describe('Guest-First Architecture, Unlimited Multi-Trip & Sync Isolation Tests'
       token: tokenA,
       body: payload,
     });
-    assert.strictEqual(retryRes.status, 201);
+    assert.strictEqual(retryRes.status, 200);
     const exp2 = retryRes.data.data ? (retryRes.data.data.expense || retryRes.data.data) : retryRes.data;
     assert.strictEqual(exp2.id, customExpenseId);
 

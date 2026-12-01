@@ -1,9 +1,9 @@
-import '../../../core/network/api_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../core/config/app_config.dart';
+import '../../../core/design_system/motion.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
@@ -11,6 +11,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/surface_card.dart';
+import '../../../core/widgets/tactile_pressable.dart';
 import '../../../data/services/sync_service.dart';
 import '../../router/app_router.dart';
 import '../../viewmodels/auth_viewmodel.dart';
@@ -34,24 +35,74 @@ class CloudSettingsView extends StatelessWidget {
   void _showSignOutDialog(BuildContext context) async {
     final authVm = context.read<AuthViewModel>();
     final l10n = context.l10n;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface;
+    final border = isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB);
 
-    final confirm = await showDialog<bool>(
+    final confirm = await showModalBottomSheet<bool>(
       context: context,
-      builder: (dCtx) => AlertDialog(
-        shape: const RoundedRectangleBorder(borderRadius: AppRadius.lgBorder),
-        title: Text(l10n.profileSignOutTitle),
-        content: Text(l10n.profileSignOutDesc),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dCtx, false),
-            child: Text(l10n.actionCancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            onPressed: () => Navigator.pop(dCtx, true),
-            child: Text(l10n.profileSignOutConfirm),
-          ),
-        ],
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sCtx) => Container(
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: AppRadius.topSheetBorder,
+        ),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          12,
+          20,
+          MediaQuery.paddingOf(sCtx).bottom + 20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white24 : const Color(0xFFDDDDDD),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(l10n.profileSignOutTitle, style: AppTypography.titleLarge(isDark: isDark)),
+            const SizedBox(height: 8),
+            Text(l10n.profileSignOutDesc, style: AppTypography.bodyMedium(isDark: isDark)),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(sCtx, false),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      side: BorderSide(color: border),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: Text(l10n.actionCancel),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      backgroundColor: AppColors.airbnbNegative,
+                      foregroundColor: Colors.white,
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: () => Navigator.pop(sCtx, true),
+                    child: Text(l10n.profileSignOutConfirm),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
 
@@ -63,7 +114,7 @@ class CloudSettingsView extends StatelessWidget {
         builder: (_) => const PopScope(
           canPop: false,
           child: Center(
-            child: CircularProgressIndicator(color: AppColors.emeraldPrimary),
+            child: KithBouncingDotsLoader(),
           ),
         ),
       );
@@ -116,29 +167,6 @@ class CloudSettingsView extends StatelessWidget {
     }
   }
 
-  void _syncNow(BuildContext context) async {
-    final authVm = context.read<AuthViewModel>();
-    final syncService = context.read<SyncService>();
-    final apiClient = context.read<ApiClient>();
-    final user = authVm.currentUser;
-    if (user == null) return;
-
-    HapticHelper.medium();
-    final report = await syncService.reconcileWithCloud(user.effectiveAccountId, apiClient: apiClient);
-    if (context.mounted) {
-      if (report.isFullySynced) {
-        KithSuccessToast.show(context, 'All trips & expenses fully synced ✓');
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(report.errorMessage ?? 'Sync completed with updates'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -150,11 +178,27 @@ class CloudSettingsView extends StatelessWidget {
     final lastSync = authVm.lastSyncTime;
 
     return Scaffold(
-      backgroundColor: isDark ? AppColors.darkBackground : AppColors.lightBackground,
+      backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
       appBar: AppBar(
-        title: Text(l10n.cloudTitle),
+        title: Text(
+          l10n.cloudTitle,
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+          ),
+        ),
         elevation: 0,
-        backgroundColor: isDark ? AppColors.darkBackground : AppColors.lightBackground,
+        backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
+        leadingWidth: 56,
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 12),
+          child: Center(
+            child: KithCircularBackButton(
+              onPressed: () => Navigator.of(context).maybePop(),
+            ),
+          ),
+        ),
       ),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
@@ -163,7 +207,7 @@ class CloudSettingsView extends StatelessWidget {
           _buildSectionHeader(l10n.cloudSecAccount, isDark),
           const SizedBox(height: AppSpacing.xs),
           SurfaceCard(
-            backgroundColor: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
+            backgroundColor: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
             padding: const EdgeInsets.all(AppSpacing.md),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -175,9 +219,7 @@ class CloudSettingsView extends StatelessWidget {
                           ? Icons.verified_user_rounded
                           : Icons.shield_rounded,
                       size: 24,
-                      color: user?.isGoogleLinked == true && AppConfig.enableGoogleAuth
-                          ? AppColors.emeraldPrimary
-                          : AppColors.emeraldPrimary,
+                      color: AppColors.airbnbSuccess,
                     ),
                     const SizedBox(width: AppSpacing.md),
                     Expanded(
@@ -187,7 +229,7 @@ class CloudSettingsView extends StatelessWidget {
                           Text(
                             user?.isGoogleLinked == true && AppConfig.enableGoogleAuth
                                 ? 'Google Account'
-                                : 'Kith Local-First Account',
+                                : 'Offline-Ready Account',
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w700,
@@ -198,7 +240,7 @@ class CloudSettingsView extends StatelessWidget {
                           Text(
                             user?.isGoogleLinked == true && AppConfig.enableGoogleAuth
                                 ? (user?.email ?? '')
-                                : 'Protected by Master Recovery Key',
+                                : 'Protected with your Backup Key',
                             style: AppTypography.bodySmall(isDark: isDark),
                           ),
                         ],
@@ -208,15 +250,15 @@ class CloudSettingsView extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
-                          color: AppColors.emeraldPrimary.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(6),
+                          color: AppColors.airbnbSuccess.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(100),
                         ),
                         child: const Text(
                           'Connected',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.emeraldPrimary,
+                            color: AppColors.airbnbSuccess,
                           ),
                         ),
                       ),
@@ -225,11 +267,11 @@ class CloudSettingsView extends StatelessWidget {
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   user?.isGoogleLinked == true && AppConfig.enableGoogleAuth
-                      ? 'Your account is permanently linked to Google and backed up in Supabase PostgreSQL.'
-                      : 'Your ledger and financial records are secured locally and backed up across devices using your Recovery Key.',
+                      ? 'Your account is linked to Google and backed up securely in the cloud.'
+                      : 'Your trips and expenses work seamlessly offline and stay backed up across devices using your Backup Key.',
                   style: TextStyle(
-                    fontSize: 11,
-                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                    fontSize: 12,
+                    color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                   ),
                 ),
               ],
@@ -242,20 +284,21 @@ class CloudSettingsView extends StatelessWidget {
           _buildSectionHeader(l10n.cloudSecSync, isDark),
           const SizedBox(height: AppSpacing.xs),
           SurfaceCard(
-            backgroundColor: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
+            backgroundColor: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
             padding: const EdgeInsets.all(AppSpacing.md),
             child: Column(
               children: [
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  leading: const Icon(Icons.cloud_done_rounded, size: 22, color: AppColors.emeraldPrimary),
+                  onTap: () => CloudSyncSheet.show(context),
+                  leading: const Icon(Icons.cloud_done_rounded, size: 22, color: AppColors.airbnbSuccess),
                   title: Text(
                     l10n.authCloudSync,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 13.5,
                       fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                     ),
                   ),
                   subtitle: Text(
@@ -264,38 +307,34 @@ class CloudSettingsView extends StatelessWidget {
                         : 'Up to date (Last: ${_formatLastSync(lastSync, l10n)})',
                     style: AppTypography.bodySmall(isDark: isDark),
                   ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      FilledButton.tonal(
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        onPressed: () => _syncNow(context),
-                        child: const Text('Sync Now', style: TextStyle(fontSize: 12)),
+                  trailing: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: AppColors.airbnbSuccess.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(100),
+                    ),
+                    child: const Text(
+                      'Auto-Sync On',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.airbnbSuccess,
                       ),
-                      const SizedBox(width: 4),
-                      IconButton(
-                        icon: const Icon(Icons.queue_rounded, size: 18),
-                        tooltip: l10n.cloudFlushQueue,
-                        onPressed: () => CloudSyncSheet.show(context),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-                Divider(height: 1, color: isDark ? Colors.white10 : Colors.black12),
+                Divider(height: 1, color: isDark ? Colors.white10 : const Color(0xFFEBEBEB)),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  activeThumbColor: AppColors.emeraldPrimary,
-                  activeTrackColor: AppColors.emeraldPrimary.withValues(alpha: 0.5),
+                  activeThumbColor: AppColors.rauschPrimary,
+                  activeTrackColor: AppColors.rauschPrimary.withValues(alpha: 0.45),
                   title: Text(
                     l10n.cloudAutoSync,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 13.5,
                       fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                     ),
                   ),
                   subtitle: Text(

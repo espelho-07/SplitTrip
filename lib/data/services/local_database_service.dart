@@ -8,6 +8,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../../domain/engine/deterministic_ledger_reconciler.dart';
+import '../../domain/engine/expense_merge.dart';
+import '../../domain/models/expense.dart';
 import 'local_storage_service.dart';
 
 /// Result summary of the SharedPreferences to SQLite/Drift migration.
@@ -138,11 +141,20 @@ class LocalDatabaseService {
         status TEXT,
         claim_token TEXT,
         merged_into_member_id TEXT,
+        needs_cloud_upload INTEGER NOT NULL DEFAULT 0,
+        client_mutation_id TEXT,
         joined_at TEXT NOT NULL,
         raw_json TEXT NOT NULL,
         FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
       );
     ''');
+    try {
+      _db.execute(
+          'ALTER TABLE trip_members ADD COLUMN needs_cloud_upload INTEGER NOT NULL DEFAULT 0;');
+    } catch (_) {}
+    try {
+      _db.execute('ALTER TABLE trip_members ADD COLUMN client_mutation_id TEXT;');
+    } catch (_) {}
 
     _db.execute('''
       CREATE TABLE IF NOT EXISTS expenses (
@@ -156,12 +168,81 @@ class LocalDatabaseService {
         split_type TEXT NOT NULL DEFAULT 'equal',
         split_mode TEXT NOT NULL DEFAULT 'default',
         receipt_url TEXT,
+        is_partial_payment_enabled INTEGER NOT NULL DEFAULT 0,
+        paid_amount_in_paise INTEGER,
+        remaining_amount_in_paise INTEGER NOT NULL DEFAULT 0,
+        payment_status TEXT NOT NULL DEFAULT 'paid_full',
+        needs_cloud_upload INTEGER NOT NULL DEFAULT 0,
+        client_mutation_id TEXT,
+        expense_composite_key TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         revision INTEGER NOT NULL DEFAULT 1,
         raw_json TEXT NOT NULL
       );
     ''');
+
+    // Self-healing migrations for partial & advance expense tracking and offline sync metadata
+    try {
+      _db.execute(
+          'ALTER TABLE expenses ADD COLUMN needs_cloud_upload INTEGER NOT NULL DEFAULT 0;');
+    } catch (_) {}
+    try {
+      _db.execute('ALTER TABLE expenses ADD COLUMN client_mutation_id TEXT;');
+    } catch (_) {}
+    try {
+      _db.execute(
+          'ALTER TABLE expenses ADD COLUMN expense_composite_key TEXT;');
+    } catch (_) {}
+    try {
+      _db.execute(
+          'ALTER TABLE expenses ADD COLUMN is_partial_payment_enabled INTEGER NOT NULL DEFAULT 0;');
+    } catch (_) {}
+    try {
+      _db.execute('ALTER TABLE expenses ADD COLUMN paid_amount_in_paise INTEGER;');
+    } catch (_) {}
+    try {
+      _db.execute(
+          'ALTER TABLE expenses ADD COLUMN remaining_amount_in_paise INTEGER NOT NULL DEFAULT 0;');
+    } catch (_) {}
+    try {
+      _db.execute(
+          "ALTER TABLE expenses ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'paid_full';");
+    } catch (_) {}
+    try {
+      _db.execute('''
+        UPDATE expenses
+        SET paid_amount_in_paise = CAST(ROUND(amount * 100) AS INTEGER),
+            remaining_amount_in_paise = 0,
+            payment_status = 'paid_full'
+        WHERE paid_amount_in_paise IS NULL;
+      ''');
+    } catch (_) {}
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS expense_partial_payments (
+        id TEXT PRIMARY KEY,
+        expense_id TEXT NOT NULL,
+        trip_id TEXT NOT NULL,
+        paid_by_member_id TEXT NOT NULL,
+        amount_in_paise INTEGER NOT NULL,
+        note TEXT,
+        payment_method TEXT NOT NULL DEFAULT 'direct',
+        needs_cloud_upload INTEGER NOT NULL DEFAULT 0,
+        client_mutation_id TEXT,
+        paid_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        raw_json TEXT NOT NULL
+      );
+    ''');
+    try {
+      _db.execute(
+          'ALTER TABLE expense_partial_payments ADD COLUMN needs_cloud_upload INTEGER NOT NULL DEFAULT 0;');
+    } catch (_) {}
+    try {
+      _db.execute(
+          'ALTER TABLE expense_partial_payments ADD COLUMN client_mutation_id TEXT;');
+    } catch (_) {}
 
     _db.execute('''
       CREATE TABLE IF NOT EXISTS settlements (
@@ -172,11 +253,20 @@ class LocalDatabaseService {
         amount REAL NOT NULL,
         currency TEXT NOT NULL DEFAULT 'INR',
         is_settled INTEGER NOT NULL DEFAULT 0,
+        needs_cloud_upload INTEGER NOT NULL DEFAULT 0,
+        client_mutation_id TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         raw_json TEXT NOT NULL
       );
     ''');
+    try {
+      _db.execute(
+          'ALTER TABLE settlements ADD COLUMN needs_cloud_upload INTEGER NOT NULL DEFAULT 0;');
+    } catch (_) {}
+    try {
+      _db.execute('ALTER TABLE settlements ADD COLUMN client_mutation_id TEXT;');
+    } catch (_) {}
 
     _db.execute('''
       CREATE TABLE IF NOT EXISTS personal_expenses (
@@ -209,11 +299,12 @@ class LocalDatabaseService {
         user_id TEXT,
         entity_id TEXT,
         idempotency_key TEXT,
+        client_mutation_id TEXT,
         payload TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT,
         last_attempt_at TEXT,
-        status TEXT NOT NULL DEFAULT 'pending',
+        status TEXT NOT NULL DEFAULT 'PENDING',
         retry_count INTEGER NOT NULL DEFAULT 0,
         error TEXT,
         raw_json TEXT NOT NULL
@@ -231,11 +322,53 @@ class LocalDatabaseService {
       _db.execute('ALTER TABLE mutation_outbox ADD COLUMN idempotency_key TEXT;');
     } catch (_) {}
     try {
+      _db.execute('ALTER TABLE mutation_outbox ADD COLUMN client_mutation_id TEXT;');
+    } catch (_) {}
+    try {
       _db.execute('ALTER TABLE mutation_outbox ADD COLUMN updated_at TEXT;');
     } catch (_) {}
     try {
       _db.execute('ALTER TABLE mutation_outbox ADD COLUMN last_attempt_at TEXT;');
     } catch (_) {}
+
+    // Crash recovery: reset any interrupted IN_FLIGHT outbox rows back to PENDING on startup
+    try {
+      final staleRows = _db.select(
+        "SELECT id, raw_json FROM mutation_outbox WHERE UPPER(status) = 'IN_FLIGHT' OR raw_json LIKE '%IN_FLIGHT%';",
+      );
+      if (staleRows.isNotEmpty) {
+        final upd = _db.prepare(
+          'UPDATE mutation_outbox SET status = ?, raw_json = ? WHERE id = ?;',
+        );
+        try {
+          for (final row in staleRows) {
+            final id = row['id'] as String;
+            final decoded = jsonDecode(row['raw_json'] as String) as Map<String, dynamic>;
+            if (decoded['outboxStatus']?.toString().toUpperCase() == 'IN_FLIGHT' ||
+                decoded['status']?.toString().toUpperCase() == 'IN_FLIGHT') {
+              decoded['outboxStatus'] = 'PENDING';
+              decoded['status'] = 'PENDING';
+              decoded['syncState'] = 'localPending';
+            }
+            upd.execute(['PENDING', jsonEncode(decoded), id]);
+          }
+        } finally {
+          upd.close();
+        }
+      }
+    } catch (_) {}
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS processed_mutations (
+        client_mutation_id TEXT PRIMARY KEY,
+        entity_id TEXT,
+        trip_id TEXT,
+        operation_type TEXT,
+        payload_checksum TEXT,
+        processed_at TEXT NOT NULL,
+        source TEXT
+      );
+    ''');
 
     _db.execute('''
       CREATE TABLE IF NOT EXISTS processed_operations (
@@ -270,6 +403,12 @@ class LocalDatabaseService {
       'CREATE INDEX IF NOT EXISTS idx_expenses_created_at ON expenses(created_at);',
     );
     _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_expense_partial_payments_expense_id ON expense_partial_payments(expense_id);',
+    );
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_expense_partial_payments_trip_id ON expense_partial_payments(trip_id);',
+    );
+    _db.execute(
       'CREATE INDEX IF NOT EXISTS idx_settlements_trip_id ON settlements(trip_id);',
     );
     _db.execute(
@@ -290,6 +429,25 @@ class LocalDatabaseService {
     _db.execute(
       'CREATE INDEX IF NOT EXISTS idx_mutation_outbox_idempotency ON mutation_outbox(idempotency_key);',
     );
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_mutation_outbox_client_mut_id ON mutation_outbox(client_mutation_id);',
+    );
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_expenses_client_mut_id ON expenses(client_mutation_id);',
+    );
+    _backfillAndDeduplicateExpenseCompositeKeys();
+    _db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_expenses_trip_composite ON expenses(trip_id, expense_composite_key);',
+    );
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_epp_client_mut_id ON expense_partial_payments(client_mutation_id);',
+    );
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_settlements_client_mut_id ON settlements(client_mutation_id);',
+    );
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_trip_members_client_mut_id ON trip_members(client_mutation_id);',
+    );
 
     if (isInMemory) {
       _db.execute(
@@ -305,6 +463,206 @@ class LocalDatabaseService {
       _instance = null;
     }
     _db.close();
+  }
+
+  /// Ensures legacy DB rows have a computed `expense_composite_key` and
+  /// collapses any pre-existing duplicate `(trip_id, expense_composite_key)`
+  /// pairs before enforcing the SQLite UNIQUE index.
+  void _backfillAndDeduplicateExpenseCompositeKeys() {
+    try {
+      final rows = _db.select(
+        'SELECT rowid, id, trip_id, expense_composite_key, updated_at, revision, raw_json '
+        'FROM expenses ORDER BY updated_at DESC, revision DESC, rowid DESC;',
+      );
+      if (rows.isEmpty) return;
+
+      final seenKeys = <String, Map<String, dynamic>>{};
+      final duplicateIds = <String>[];
+
+      for (final row in rows) {
+        final id = row['id']?.toString() ?? '';
+        final tripId = row['trip_id']?.toString() ?? '';
+        final existingKey = row['expense_composite_key']?.toString() ?? '';
+        final rawJsonStr = row['raw_json']?.toString() ?? '{}';
+        Map<String, dynamic> decoded;
+        try {
+          decoded = Map<String, dynamic>.from(jsonDecode(rawJsonStr) as Map);
+        } catch (_) {
+          decoded = <String, dynamic>{'id': id, 'tripId': tripId};
+        }
+        final computedKey =
+            DeterministicLedgerReconciler.computeExpenseCompositeKeyFromMap(
+              tripId,
+              decoded,
+            );
+        if (existingKey != computedKey) {
+          decoded['expenseCompositeKey'] = computedKey;
+          _db.execute(
+            'UPDATE expenses SET expense_composite_key = ?, raw_json = ? WHERE id = ?;',
+            [computedKey, jsonEncode(decoded), id],
+          );
+        }
+
+        final groupKey = '$tripId::$computedKey';
+        if (seenKeys.containsKey(groupKey)) {
+          duplicateIds.add(id);
+        } else {
+          seenKeys[groupKey] = decoded;
+        }
+      }
+
+      for (final dupId in duplicateIds) {
+        _db.execute('DELETE FROM expenses WHERE id = ?;', [dupId]);
+      }
+    } catch (e) {
+      debugPrint('[LocalDB] Composite backfill notice: $e');
+    }
+  }
+
+  /// Inserts or merges a single expense into SQLite while strictly enforcing
+  /// uniqueness on both `id` AND `(trip_id, expense_composite_key)`.
+  void _executeCompositeSafeExpenseUpsert({
+    required Database db,
+    required PreparedStatement expStmt,
+    required String tripId,
+    required Map<String, dynamic> exp,
+    required String fallbackNowIso,
+    String? resolvedClientMutId,
+  }) {
+    final compositeKey =
+        DeterministicLedgerReconciler.computeExpenseCompositeKeyFromMap(
+          tripId,
+          exp,
+        );
+    var effectiveExp = Map<String, dynamic>.from(exp)
+      ..['tripId'] = tripId
+      ..['expenseCompositeKey'] = compositeKey;
+    var expIdStr = effectiveExp['id']?.toString() ?? '';
+
+    if (compositeKey.isNotEmpty) {
+      final existingByComposite = db.select(
+        'SELECT id, raw_json FROM expenses WHERE trip_id = ? AND expense_composite_key = ? LIMIT 1;',
+        [tripId, compositeKey],
+      );
+      if (existingByComposite.isNotEmpty) {
+        final existingId = existingByComposite.first['id']?.toString() ?? '';
+        if (existingId.isNotEmpty && existingId != expIdStr) {
+          try {
+            final existingRaw = Map<String, dynamic>.from(
+              jsonDecode(existingByComposite.first['raw_json'] as String)
+                  as Map,
+            );
+            final localExp = Expense.fromJson(existingRaw);
+            final remoteExp = Expense.fromJson(effectiveExp);
+            final merged = ExpenseMerge.mergeExpenses(
+              local: localExp,
+              remote: remoteExp,
+            );
+            final canonicalId =
+                existingId.compareTo(expIdStr) <= 0 ? existingId : expIdStr;
+            final retargeted = merged.id == canonicalId
+                ? merged
+                : merged.copyWith(
+                    id: canonicalId,
+                    partialPayments: merged.partialPayments
+                        .map((p) => p.copyWith(expenseId: canonicalId))
+                        .toList(),
+                  );
+            effectiveExp = retargeted.toJson()
+              ..['tripId'] = tripId
+              ..['expenseCompositeKey'] = compositeKey;
+            expIdStr = canonicalId;
+            if (existingId != canonicalId) {
+              db.execute('DELETE FROM expenses WHERE id = ?;', [existingId]);
+            } else {
+              db.execute(
+                'DELETE FROM expenses WHERE trip_id = ? AND id != ? AND expense_composite_key = ?;',
+                [tripId, canonicalId, compositeKey],
+              );
+            }
+          } catch (_) {
+            // Fall back to keeping the existing row ID to preserve unique constraint
+            expIdStr = existingId;
+            effectiveExp['id'] = existingId;
+          }
+        }
+      }
+    }
+
+    final int totalPaise =
+        (effectiveExp['amountInPaise'] as num?)?.toInt() ??
+        (effectiveExp['amount_in_paise'] as num?)?.toInt() ??
+        (((effectiveExp['amount'] as num?)?.toDouble() ?? 0.0) * 100).round();
+    final double expAmount = totalPaise / 100.0;
+    final bool partialEnabled =
+        (effectiveExp['isPartialPaymentEnabled'] == true ||
+        effectiveExp['is_partial_payment_enabled'] == true ||
+        effectiveExp['isPartialPaymentEnabled'] == 1 ||
+        effectiveExp['is_partial_payment_enabled'] == 1);
+    final int paidPaise = partialEnabled
+        ? ((effectiveExp['paidAmountInPaise'] as num?)?.toInt() ??
+                  (effectiveExp['paid_amount_in_paise'] as num?)?.toInt() ??
+                  totalPaise)
+              .clamp(0, totalPaise)
+        : totalPaise;
+    final int remainingPaise =
+        partialEnabled ? (totalPaise - paidPaise).clamp(0, totalPaise) : 0;
+    final String paymentStatus =
+        (effectiveExp['paymentStatus'] ??
+                effectiveExp['payment_status'] ??
+                (partialEnabled
+                    ? (paidPaise <= 0
+                          ? 'unpaid'
+                          : (paidPaise < totalPaise
+                                ? 'partially_paid'
+                                : 'paid_full'))
+                    : 'paid_full'))
+            .toString();
+
+    final needsUpload =
+        (effectiveExp['needsCloudUpload'] == true ||
+            effectiveExp['needs_cloud_upload'] == true ||
+            effectiveExp['needs_cloud_upload'] == 1)
+        ? 1
+        : 0;
+    final createdAtStr =
+        (effectiveExp['createdAt'] ??
+                effectiveExp['created_at'] ??
+                fallbackNowIso)
+            .toString();
+    final updatedAtStr =
+        (effectiveExp['updatedAt'] ??
+                effectiveExp['updated_at'] ??
+                fallbackNowIso)
+            .toString();
+    final revisionVal = (effectiveExp['revision'] as num?)?.toInt() ?? 1;
+
+    expStmt.execute([
+      expIdStr,
+      tripId,
+      effectiveExp['title']?.toString() ?? 'Expense',
+      expAmount,
+      effectiveExp['currency']?.toString() ?? 'INR',
+      effectiveExp['category']?.toString() ?? 'general',
+      effectiveExp['paidById'] ??
+          effectiveExp['paidByMemberId'] ??
+          effectiveExp['paid_by_id'] ??
+          '',
+      effectiveExp['splitType'] ?? effectiveExp['split_type'] ?? 'equal',
+      effectiveExp['splitMode'] ?? effectiveExp['split_mode'] ?? 'default',
+      effectiveExp['receiptUrl'] ?? effectiveExp['receipt_url'],
+      partialEnabled ? 1 : 0,
+      paidPaise,
+      remainingPaise,
+      paymentStatus,
+      needsUpload,
+      resolvedClientMutId,
+      compositeKey,
+      createdAtStr,
+      updatedAtStr,
+      revisionVal,
+      jsonEncode(effectiveExp),
+    ]);
   }
 
   /// Executes an action inside an immediate ACID SQLite transaction.
@@ -529,10 +887,24 @@ class LocalDatabaseService {
       } catch (_) {}
     }
 
+    // Deduplicate source expenses by trip-scoped composite key so migration count
+    // verification stays exact when legacy SharedPreferences held duplicates.
+    final distinctExpenseKeys = <String>{};
+    for (final entry in expensesByTrip.entries) {
+      for (final exp in entry.value) {
+        final cKey =
+            DeterministicLedgerReconciler.computeExpenseCompositeKeyFromMap(
+              entry.key,
+              exp,
+            );
+        distinctExpenseKeys.add('${entry.key}::$cKey');
+      }
+    }
+
     // Compute Source Record Count and Source SHA-256 Checksum
     int totalSourceRecords =
         tripsList.length +
-        expensesByTrip.values.fold<int>(0, (sum, l) => sum + l.length) +
+        distinctExpenseKeys.length +
         settlementsByTrip.values.fold<int>(0, (sum, l) => sum + l.length) +
         personalExpensesList.length +
         personalDebtsList.length +
@@ -571,8 +943,9 @@ class LocalDatabaseService {
       final memberStmt = db.prepare('''
         INSERT OR REPLACE INTO trip_members (
           id, trip_id, user_id, display_name, avatar_url, role, upi_id,
-          is_claimed, is_virtual, status, claim_token, merged_into_member_id, joined_at, raw_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          is_claimed, is_virtual, status, claim_token, merged_into_member_id,
+          needs_cloud_upload, client_mutation_id, joined_at, raw_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
       ''');
 
       try {
@@ -616,6 +989,8 @@ class LocalDatabaseService {
                 m['status']?.toString(),
                 m['claimToken'] ?? m['claim_token'],
                 m['mergedIntoMemberId'] ?? m['merged_into_member_id'],
+                (m['needsCloudUpload'] == true || m['needs_cloud_upload'] == true || m['needs_cloud_upload'] == 1) ? 1 : 0,
+                m['clientMutationId']?.toString() ?? m['client_mutation_id']?.toString(),
                 m['joinedAt'] ?? m['joined_at'] ?? now.toIso8601String(),
                 jsonEncode(m),
               ]);
@@ -631,34 +1006,28 @@ class LocalDatabaseService {
       final expStmt = db.prepare('''
         INSERT OR REPLACE INTO expenses (
           id, trip_id, title, amount, currency, category, paid_by_member_id,
-          split_type, split_mode, receipt_url, created_at, updated_at, revision, raw_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          split_type, split_mode, receipt_url,
+          is_partial_payment_enabled, paid_amount_in_paise, remaining_amount_in_paise, payment_status,
+          needs_cloud_upload, client_mutation_id, expense_composite_key,
+          created_at, updated_at, revision, raw_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
       ''');
       try {
         for (final entry in expensesByTrip.entries) {
           final tripId = entry.key;
           for (final exp in entry.value) {
-            final num? expPaise = exp['amountInPaise'] as num? ?? exp['amount_in_paise'] as num?;
-            final double expAmount = expPaise != null
-                ? expPaise.toDouble() / 100.0
-                : (exp['amount'] as num?)?.toDouble() ?? 0.0;
-            expStmt.execute([
-              exp['id']?.toString() ?? '',
-              tripId,
-              exp['title']?.toString() ?? 'Expense',
-              expAmount,
-              exp['currency']?.toString() ?? 'INR',
-              exp['category']?.toString() ?? 'general',
-              exp['paidByMemberId'] ?? exp['paid_by_id'] ?? '',
-              exp['splitType'] ?? exp['split_type'] ?? 'equal',
-              exp['splitMode'] ?? exp['split_mode'] ?? 'default',
-              exp['receiptUrl'] ?? exp['receipt_url'],
-              exp['createdAt'] ?? exp['created_at'] ?? now.toIso8601String(),
-              exp['updatedAt'] ?? exp['updated_at'] ?? now.toIso8601String(),
-              exp['revision'] ?? 1,
-              jsonEncode(exp),
-            ]);
+            _executeCompositeSafeExpenseUpsert(
+              db: db,
+              expStmt: expStmt,
+              tripId: tripId,
+              exp: exp,
+              fallbackNowIso: now.toIso8601String(),
+              resolvedClientMutId:
+                  exp['clientMutationId']?.toString() ??
+                  exp['client_mutation_id']?.toString(),
+            );
           }
+          _upsertPartialPaymentsForExpenses(db, tripId, entry.value, now);
         }
       } finally {
         expStmt.close();
@@ -945,8 +1314,9 @@ class LocalDatabaseService {
         final memberStmt = db.prepare('''
           INSERT OR REPLACE INTO trip_members (
             id, trip_id, user_id, display_name, avatar_url, role, upi_id,
-            is_claimed, is_virtual, status, claim_token, merged_into_member_id, joined_at, raw_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            is_claimed, is_virtual, status, claim_token, merged_into_member_id,
+            needs_cloud_upload, client_mutation_id, joined_at, raw_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         ''');
         try {
           for (final t in updatedTrips) {
@@ -989,6 +1359,8 @@ class LocalDatabaseService {
                   m['status']?.toString(),
                   m['claimToken'] ?? m['claim_token'],
                   m['mergedIntoMemberId'] ?? m['merged_into_member_id'],
+                  (m['needsCloudUpload'] == true || m['needs_cloud_upload'] == true || m['needs_cloud_upload'] == 1) ? 1 : 0,
+                  m['clientMutationId']?.toString() ?? m['client_mutation_id']?.toString(),
                   m['joinedAt'] ?? m['joined_at'] ?? nowIso,
                   jsonEncode(m),
                 ]);
@@ -1006,8 +1378,11 @@ class LocalDatabaseService {
         final expStmt = db.prepare('''
           INSERT OR REPLACE INTO expenses (
             id, trip_id, title, amount, currency, category, paid_by_member_id,
-            split_type, split_mode, receipt_url, created_at, updated_at, revision, raw_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            split_type, split_mode, receipt_url,
+            is_partial_payment_enabled, paid_amount_in_paise, remaining_amount_in_paise, payment_status,
+            needs_cloud_upload, client_mutation_id, expense_composite_key,
+            created_at, updated_at, revision, raw_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         ''');
         try {
           for (final entry in updatedExpensesByTrip.entries) {
@@ -1028,27 +1403,29 @@ class LocalDatabaseService {
             }
 
             for (final exp in entry.value) {
-              final num? expPaise = exp['amountInPaise'] as num? ?? exp['amount_in_paise'] as num?;
-              final double expAmount = expPaise != null
-                  ? expPaise.toDouble() / 100.0
-                  : (exp['amount'] as num?)?.toDouble() ?? 0.0;
-              expStmt.execute([
-                exp['id']?.toString() ?? '',
-                tripId,
-                exp['title']?.toString() ?? 'Expense',
-                expAmount,
-                exp['currency']?.toString() ?? 'INR',
-                exp['category']?.toString() ?? 'general',
-                exp['paidById'] ?? exp['paidByMemberId'] ?? exp['paid_by_id'] ?? '',
-                exp['splitType'] ?? exp['split_type'] ?? 'equal',
-                exp['splitMode'] ?? exp['split_mode'] ?? 'default',
-                exp['receiptUrl'] ?? exp['receipt_url'],
-                exp['createdAt'] ?? exp['created_at'] ?? nowIso,
-                exp['updatedAt'] ?? exp['updated_at'] ?? nowIso,
-                exp['revision'] ?? 1,
-                jsonEncode(exp),
-              ]);
+              final expIdStr = exp['id']?.toString() ?? '';
+              String? resolvedClientMutId =
+                  exp['clientMutationId']?.toString() ?? exp['client_mutation_id']?.toString();
+              if ((resolvedClientMutId == null || resolvedClientMutId.isEmpty) && expIdStr.isNotEmpty) {
+                final existingMut = db.select(
+                  'SELECT client_mutation_id FROM expenses WHERE id = ? LIMIT 1;',
+                  [expIdStr],
+                );
+                if (existingMut.isNotEmpty) {
+                  resolvedClientMutId = existingMut.first['client_mutation_id']?.toString();
+                }
+              }
+
+              _executeCompositeSafeExpenseUpsert(
+                db: db,
+                expStmt: expStmt,
+                tripId: tripId,
+                exp: exp,
+                fallbackNowIso: nowIso,
+                resolvedClientMutId: resolvedClientMutId,
+              );
             }
+            _upsertPartialPaymentsForExpenses(db, tripId, entry.value, DateTime.now());
           }
         } finally {
           expStmt.close();
@@ -1059,8 +1436,9 @@ class LocalDatabaseService {
       if (updatedSettlementsByTrip != null) {
         final setStmt = db.prepare('''
           INSERT OR REPLACE INTO settlements (
-            id, trip_id, from_member_id, to_member_id, amount, currency, is_settled, created_at, updated_at, raw_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            id, trip_id, from_member_id, to_member_id, amount, currency, is_settled,
+            needs_cloud_upload, client_mutation_id, created_at, updated_at, raw_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         ''');
         try {
           for (final entry in updatedSettlementsByTrip.entries) {
@@ -1088,6 +1466,8 @@ class LocalDatabaseService {
                 setAmount,
                 s['currency']?.toString() ?? 'INR',
                 s['isSettled'] == true ? 1 : 0,
+                (s['needsCloudUpload'] == true || s['needs_cloud_upload'] == true || s['needs_cloud_upload'] == 1) ? 1 : 0,
+                s['clientMutationId']?.toString() ?? s['client_mutation_id']?.toString(),
                 s['createdAt'] ?? s['created_at'] ?? nowIso,
                 s['updatedAt'] ?? s['updated_at'] ?? nowIso,
                 jsonEncode(s),
@@ -1183,9 +1563,9 @@ class LocalDatabaseService {
         db.execute('DELETE FROM mutation_outbox;');
         final outboxStmt = db.prepare('''
           INSERT OR REPLACE INTO mutation_outbox (
-            id, mutation_type, trip_id, user_id, entity_id, idempotency_key,
+            id, mutation_type, trip_id, user_id, entity_id, idempotency_key, client_mutation_id,
             payload, created_at, updated_at, last_attempt_at, status, retry_count, error, raw_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         ''');
         try {
           for (final m in updatedOutbox) {
@@ -1196,18 +1576,23 @@ class LocalDatabaseService {
                 payloadMap['expenseId'] ??
                 payloadMap['debtId'] ??
                 payloadMap['settlementId'];
+            final clientMutId = m['clientMutationId']?.toString() ??
+                m['client_mutation_id']?.toString() ??
+                m['idempotencyKey']?.toString() ??
+                m['id']?.toString();
             outboxStmt.execute([
               m['id']?.toString() ?? '',
               m['type'] ?? m['mutation_type'] ?? '',
               m['tripId'] ?? m['trip_id'],
               m['userId'] ?? m['user_id'],
               entityId?.toString(),
-              m['idempotencyKey'] ?? m['idempotency_key'] ?? m['id']?.toString(),
+              m['idempotencyKey'] ?? m['idempotency_key'] ?? clientMutId,
+              clientMutId,
               jsonEncode(payloadMap),
               m['createdAt'] ?? m['created_at'] ?? nowIso,
               m['updatedAt'] ?? m['updated_at'] ?? nowIso,
               m['lastAttemptAt'] ?? m['last_attempt_at'],
-              m['status']?.toString() ?? m['syncState']?.toString() ?? 'pending',
+              m['outboxStatus']?.toString() ?? m['status']?.toString() ?? m['syncState']?.toString() ?? 'PENDING',
               m['retryCount'] ?? m['retry_count'] ?? 0,
               m['error']?.toString() ?? m['lastError']?.toString(),
               jsonEncode(m),
@@ -1232,7 +1617,11 @@ class LocalDatabaseService {
             tombstoneToAdd['expenseId']!,
             nowIso,
           ]);
-          // Granular deletion of the specific tombstoned expense from expenses table
+          // Granular deletion of the specific tombstoned expense from expenses and partial ledger tables
+          db.execute('DELETE FROM expense_partial_payments WHERE trip_id = ? AND expense_id = ?;', [
+            tombstoneToAdd['tripId']!,
+            tombstoneToAdd['expenseId']!,
+          ]);
           db.execute('DELETE FROM expenses WHERE trip_id = ? AND id = ?;', [
             tombstoneToAdd['tripId']!,
             tombstoneToAdd['expenseId']!,
@@ -1339,6 +1728,19 @@ class LocalDatabaseService {
             }
           }
 
+          final partialList = expJson['partialPayments'];
+          if (partialList is List) {
+            for (final item in partialList) {
+              if (item is Map<String, dynamic>) {
+                final pMemberId = item['paidByMemberId']?.toString();
+                if (pMemberId != null && translationMap.containsKey(pMemberId)) {
+                  item['paidByMemberId'] = translationMap[pMemberId];
+                  expModified = true;
+                }
+              }
+            }
+          }
+
           if (expModified) {
             updateExpStmt.execute([newPayer, jsonEncode(expJson), expId]);
             anyModified = true;
@@ -1347,6 +1749,39 @@ class LocalDatabaseService {
       } finally {
         expStmt.close();
         updateExpStmt.close();
+      }
+
+      // 1b. Reconcile expense_partial_payments ledger rows
+      final ppStmt = db.prepare(
+        'SELECT id, paid_by_member_id, raw_json FROM expense_partial_payments WHERE trip_id = ?;',
+      );
+      final updatePpStmt = db.prepare(
+        'UPDATE expense_partial_payments SET paid_by_member_id = ?, raw_json = ? WHERE id = ?;',
+      );
+      try {
+        final ppRows = ppStmt.select([tripId]);
+        for (final row in ppRows) {
+          final ppId = row['id'] as String;
+          final currentPayer = row['paid_by_member_id'] as String;
+          final ppJson = jsonDecode(row['raw_json'] as String) as Map<String, dynamic>;
+          bool ppModified = false;
+          String newPayer = currentPayer;
+          if (translationMap.containsKey(currentPayer)) {
+            newPayer = translationMap[currentPayer]!;
+            ppModified = true;
+          }
+          if (translationMap.containsKey(ppJson['paidByMemberId']?.toString())) {
+            ppJson['paidByMemberId'] = translationMap[ppJson['paidByMemberId'].toString()];
+            ppModified = true;
+          }
+          if (ppModified) {
+            updatePpStmt.execute([newPayer, jsonEncode(ppJson), ppId]);
+            anyModified = true;
+          }
+        }
+      } finally {
+        ppStmt.close();
+        updatePpStmt.close();
       }
 
       // 2. Reconcile Settlements
@@ -1538,17 +1973,104 @@ class LocalDatabaseService {
         .toList();
   }
 
+  void _upsertPartialPaymentsForExpenses(
+    Database db,
+    String tripId,
+    List<Map<String, dynamic>> expenses,
+    DateTime now,
+  ) {
+    final ppStmt = db.prepare('''
+      INSERT OR REPLACE INTO expense_partial_payments (
+        id, expense_id, trip_id, paid_by_member_id, amount_in_paise,
+        note, payment_method, needs_cloud_upload, client_mutation_id, paid_at, created_at, raw_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    ''');
+    try {
+      for (final exp in expenses) {
+        final expenseId = exp['id']?.toString() ?? '';
+        if (expenseId.isEmpty) continue;
+        final rawPayments = exp['partialPayments'] ?? exp['partial_payments'];
+        if (rawPayments is! List || rawPayments.isEmpty) continue;
+
+        final paymentIds = rawPayments
+            .map((p) => (p is Map ? p['id']?.toString() : null) ?? '')
+            .where((id) => id.isNotEmpty)
+            .toList();
+        if (paymentIds.isNotEmpty) {
+          final placeholders = List.filled(paymentIds.length, '?').join(',');
+          db.execute(
+            'DELETE FROM expense_partial_payments WHERE expense_id = ? AND id NOT IN ($placeholders);',
+            [expenseId, ...paymentIds],
+          );
+        }
+
+        for (final item in rawPayments) {
+          if (item is! Map) continue;
+          final pMap = Map<String, dynamic>.from(item);
+          final id = pMap['id']?.toString() ?? '';
+          final amountInPaise = (pMap['amountInPaise'] as num?)?.toInt() ??
+              (pMap['amount_in_paise'] as num?)?.toInt() ??
+              0;
+          if (id.isEmpty || amountInPaise <= 0) continue;
+          ppStmt.execute([
+            id,
+            expenseId,
+            pMap['tripId']?.toString() ?? pMap['trip_id']?.toString() ?? tripId,
+            pMap['paidByMemberId']?.toString() ??
+                pMap['paid_by_member_id']?.toString() ??
+                exp['paidById']?.toString() ??
+                '',
+            amountInPaise,
+            pMap['note']?.toString(),
+            pMap['paymentMethod']?.toString() ?? pMap['payment_method']?.toString() ?? 'direct',
+            (pMap['needsCloudUpload'] == true ||
+                    pMap['needs_cloud_upload'] == true ||
+                    pMap['needs_cloud_upload'] == 1)
+                ? 1
+                : 0,
+            pMap['clientMutationId']?.toString() ?? pMap['client_mutation_id']?.toString(),
+            pMap['paidAt']?.toString() ?? pMap['paid_at']?.toString() ?? now.toIso8601String(),
+            pMap['createdAt']?.toString() ?? pMap['created_at']?.toString() ?? now.toIso8601String(),
+            jsonEncode(pMap),
+          ]);
+        }
+      }
+    } finally {
+      ppStmt.close();
+    }
+  }
+
+  List<Map<String, dynamic>> getPartialPaymentsForExpense(String expenseId) {
+    final stmt = _db.prepare(
+      'SELECT raw_json FROM expense_partial_payments WHERE expense_id = ? ORDER BY paid_at ASC;',
+    );
+    try {
+      final res = stmt.select([expenseId]);
+      return res
+          .map((r) => jsonDecode(r['raw_json'] as String) as Map<String, dynamic>)
+          .toList();
+    } finally {
+      stmt.close();
+    }
+  }
+
   List<Map<String, dynamic>> getSavedExpenses(String tripId) {
     final stmt = _db.prepare(
-      'SELECT raw_json FROM expenses WHERE trip_id = ? ORDER BY created_at ASC;',
+      'SELECT id, raw_json FROM expenses WHERE trip_id = ? ORDER BY created_at ASC;',
     );
     try {
       final res = stmt.select([tripId]);
-      return res
-          .map(
-            (r) => jsonDecode(r['raw_json'] as String) as Map<String, dynamic>,
-          )
-          .toList();
+      return res.map((r) {
+        final decoded = jsonDecode(r['raw_json'] as String) as Map<String, dynamic>;
+        final existingPp = decoded['partialPayments'];
+        if (existingPp == null || (existingPp is List && existingPp.isEmpty)) {
+          final ppRows = getPartialPaymentsForExpense(r['id'] as String);
+          if (ppRows.isNotEmpty) {
+            decoded['partialPayments'] = ppRows;
+          }
+        }
+        return decoded;
+      }).toList();
     } finally {
       stmt.close();
     }
@@ -1617,6 +2139,22 @@ class LocalDatabaseService {
     }
   }
 
+  /// Returns all deleted expense tombstones across all trips (`tripId -> {expenseId: deletedAt}`).
+  Map<String, Map<String, String>> getAllExpenseTombstones() {
+    if (_isDisposed) return {};
+    final res = _db.select('SELECT trip_id, expense_id, deleted_at FROM expense_tombstones;');
+    final map = <String, Map<String, String>>{};
+    for (final r in res) {
+      final tId = r['trip_id'] as String?;
+      final eId = r['expense_id'] as String?;
+      final dAt = r['deleted_at'] as String? ?? DateTime.now().toIso8601String();
+      if (tId != null && eId != null) {
+        map.putIfAbsent(tId, () => {})[eId] = dAt;
+      }
+    }
+    return map;
+  }
+
   Map<String, ProcessedOperationRecord> getProcessedOperationsLedger() {
     final res = _db.select('SELECT * FROM processed_operations;');
     final map = <String, ProcessedOperationRecord>{};
@@ -1633,20 +2171,168 @@ class LocalDatabaseService {
     return map;
   }
 
-  /// Wipes business data from SQLite on account logout/reset.
-  /// If [preserveOutbox] is true (default on logout), pending offline operations are retained
-  /// so that users do not lose unsynced changes when logging out.
-  /// If [purgeUserId] is specified (e.g. permanent account deletion), only that user's pending operations are wiped.
+  /// Checks whether [clientMutationId] has already been ACKED by cloud/server (`processed_mutations` only).
+  /// Does NOT consult `processed_operations` so P2P-received operations still upload to Cloud once online.
+  bool isClientMutationProcessed(String clientMutationId) {
+    if (_isDisposed || clientMutationId.trim().isEmpty) return false;
+    final cleanId = clientMutationId.trim();
+    final mutRes = _db.select(
+      'SELECT client_mutation_id FROM processed_mutations WHERE client_mutation_id = ? LIMIT 1;',
+      [cleanId],
+    );
+    return mutRes.isNotEmpty;
+  }
+
+  /// Records [clientMutationId] atomically in `processed_mutations` and transitions
+  /// any matching `mutation_outbox` entry to `ACKED` before pruning or archiving.
+  void recordClientMutationProcessed({
+    required String clientMutationId,
+    String? entityId,
+    String? tripId,
+    String? operationType,
+    String? payloadChecksum,
+    String source = 'cloud',
+  }) {
+    if (_isDisposed || clientMutationId.trim().isEmpty) return;
+    final cleanId = clientMutationId.trim();
+    final nowIso = DateTime.now().toIso8601String();
+    executeTransaction<void>((db) {
+      db.execute(
+        '''
+        INSERT OR REPLACE INTO processed_mutations (
+          client_mutation_id, entity_id, trip_id, operation_type, payload_checksum, processed_at, source
+        ) VALUES (?, ?, ?, ?, ?, ?, ?);
+        ''',
+        [cleanId, entityId, tripId, operationType, payloadChecksum, nowIso, source],
+      );
+      db.execute(
+        '''
+        UPDATE mutation_outbox
+        SET status = 'ACKED', updated_at = ?
+        WHERE client_mutation_id = ? OR idempotency_key = ? OR id = ?;
+        ''',
+        [nowIso, cleanId, cleanId, cleanId],
+      );
+    });
+  }
+
+  /// Updates an outbox row's state machine status (`PENDING`, `IN_FLIGHT`, `ACKED`).
+  void updateOutboxRowStatus({
+    required String mutationId,
+    required String status,
+    int? retryCount,
+    String? error,
+    Map<String, dynamic>? updatedRawJson,
+  }) {
+    if (_isDisposed) return;
+    final nowIso = DateTime.now().toIso8601String();
+    executeTransaction<void>((db) {
+      if (updatedRawJson != null) {
+        db.execute(
+          '''
+          UPDATE mutation_outbox
+          SET status = ?, retry_count = COALESCE(?, retry_count), error = ?, updated_at = ?, last_attempt_at = ?, raw_json = ?
+          WHERE id = ?;
+          ''',
+          [status, retryCount, error, nowIso, nowIso, jsonEncode(updatedRawJson), mutationId],
+        );
+      } else {
+        db.execute(
+          '''
+          UPDATE mutation_outbox
+          SET status = ?, retry_count = COALESCE(?, retry_count), error = ?, updated_at = ?, last_attempt_at = ?
+          WHERE id = ?;
+          ''',
+          [status, retryCount, error, nowIso, nowIso, mutationId],
+        );
+      }
+    });
+  }
+
+  /// Tags an expense, partial payment, settlement, or trip member as needing cloud upload
+  /// (e.g. received via offline P2P mesh) and clears the flag on server ACK.
+  void tagEntityNeedsCloudUpload({
+    required String tripId,
+    String? expenseId,
+    String? partialPaymentId,
+    String? settlementId,
+    String? memberId,
+    bool needsUpload = true,
+  }) {
+    if (_isDisposed) return;
+    final flag = needsUpload ? 1 : 0;
+    if (expenseId != null && expenseId.isNotEmpty) {
+      _db.execute(
+        'UPDATE expenses SET needs_cloud_upload = ? WHERE trip_id = ? AND id = ?;',
+        [flag, tripId, expenseId],
+      );
+    }
+    if (partialPaymentId != null && partialPaymentId.isNotEmpty) {
+      _db.execute(
+        'UPDATE expense_partial_payments SET needs_cloud_upload = ? WHERE trip_id = ? AND id = ?;',
+        [flag, tripId, partialPaymentId],
+      );
+    }
+    if (settlementId != null && settlementId.isNotEmpty) {
+      _db.execute(
+        'UPDATE settlements SET needs_cloud_upload = ? WHERE trip_id = ? AND id = ?;',
+        [flag, tripId, settlementId],
+      );
+    }
+    if (memberId != null && memberId.isNotEmpty) {
+      _db.execute(
+        'UPDATE trip_members SET needs_cloud_upload = ? WHERE trip_id = ? AND id = ?;',
+        [flag, tripId, memberId],
+      );
+    }
+  }
+
+  /// Returns counts and IDs of local entities flagged with `needs_cloud_upload = 1`.
+  ({
+    List<String> expenseIds,
+    List<String> partialPaymentIds,
+    List<String> settlementIds,
+    List<String> memberIds,
+  }) getEntitiesNeedingCloudUpload({String? tripId}) {
+    if (_isDisposed) {
+      return (
+        expenseIds: const [],
+        partialPaymentIds: const [],
+        settlementIds: const [],
+        memberIds: const [],
+      );
+    }
+    List<String> queryTable(String table) {
+      final rows = tripId != null && tripId.isNotEmpty
+          ? _db.select(
+              'SELECT id FROM $table WHERE needs_cloud_upload = 1 AND trip_id = ?;',
+              [tripId],
+            )
+          : _db.select('SELECT id FROM $table WHERE needs_cloud_upload = 1;');
+      return rows.map((r) => r['id'].toString()).toList();
+    }
+
+    return (
+      expenseIds: queryTable('expenses'),
+      partialPaymentIds: queryTable('expense_partial_payments'),
+      settlementIds: queryTable('settlements'),
+      memberIds: queryTable('trip_members'),
+    );
+  }
+
+  /// Clears business tables while optionally preserving outbox & processed ledger.
   void clearAllData({bool preserveOutbox = true, String? purgeUserId}) {
     executeTransaction<void>((db) {
       db.execute('DELETE FROM trips;');
       db.execute('DELETE FROM trip_members;');
+      db.execute('DELETE FROM expense_partial_payments;');
       db.execute('DELETE FROM expenses;');
       db.execute('DELETE FROM settlements;');
       db.execute('DELETE FROM personal_expenses;');
       db.execute('DELETE FROM personal_debts;');
       if (!preserveOutbox) {
         db.execute('DELETE FROM mutation_outbox;');
+        db.execute('DELETE FROM processed_mutations;');
       } else if (purgeUserId != null) {
         final delStmt = db.prepare('DELETE FROM mutation_outbox WHERE user_id = ?;');
         try {

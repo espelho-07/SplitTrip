@@ -1,18 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import '../../../core/network/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
-import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/surface_card.dart';
 import '../../../data/services/sync_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
-import '../../viewmodels/home_viewmodel.dart';
-import '../../widgets/progress/kith_stage_progress.dart';
 import '../../widgets/progress/kith_success_toast.dart';
 
 class CloudSyncSheet extends StatefulWidget {
@@ -32,78 +28,6 @@ class CloudSyncSheet extends StatefulWidget {
 }
 
 class _CloudSyncSheetState extends State<CloudSyncSheet> {
-  bool _isSyncing = false;
-  int _activeStage = 0;
-  String? _syncError;
-
-  final List<ProgressStage> _stages = const [
-    ProgressStage(label: 'Checking account & session', description: 'Verifying encryption tokens'),
-    ProgressStage(label: 'Flushing pending changes', description: 'Uploading offline mutations'),
-    ProgressStage(label: 'Syncing trips & settlements', description: 'Updating trip ledger & balances'),
-    ProgressStage(label: 'Finishing up', description: 'Ledger verified'),
-  ];
-
-  Future<void> _performSync() async {
-    if (_isSyncing) return;
-    setState(() {
-      _isSyncing = true;
-      _activeStage = 0;
-      _syncError = null;
-    });
-
-    HapticHelper.medium();
-
-    try {
-      final authVm = context.read<AuthViewModel>();
-      final homeVm = context.read<HomeViewModel>();
-      final apiClient = context.read<ApiClient>();
-      final syncService = context.read<SyncService>();
-      final user = authVm.currentUser;
-
-      if (user == null) {
-        throw StateError('No active user session');
-      }
-
-      // Stage 0: Checking account & session
-      await Future.delayed(const Duration(milliseconds: 200));
-      if (mounted) setState(() => _activeStage = 1);
-
-      // Stage 1: Flush mutation queue
-      await syncService.flushQueue(apiClient);
-      await Future.delayed(const Duration(milliseconds: 250));
-      if (mounted) setState(() => _activeStage = 2);
-
-      // Stage 2: Sync trips & settlements
-      await homeVm.loadTrips(user.id);
-      await Future.delayed(const Duration(milliseconds: 250));
-      if (mounted) setState(() => _activeStage = 3);
-
-      // Stage 3: Finishing up
-      await authVm.recordSyncCompleted();
-      await Future.delayed(const Duration(milliseconds: 200));
-
-      if (mounted) {
-        setState(() => _isSyncing = false);
-        KithSuccessToast.show(context, 'Everything is up to date ✓');
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isSyncing = false;
-          _syncError = 'Could not complete sync. Check connection and retry.';
-        });
-        HapticHelper.error();
-      }
-    }
-  }
-
-  Future<void> _retryQuarantined() async {
-    final syncService = context.read<SyncService>();
-    final apiClient = context.read<ApiClient>();
-    await syncService.retryQuarantinedMutations(apiClient);
-    if (mounted) setState(() {});
-  }
-
   Future<void> _clearAllStuck() async {
     final syncService = context.read<SyncService>();
     if (syncService.quarantinedCount > 0) {
@@ -202,23 +126,12 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
             ),
             const SizedBox(height: AppSpacing.lg),
 
-            // Active Sync or Status Card
-            if (_isSyncing) ...[
-              SurfaceCard(
-                backgroundColor: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
-                padding: const EdgeInsets.all(AppSpacing.lg),
-                child: KithStageProgress(
-                  title: 'Syncing your Kith data…',
-                  stages: _stages,
-                  currentStageIndex: _activeStage,
-                ),
-              ),
-            ] else ...[
-              SurfaceCard(
-                backgroundColor: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
-                padding: const EdgeInsets.all(AppSpacing.lg),
-                child: Column(
-                  children: [
+            // Status Card (100% Autonomous Sync)
+            SurfaceCard(
+              backgroundColor: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              child: Column(
+                children: [
                     // Status Badge Icon
                     Container(
                       width: 56,
@@ -274,14 +187,6 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
                         ),
                       ],
                     ),
-                    if (_syncError != null) ...[
-                      const SizedBox(height: AppSpacing.sm),
-                      Text(
-                        _syncError!,
-                        style: const TextStyle(fontSize: 12, color: Colors.redAccent, fontWeight: FontWeight.w600),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -300,7 +205,7 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
                           Text(
                             quarantinedCount > 0
                                 ? '$quarantinedCount change${quarantinedCount > 1 ? "s" : ""} need review'
-                                : '$pendingCount change${pendingCount > 1 ? "s" : ""} could not sync',
+                                : '$pendingCount change${pendingCount > 1 ? "s" : ""} waiting for network',
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w700,
@@ -312,7 +217,7 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
                       const SizedBox(height: 6),
                       Text(
                         syncService.lastErrorMessage ??
-                            'Some offline changes encountered a server or membership issue and could not be synced.',
+                            'Offline changes are preserved safely and will auto-upload in the background.',
                         style: TextStyle(
                           fontSize: 12,
                           color: isDark ? Colors.white70 : const Color(0xFF881337),
@@ -323,18 +228,25 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
                           TextButton(
+                            onPressed: () async {
+                              await syncService.flushOutbox(
+                                force: true,
+                                retryQuarantined: true,
+                              );
+                              if (mounted) setState(() {});
+                            },
+                            child: const Text(
+                              'Retry Now',
+                              style: TextStyle(
+                                color: AppColors.emeraldPrimary,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          TextButton(
                             onPressed: _clearAllStuck,
                             child: const Text('Dismiss', style: TextStyle(color: Color(0xFFE11D48), fontSize: 13)),
-                          ),
-                          const SizedBox(width: 8),
-                          ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFFE11D48),
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                            ),
-                            onPressed: quarantinedCount > 0 ? _retryQuarantined : _performSync,
-                            child: const Text('Retry', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                           ),
                         ],
                       ),
@@ -342,17 +254,14 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
                   ),
                 ),
               ],
-            ],
 
             const SizedBox(height: AppSpacing.lg),
 
-            // Action Button
+            // Passive Close Button (zero manual sync trigger)
             AppButton(
-              text: _isSyncing ? 'Syncing…' : 'Sync now',
-              icon: Icons.sync_rounded,
-              isLoading: _isSyncing,
+              text: 'Done',
               isFullWidth: true,
-              onPressed: _isSyncing ? null : _performSync,
+              onPressed: () => Navigator.of(context).pop(),
             ),
           ],
         ),

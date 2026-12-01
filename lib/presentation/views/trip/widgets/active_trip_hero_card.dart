@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../../../../core/design_system/kith_motion.dart';
+import '../../../../core/design_system/kith_responsive.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/theme/app_radius.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/widgets/kith_components.dart';
@@ -40,7 +41,7 @@ class ActiveTripHeroCard extends StatelessWidget {
         context.push('/trip/${trip.id}');
       },
       padding: EdgeInsets.zero,
-      borderRadius: AppRadius.cardBorder,
+      borderRadius: BorderRadius.circular(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -49,8 +50,12 @@ class ActiveTripHeroCard extends StatelessWidget {
             themeIndex: trip.coverGradientIndex,
             borderRadius: 0,
             height: 96,
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-            child: Row(
+            padding: EdgeInsets.symmetric(
+              horizontal: context.isCompactPhone ? 12 : 18,
+              vertical: 14,
+            ),
+            child: KithSafeTextScale(
+              child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -92,7 +97,7 @@ class ActiveTripHeroCard extends StatelessWidget {
                               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
                               decoration: BoxDecoration(
                                 color: Colors.black.withValues(alpha: 0.4),
-                                borderRadius: AppRadius.pillBorder,
+                                borderRadius: BorderRadius.circular(20),
                                 border: Border.all(
                                   color: Colors.white.withValues(alpha: 0.2),
                                   width: 0.8,
@@ -132,7 +137,7 @@ class ActiveTripHeroCard extends StatelessWidget {
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                                 decoration: BoxDecoration(
                                   color: Colors.orange.withValues(alpha: 0.85),
-                                  borderRadius: AppRadius.insetBorder,
+                                  borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
                                   l10n.tripCardSyncing,
@@ -176,6 +181,7 @@ class ActiveTripHeroCard extends StatelessWidget {
                 ),
               ],
             ),
+            ),
           ),
 
           // 2. Card Content Body
@@ -189,9 +195,9 @@ class ActiveTripHeroCard extends StatelessWidget {
                   trip.name,
                   style: TextStyle(
                     fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.4,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                    color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -204,7 +210,7 @@ class ActiveTripHeroCard extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w400,
-                      color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
+                      color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -257,8 +263,8 @@ class ActiveTripHeroCard extends StatelessWidget {
                                   : l10n.tripCardPersonPlural(trip.members.length),
                               style: TextStyle(
                                 fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                                color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? AppColors.darkTextSecondary : const Color(0xFF475569),
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -270,17 +276,19 @@ class ActiveTripHeroCard extends StatelessWidget {
                     const SizedBox(width: 8),
 
                     // Expenses count & Total
-                    Text(
-                      totalExpensesCount > 0
-                          ? '$totalExpensesCount exp · ${CurrencyFormatter.formatPaise(totalExpensesPaise, currencyCode: trip.currencyCode)}'
-                          : l10n.tripCardNoExpenses,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
+                    Flexible(
+                      child: Text(
+                        totalExpensesCount > 0
+                            ? '$totalExpensesCount exp · ${CurrencyFormatter.formatPaise(totalExpensesPaise, currencyCode: trip.currencyCode)}'
+                            : l10n.tripCardNoExpenses,
+                        style: TextStyle(
+                          fontSize: context.isCompactPhone ? 12 : 13,
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      maxLines: 1,
                     ),
                   ],
                 ),
@@ -288,7 +296,7 @@ class ActiveTripHeroCard extends StatelessWidget {
                 const SizedBox(height: 16),
                 Divider(
                   height: 1,
-                  color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+                  color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFF1F5F9),
                 ),
                 const SizedBox(height: 14),
 
@@ -306,17 +314,16 @@ class ActiveTripHeroCard extends StatelessWidget {
                                 Icon(
                                   Icons.arrow_downward_rounded,
                                   size: 15,
-                                  color: isDark ? AppColors.positiveGreenDark : AppColors.airbnbSuccess,
+                                  color: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreenLight,
                                 ),
                                 const SizedBox(width: 4),
                                 Flexible(
-                                  child: Text(
+                                  child: AnimatedCurrencyText(
                                     l10n.tripCardGetBack(CurrencyFormatter.formatPaise(userNetPaise, currencyCode: trip.currencyCode)),
                                     style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w700,
-                                      fontFeatures: const [FontFeature.tabularFigures()],
-                                      color: isDark ? AppColors.positiveGreenDark : AppColors.airbnbSuccess,
+                                      color: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreenLight,
                                     ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -331,17 +338,16 @@ class ActiveTripHeroCard extends StatelessWidget {
                                     Icon(
                                       Icons.arrow_upward_rounded,
                                       size: 15,
-                                      color: isDark ? AppColors.negativeRedDark : AppColors.airbnbNegative,
+                                      color: isDark ? AppColors.negativeRedDark : AppColors.negativeRedLight,
                                     ),
                                     const SizedBox(width: 4),
                                     Flexible(
-                                      child: Text(
+                                      child: AnimatedCurrencyText(
                                         l10n.tripCardYouOwe(CurrencyFormatter.formatPaise(userNetPaise.abs(), currencyCode: trip.currencyCode)),
                                         style: TextStyle(
                                           fontSize: 13,
                                           fontWeight: FontWeight.w700,
-                                          fontFeatures: const [FontFeature.tabularFigures()],
-                                          color: isDark ? AppColors.negativeRedDark : AppColors.airbnbNegative,
+                                          color: isDark ? AppColors.negativeRedDark : AppColors.negativeRedLight,
                                         ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -355,7 +361,7 @@ class ActiveTripHeroCard extends StatelessWidget {
                                     Icon(
                                       Icons.check_circle_outline_rounded,
                                       size: 15,
-                                      color: isDark ? AppColors.darkTextMuted : AppColors.inkDim,
+                                      color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
                                     ),
                                     const SizedBox(width: 4),
                                     Flexible(
@@ -364,7 +370,7 @@ class ActiveTripHeroCard extends StatelessWidget {
                                         style: TextStyle(
                                           fontSize: 13,
                                           fontWeight: FontWeight.w500,
-                                          color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
+                                          color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
                                         ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -375,14 +381,14 @@ class ActiveTripHeroCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
 
-                    // Primary Button: Open Trip (Airbnb 8px button style)
+                    // Primary Button: Open Trip
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                       decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF161D24) : AppColors.surface1,
-                        borderRadius: AppRadius.buttonBorder,
+                        color: isDark ? const Color(0xFF161D24) : const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderStrong,
+                          color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0),
                           width: 1,
                         ),
                       ),
@@ -393,15 +399,15 @@ class ActiveTripHeroCard extends StatelessWidget {
                             l10n.tripCardOpenTrip,
                             style: TextStyle(
                               fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+                              fontWeight: FontWeight.w700,
+                              color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
                             ),
                           ),
                           const SizedBox(width: 4),
                           Icon(
                             Icons.arrow_forward_rounded,
                             size: 14,
-                            color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+                            color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
                           ),
                         ],
                       ),

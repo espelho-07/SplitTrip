@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../../../core/design_system/motion.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/network/api_exceptions.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -260,6 +261,7 @@ class _TripCompletionVerificationSheetState
   }
 
   Future<void> _executeCompletion({required bool forced}) async {
+    if (!mounted) return;
     final tripRepo = context.read<TripRepository>();
     final tripDetailVm = context.read<TripDetailViewModel>();
     final authVm = context.read<AuthViewModel>();
@@ -488,7 +490,13 @@ class _TripCompletionVerificationSheetState
                         if (_hasUnconfirmedMembers())
                           TextButton.icon(
                             icon: _isRequestingConsent
-                                ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2))
+                                ? const KithBouncingDotsLoader(
+                                    dotSize: 3.5,
+                                    spacing: 2.5,
+                                    dotColor: AppColors.rauschPrimary,
+                                    elevatedPill: false,
+                                    padding: EdgeInsets.zero,
+                                  )
                                 : const Icon(Icons.send_rounded, size: 14),
                             label: const Text('Ask All', style: TextStyle(fontSize: 12)),
                             onPressed: _isRequestingConsent ? null : _requestAllConsent,
@@ -736,7 +744,13 @@ class _TripCompletionVerificationSheetState
         child: const Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(width: 8, height: 8, child: CircularProgressIndicator(strokeWidth: 1.5, color: AppColors.amberAccent)),
+            KithBouncingDotsLoader(
+              dotSize: 3.5,
+              spacing: 2.5,
+              dotColor: AppColors.amberAccent,
+              elevatedPill: false,
+              padding: EdgeInsets.zero,
+            ),
             SizedBox(width: 4),
             Text('Pending', style: TextStyle(color: AppColors.amberAccent, fontSize: 11, fontWeight: FontWeight.w600)),
           ],

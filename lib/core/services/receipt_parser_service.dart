@@ -47,6 +47,9 @@ class _SpatialRow {
 /// Features spatial 2D row reconstruction, Indian GST & HSN/SAC code filtering,
 /// mathematical verification, and granular field-level confidence scoring.
 class ReceiptParserService {
+  /// Default automatic tax calculation is disabled across the app (`false` / `0`).
+  static const bool defaultTaxEnabled = false;
+
   final Uuid _uuid;
 
   ReceiptParserService({Uuid? uuid}) : _uuid = uuid ?? const Uuid();
@@ -57,6 +60,7 @@ class ReceiptParserService {
     List<OcrLine>? structuredLines,
     required String imagePath,
     String? tripCurrencyCode,
+    bool applyDefaultTax = defaultTaxEnabled,
   }) {
     final currency = tripCurrencyCode ?? 'INR';
 
@@ -109,7 +113,9 @@ class ReceiptParserService {
     final metadata = _extractMetadata(lines, currency: currency);
 
     // 3. Taxes, Discounts, Subtotal, Grand Total
-    var summary = _extractSummary(lines);
+    // When default tax is disabled (defaultTaxEnabled == false), do NOT auto-apply
+    // or inject GST/CGST/SGST/VAT tax items into the receipt summary.
+    var summary = _extractSummary(lines, includeTaxes: applyDefaultTax);
 
     // 4. Line Items (multi-pass with HSN/SAC filtering)
     final items = _extractItems(lines, summary: summary);
@@ -608,7 +614,10 @@ class ReceiptParserService {
   // SUMMARY EXTRACTION (TOTAL, SUBTOTAL, TAXES, DISCOUNTS)
   // ==========================================
 
-  ReceiptSummary _extractSummary(List<String> lines) {
+  ReceiptSummary _extractSummary(
+    List<String> lines, {
+    bool includeTaxes = defaultTaxEnabled,
+  }) {
     int? subtotalInPaise;
     int? discountInPaise;
     int? totalInPaise;
@@ -708,6 +717,13 @@ class ReceiptParserService {
       'points earned',
       'reward points',
       'available points',
+      'total qty',
+      'total quantity',
+      'no. of items',
+      'no of items',
+      'items count',
+      'item count',
+      'total items',
     ];
 
     // Scan bottom-up for totals, taxes, and adjustments
@@ -790,18 +806,21 @@ class ReceiptParserService {
       }
 
       // 7. Check Taxes with strict disambiguation between Taxable Base vs Tax Amount
-      _extractTaxFromLine(
-        line: line,
-        lower: lower,
-        isTaxableLine: isTaxableLine,
-        taxes: taxes,
-        cgstRegex: cgstRegex,
-        sgstRegex: sgstRegex,
-        igstRegex: igstRegex,
-        utgstRegex: utgstRegex,
-        vatRegex: vatRegex,
-        genericTaxRegex: genericTaxRegex,
-      );
+      // (Only populated when includeTaxes == true; disabled by default across the app).
+      if (includeTaxes) {
+        _extractTaxFromLine(
+          line: line,
+          lower: lower,
+          isTaxableLine: isTaxableLine,
+          taxes: taxes,
+          cgstRegex: cgstRegex,
+          sgstRegex: sgstRegex,
+          igstRegex: igstRegex,
+          utgstRegex: utgstRegex,
+          vatRegex: vatRegex,
+          genericTaxRegex: genericTaxRegex,
+        );
+      }
     }
 
     // 8. UPI screenshot amount fallback:
@@ -986,49 +1005,40 @@ class ReceiptParserService {
   // LINE ITEM EXTRACTION
   // ==========================================
 
+  static final RegExp _nonItemSummaryOrTaxRegex = RegExp(
+    r'\b(?:'
+    r'sub\s*total|subtotal|grand\s*total|net\s*amount|net\s*payable|amount\s*due|amount\s*payable|amount\s*paid|bill\s*amount|invoice\s*total|total\s*amount|total\s*payable|total|'
+    r'total\s*qty|total\s*quantity|qty|quantity|no\.?\s*of\s*items|items?\s*count|total\s*items|'
+    r'balance(?:\s*due)?|cash(?:\s*tendered)?|upi|change|card|tendered|'
+    r'tax|gst|cgst|sgst|igst|utgst|vat|cess|surcharge|service\s*charge|packing\s*charge|packaging\s*charge|delivery\s*charge|convenience\s*fee|platform\s*fee|round\s*off|roundoff|rnd\s*off|discount|disc|'
+    r'fssai|gstin|phone|tel|invoice|bill\s*no|date|time|table|steward|order\s*id|cashier|hsn|sac'
+    r')\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _bareQuantityOrNumberRegex = RegExp(
+    r'^(?:qty|nos|pc|pcs|no\.?|x)?\s*\d+(?:\.\d+)?$',
+    caseSensitive: false,
+  );
+
+  bool _isNonItemSummaryOrTaxLine(String line) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) return true;
+    return _nonItemSummaryOrTaxRegex.hasMatch(trimmed);
+  }
+
+  bool _isValidItemName(String name) {
+    final trimmed = name.trim();
+    if (trimmed.length < 2) return false;
+    if (!RegExp(r'[a-zA-Z]').hasMatch(trimmed)) return false;
+    if (_bareQuantityOrNumberRegex.hasMatch(trimmed)) return false;
+    if (_isNonItemSummaryOrTaxLine(trimmed)) return false;
+    return true;
+  }
+
   List<ReceiptItem> _extractItems(List<String> lines, {required ReceiptSummary summary}) {
     final items = <ReceiptItem>[];
     final consumedIndices = <int>{};
-
-    final summaryKeywords = [
-      'subtotal',
-      'sub total',
-      'total',
-      'cgst',
-      'sgst',
-      'igst',
-      'utgst',
-      'tax',
-      'vat',
-      'gst',
-      'discount',
-      'disc',
-      'round off',
-      'roundoff',
-      'rnd off',
-      'cash tendered',
-      'change',
-      'balance due',
-      'amount paid',
-      'card',
-      'upi',
-      'tip',
-      'delivery charge',
-      'service charge',
-      'packaging charge',
-      'fssai',
-      'gstin',
-      'phone',
-      'tel:',
-      'invoice',
-      'bill no',
-      'date:',
-      'time:',
-      'table',
-      'steward',
-      'order id',
-      'cashier',
-    ];
 
     // Pattern 1: Single line: Name [Qty] [Unit Price] [Line Total]
     // e.g. "Paneer Masala 2 x 150.00 300.00" or "Burger 1 120.00" or "Coffee 150.00"
@@ -1048,8 +1058,8 @@ class ReceiptParserService {
       final rawLine = lines[i];
       final lower = rawLine.toLowerCase().trim();
 
-      // Skip lines matching summary or metadata keywords
-      final isSummaryLine = summaryKeywords.any((k) => lower.startsWith(k) || lower.contains('$k:'));
+      // Skip lines matching summary, quantity, tax, surcharge, or metadata keywords
+      final isSummaryLine = _isNonItemSummaryOrTaxLine(rawLine);
       final isDateOrTime = RegExp(r'\b\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}\b').hasMatch(rawLine);
 
       if (isSummaryLine || isDateOrTime || lower.length < 3) {
@@ -1066,18 +1076,7 @@ class ReceiptParserService {
         final unitPriceStr = match.group(3);
         final totalStr = match.group(4);
 
-        if (nameCandidate == null || nameCandidate.isEmpty || nameCandidate.length < 2) {
-          continue;
-        }
-
-        // Avoid false positive where name is purely numeric or punctuation
-        if (!RegExp(r'[a-zA-Z]').hasMatch(nameCandidate)) {
-          continue;
-        }
-
-        // Avoid false positive where candidate starts with summary keyword
-        final nameLower = nameCandidate.toLowerCase();
-        if (summaryKeywords.any((k) => nameLower.startsWith(k))) {
+        if (nameCandidate == null || !_isValidItemName(nameCandidate)) {
           continue;
         }
 
@@ -1087,12 +1086,11 @@ class ReceiptParserService {
         }
 
         // Multi-line description prefix check:
-        // If previous line was pure text (not summary, not date/time, length >= 3)
+        // If previous line was pure text (not summary/tax/quantity, not date/time, length >= 3)
         // and hasn't been consumed yet, prepend it to nameCandidate.
         if (i > 0 && !consumedIndices.contains(i - 1)) {
           final prevLine = lines[i - 1].trim();
-          final prevLower = prevLine.toLowerCase();
-          final isPrevSummary = summaryKeywords.any((k) => prevLower.startsWith(k) || prevLower.contains('$k:'));
+          final isPrevSummary = _isNonItemSummaryOrTaxLine(prevLine);
           final isPrevPureText = RegExp(r'^[a-zA-Z\s\(\)&,-]{3,}$').hasMatch(prevLine);
 
           if (!isPrevSummary && isPrevPureText && nameCandidate.length < 15) {
@@ -1121,11 +1119,10 @@ class ReceiptParserService {
       } else if (i > 0 && !consumedIndices.contains(i - 1)) {
         // Multi-line item fallback: Check if previous line had a text name and current line has price/qty
         final prevLine = lines[i - 1].trim();
-        final prevLower = prevLine.toLowerCase();
-        final isPrevSummary = summaryKeywords.any((k) => prevLower.startsWith(k) || prevLower.contains('$k:'));
+        final isPrevSummary = _isNonItemSummaryOrTaxLine(prevLine);
         final isPrevPureText = RegExp(r'^[a-zA-Z\s\(\)&,-]{3,}$').hasMatch(prevLine);
 
-        if (!isPrevSummary && isPrevPureText) {
+        if (!isPrevSummary && isPrevPureText && _isValidItemName(prevLine)) {
           final priceMatch = priceOnlyRegex.firstMatch(cleanedLine);
           if (priceMatch != null) {
             final qtyStr = priceMatch.group(1);

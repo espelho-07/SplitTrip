@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/design_system/motion.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -1023,10 +1024,12 @@ class _VoiceReviewViewState extends State<VoiceReviewView> {
                       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
                     ),
                     child: _isSaving
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation<Color>(Colors.white)),
+                        ? const KithBouncingDotsLoader(
+                            dotSize: 5.0,
+                            spacing: 4.5,
+                            dotColor: Colors.white,
+                            elevatedPill: false,
+                            padding: EdgeInsets.zero,
                           )
                         : Text(
                             'Confirm & Save (${vm.count})',

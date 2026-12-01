@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../utils/haptic_feedback_helper.dart';
+import 'app_colors.dart';
 
 /// Centralized motion tokens, curves, and accessibility-aware helpers
 /// inspired by Airbnb's mobile interaction engineering principles.
@@ -144,7 +145,7 @@ class KithPulseGlow extends StatefulWidget {
     super.key,
     required this.child,
     this.isPulsing = true,
-    this.glowColor = const Color(0xFF0F766E),
+    this.glowColor = AppColors.rauschPrimary,
     this.minScale = 1.0,
     this.maxScale = 1.10,
     this.period = const Duration(milliseconds: 1400),

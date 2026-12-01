@@ -35,12 +35,12 @@ abstract final class GlassTokens {
 
   static const List<BoxShadow> lightElevatedShadow = [
     BoxShadow(
-      color: Color(0x14000000),
-      blurRadius: 18,
+      color: Color(0x0F000000),
+      blurRadius: 20,
       offset: Offset(0, 6),
     ),
     BoxShadow(
-      color: Color(0x0A000000),
+      color: Color(0x08000000),
       blurRadius: 4,
       offset: Offset(0, 1),
     ),

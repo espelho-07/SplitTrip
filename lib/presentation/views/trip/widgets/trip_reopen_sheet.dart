@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../../../core/design_system/motion.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -75,6 +76,7 @@ class _TripReopenSheetState extends State<TripReopenSheet> {
   }
 
   Future<void> _submitRequest() async {
+    if (!mounted) return;
     final tripRepo = context.read<TripRepository>();
     setState(() => _isSubmitting = true);
 
@@ -113,6 +115,7 @@ class _TripReopenSheetState extends State<TripReopenSheet> {
 
   Future<void> _reviewRequest(String action) async {
     if (widget.reviewRequest == null) return;
+    if (!mounted) return;
     final tripRepo = context.read<TripRepository>();
     setState(() => _isSubmitting = true);
 
@@ -248,7 +251,7 @@ class _TripReopenSheetState extends State<TripReopenSheet> {
                 ),
                 const SizedBox(height: AppSpacing.md),
                 if (_isSubmitting)
-                  const Center(child: CircularProgressIndicator())
+                  const Center(child: KithBouncingDotsLoader())
                 else
                   Row(
                     children: [
@@ -288,7 +291,7 @@ class _TripReopenSheetState extends State<TripReopenSheet> {
                     return ChoiceChip(
                       label: Text(entry.value),
                       selected: isSelected,
-                      selectedColor: AppColors.emeraldPrimary.withValues(alpha: 0.2),
+                      selectedColor: AppColors.rauschPrimary.withValues(alpha: 0.16),
                       onSelected: (selected) {
                         if (selected) setState(() => _selectedCategory = entry.key);
                       },
@@ -311,7 +314,7 @@ class _TripReopenSheetState extends State<TripReopenSheet> {
                 const SizedBox(height: AppSpacing.md),
 
                 if (_isSubmitting)
-                  const Center(child: CircularProgressIndicator())
+                  const Center(child: KithBouncingDotsLoader())
                 else
                   AppButton(
                     text: 'Send Reopening Request',

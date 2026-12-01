@@ -83,8 +83,12 @@ class AuthViewModel extends ChangeNotifier {
         _authState = AuthState.authenticated;
         _isLoading = false;
         notifyListeners();
-        // Fire non-blocking cloud session sync and authoritative active status validation
-        unawaited(userRepo.syncSession(localUser));
+        // Fire non-blocking canonical Kith ID backfill, cloud session sync, and active status validation.
+        if (!localUser.hasKithId) {
+          unawaited(_backfillCanonicalKithIdAndSync(localUser));
+        } else {
+          unawaited(userRepo.syncSession(localUser));
+        }
         unawaited(validateActiveSession());
         return;
       }
@@ -189,6 +193,17 @@ class AuthViewModel extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  Future<void> _backfillCanonicalKithIdAndSync(GuestUser expectedUser) async {
+    try {
+      final ensured = await userRepo.ensureCanonicalKithId();
+      if (_isDisposed || ensured == null) return;
+      if (_currentUser?.id == expectedUser.id && _currentUser?.kithId != ensured.kithId) {
+        _currentUser = ensured;
+        notifyListeners();
+      }
+    } catch (_) {}
   }
 
   /// Actively checks session status on app resume or periodic sync.
@@ -314,6 +329,21 @@ class AuthViewModel extends ChangeNotifier {
       }
     } catch (_) {
       // Non-blocking: session restoration failure is not fatal
+    }
+  }
+
+  /// Silently refreshes or restores a valid backend session before trip joins.
+  Future<GuestUser?> ensureValidSession() async {
+    try {
+      final user = await userRepo.ensureValidSession();
+      if (user != null) {
+        _currentUser = user;
+        _authState = AuthState.authenticated;
+        notifyListeners();
+      }
+      return user;
+    } catch (_) {
+      return null;
     }
   }
 

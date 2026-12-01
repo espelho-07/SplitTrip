@@ -5,7 +5,9 @@ import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
+import '../../../core/widgets/shimmer_skeleton.dart';
 import '../../../core/widgets/surface_card.dart';
+import '../../../core/widgets/tactile_pressable.dart';
 import '../../../domain/models/trip_preview.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/home_viewmodel.dart';
@@ -25,6 +27,13 @@ class _TripPreviewViewState extends State<TripPreviewView> {
   TripPreview? _preview;
   bool _isLoading = true;
   String? _error;
+  TextEditingController? _quickRecoverKeyController;
+
+  @override
+  void dispose() {
+    _quickRecoverKeyController?.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -63,8 +72,18 @@ class _TripPreviewViewState extends State<TripPreviewView> {
     final joinVm = context.read<JoinTripViewModel>();
     final l10n = context.l10n;
 
-    final user = authVm.currentUser;
-    if (user == null) return;
+    var user = authVm.currentUser;
+    if (user == null) {
+      user = await authVm.ensureValidSession();
+      if (!mounted) return;
+      if (user == null) {
+        await _showQuickRecoverSessionSheet(
+          claimMemberId: claimMemberId,
+          claimToken: claimToken,
+        );
+        return;
+      }
+    }
 
     final stageNotifier = ValueNotifier<int>(0);
     final stages = [
@@ -107,8 +126,9 @@ class _TripPreviewViewState extends State<TripPreviewView> {
     if (mounted) {
       Navigator.of(context, rootNavigator: true).pop();
       if (trip != null) {
+        final activeUser = authVm.currentUser ?? user;
         HapticHelper.success();
-        context.read<HomeViewModel>().loadTrips(user.id);
+        context.read<HomeViewModel>().loadTrips(activeUser.id);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.joinSuccessToast),
@@ -117,6 +137,11 @@ class _TripPreviewViewState extends State<TripPreviewView> {
           ),
         );
         context.go('/trip/${trip.id}');
+      } else if (joinVm.requiresReauth) {
+        await _showQuickRecoverSessionSheet(
+          claimMemberId: claimMemberId,
+          claimToken: claimToken,
+        );
       } else {
         HapticHelper.error();
         ScaffoldMessenger.of(context).showSnackBar(
@@ -130,27 +155,143 @@ class _TripPreviewViewState extends State<TripPreviewView> {
     }
   }
 
+  Future<void> _showQuickRecoverSessionSheet({
+    String? claimMemberId,
+    String? claimToken,
+  }) async {
+    final authVm = context.read<AuthViewModel>();
+    _quickRecoverKeyController?.dispose();
+    final keyController = TextEditingController();
+    _quickRecoverKeyController = keyController;
+    String? localError;
+    bool isSubmitting = false;
+
+    final recovered = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final isDark = Theme.of(ctx).brightness == Brightness.dark;
+          final bg = isDark ? AppColors.darkSurfaceCard : AppColors.lightSurfaceCard;
+          final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+          final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                  Text(
+                    'Quick Sign-In / Recover Kith ID',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Enter your Kith Recovery Key (KITH-XXXX-XXXX) to restore your session and finish joining.',
+                    style: TextStyle(fontSize: 13, color: textSecondary),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    key: const Key('quick_recover_key_field'),
+                    controller: keyController,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: InputDecoration(
+                      hintText: 'KITH-XXXX-XXXX',
+                      errorText: localError,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton(
+                    key: const Key('quick_recover_submit_button'),
+                    onPressed: isSubmitting
+                        ? null
+                        : () async {
+                            final rawKey = keyController.text.trim();
+                            if (rawKey.isEmpty) {
+                              setSheetState(() {
+                                localError = 'Please enter your recovery key.';
+                              });
+                              return;
+                            }
+                            setSheetState(() {
+                              isSubmitting = true;
+                              localError = null;
+                            });
+                            final user = await authVm.recoverSession(rawKey);
+                            if (!ctx.mounted) return;
+                            if (user != null) {
+                              Navigator.of(ctx).pop(true);
+                            } else {
+                              setSheetState(() {
+                                isSubmitting = false;
+                                localError = authVm.errorMessage ?? 'Could not recover session.';
+                              });
+                            }
+                          },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.emeraldPrimary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: Text(isSubmitting ? 'Restoring...' : 'Recover & Join Trip'),
+                  ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    if (recovered == true && mounted) {
+      await _executeJoin(
+        claimMemberId: claimMemberId,
+        claimToken: claimToken,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final l10n = context.l10n;
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+      backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
+        leadingWidth: 56,
+        leading: KithCircularBackButton(
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
           l10n.joinPreviewTitle,
-          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
         ),
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.emeraldLight))
+          ? const TripDetailSkeleton()
           : _error != null
               ? Center(
                   child: Column(

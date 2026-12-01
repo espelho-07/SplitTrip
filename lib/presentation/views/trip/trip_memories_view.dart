@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
+import '../../../core/widgets/shimmer_skeleton.dart';
+import '../../../core/widgets/tactile_pressable.dart';
 import '../../../data/repositories/expense_repository.dart';
 import '../../../data/repositories/trip_repository.dart';
 import '../../viewmodels/auth_viewmodel.dart';
@@ -31,14 +33,15 @@ class _TripMemoriesViewState extends State<TripMemoriesView> {
 
     if (trip == null) {
       return Scaffold(
-        backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
-        appBar: AppBar(leading: const BackButton()),
-        body: const Center(
-          child: CircularProgressIndicator(
-            strokeWidth: 2.5,
-            color: Color(0xFF14B8A6),
-          ),
+        backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
+        appBar: AppBar(
+          backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          leadingWidth: 56,
+          leading: KithCircularBackButton(onPressed: () => Navigator.pop(context)),
         ),
+        body: const TripDetailSkeleton(),
       );
     }
 

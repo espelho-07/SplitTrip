@@ -9,50 +9,47 @@ class AppTheme {
   AppTheme._();
 
   static ThemeData get lightTheme {
-    final baseTextTheme = GoogleFonts.interTextTheme(ThemeData.light().textTheme);
+    final baseTextTheme = GoogleFonts.plusJakartaSansTextTheme(ThemeData.light().textTheme);
     
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      primaryColor: AppColors.rauschPrimary,
-      scaffoldBackgroundColor: AppColors.canvas,
+      primaryColor: AppColors.emeraldPrimary,
+      scaffoldBackgroundColor: AppColors.lightBackground,
       colorScheme: const ColorScheme.light(
-        primary: AppColors.rauschPrimary,
+        primary: AppColors.emeraldPrimary,
         primaryContainer: AppColors.emeraldContainer,
-        secondary: AppColors.babuTeal,
-        surface: AppColors.canvas,
-        error: AppColors.airbnbNegative,
+        secondary: AppColors.indigoAccent,
+        surface: AppColors.lightSurfaceCard,
+        error: AppColors.negativeRedLight,
         onPrimary: Colors.white,
         onSecondary: Colors.white,
-        onSurface: AppColors.inkPrimary,
+        onSurface: AppColors.lightTextPrimary,
         onError: Colors.white,
       ),
       textTheme: baseTextTheme.copyWith(
         displayLarge: baseTextTheme.displayLarge?.copyWith(
-          color: AppColors.inkPrimary,
+          color: AppColors.lightTextPrimary,
           fontWeight: FontWeight.w700,
           letterSpacing: -1.0,
         ),
         titleLarge: baseTextTheme.titleLarge?.copyWith(
-          color: AppColors.inkPrimary,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.4,
+          color: AppColors.lightTextPrimary,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.5,
         ),
         titleMedium: baseTextTheme.titleMedium?.copyWith(
-          color: AppColors.inkPrimary,
+          color: AppColors.lightTextPrimary,
           fontWeight: FontWeight.w600,
-          letterSpacing: -0.2,
         ),
         bodyLarge: baseTextTheme.bodyLarge?.copyWith(
-          color: AppColors.inkPrimary,
-          height: 1.5,
+          color: AppColors.lightTextPrimary,
         ),
         bodyMedium: baseTextTheme.bodyMedium?.copyWith(
-          color: AppColors.inkSoft,
-          height: 1.5,
+          color: AppColors.lightTextSecondary,
         ),
         bodySmall: baseTextTheme.bodySmall?.copyWith(
-          color: AppColors.inkMuted,
+          color: AppColors.lightTextMuted,
         ),
       ),
       appBarTheme: const AppBarTheme(
@@ -60,63 +57,63 @@ class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         systemOverlayStyle: SystemUiOverlayStyle.dark,
-        iconTheme: IconThemeData(color: AppColors.inkPrimary),
+        iconTheme: IconThemeData(color: AppColors.lightTextPrimary),
         titleTextStyle: TextStyle(
-          color: AppColors.inkPrimary,
+          color: AppColors.lightTextPrimary,
           fontSize: 18,
           fontWeight: FontWeight.w600,
-          letterSpacing: -0.2,
+          letterSpacing: -0.3,
         ),
       ),
       cardTheme: CardThemeData(
-        color: AppColors.canvas,
+        color: AppColors.lightSurfaceCard,
         elevation: 0,
         shape: const RoundedRectangleBorder(
-          borderRadius: AppRadius.cardBorder,
-          side: BorderSide(color: AppColors.borderSubtle, width: 1),
+          borderRadius: AppRadius.lgBorder,
+          side: BorderSide(color: AppColors.lightBorderSubtle, width: 1),
         ),
         margin: EdgeInsets.zero,
       ),
       bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: AppColors.canvas,
+        backgroundColor: AppColors.lightSurfaceCard,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: AppRadius.topSheetBorder,
         ),
         showDragHandle: true,
-        dragHandleColor: AppColors.borderStrong,
+        dragHandleColor: AppColors.lightBorderStrong,
       ),
       dialogTheme: const DialogThemeData(
-        backgroundColor: AppColors.canvas,
+        backgroundColor: AppColors.lightSurfaceCard,
         shape: RoundedRectangleBorder(
-          borderRadius: AppRadius.cardBorder,
+          borderRadius: AppRadius.xlBorder,
         ),
         elevation: 8,
       ),
       inputDecorationTheme: const InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.surface1,
+        fillColor: AppColors.lightSurfaceSubtle,
         border: OutlineInputBorder(
-          borderRadius: AppRadius.buttonBorder,
-          borderSide: BorderSide(color: AppColors.borderSubtle, width: 1),
+          borderRadius: AppRadius.mdBorder,
+          borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: AppRadius.buttonBorder,
-          borderSide: BorderSide(color: AppColors.borderSubtle, width: 1),
+          borderRadius: AppRadius.mdBorder,
+          borderSide: BorderSide(color: AppColors.lightBorderSubtle, width: 1),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: AppRadius.buttonBorder,
-          borderSide: BorderSide(color: AppColors.inkPrimary, width: 1.5),
+          borderRadius: AppRadius.mdBorder,
+          borderSide: BorderSide(color: AppColors.emeraldPrimary, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: AppRadius.buttonBorder,
-          borderSide: BorderSide(color: AppColors.airbnbNegative, width: 1),
+          borderRadius: AppRadius.mdBorder,
+          borderSide: BorderSide(color: AppColors.negativeRedLight, width: 1),
         ),
         contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        hintStyle: TextStyle(color: AppColors.inkMuted, fontSize: 14),
+        hintStyle: TextStyle(color: AppColors.lightTextMuted, fontSize: 14),
       ),
       dividerTheme: const DividerThemeData(
-        color: AppColors.borderSubtle,
+        color: AppColors.lightBorderSubtle,
         thickness: 1,
         space: 1,
       ),
@@ -141,17 +138,17 @@ class AppTheme {
   }
 
   static ThemeData get darkTheme {
-    final baseTextTheme = GoogleFonts.interTextTheme(ThemeData.dark().textTheme);
+    final baseTextTheme = GoogleFonts.plusJakartaSansTextTheme(ThemeData.dark().textTheme);
 
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      primaryColor: AppColors.rauschPrimary,
+      primaryColor: AppColors.emeraldLight,
       scaffoldBackgroundColor: AppColors.darkBackground,
       colorScheme: const ColorScheme.dark(
-        primary: AppColors.rauschPrimary,
+        primary: AppColors.emeraldLight,
         primaryContainer: AppColors.emeraldDark,
-        secondary: AppColors.babuTeal,
+        secondary: AppColors.indigoAccent,
         surface: AppColors.darkSurfaceCard,
         surfaceContainerHighest: AppColors.darkSurfaceElevated,
         error: AppColors.negativeRedDark,
@@ -163,26 +160,23 @@ class AppTheme {
       textTheme: baseTextTheme.copyWith(
         displayLarge: baseTextTheme.displayLarge?.copyWith(
           color: AppColors.darkTextPrimary,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w800,
           letterSpacing: -1.0,
         ),
         titleLarge: baseTextTheme.titleLarge?.copyWith(
           color: AppColors.darkTextPrimary,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.4,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.5,
         ),
         titleMedium: baseTextTheme.titleMedium?.copyWith(
           color: AppColors.darkTextPrimary,
           fontWeight: FontWeight.w600,
-          letterSpacing: -0.2,
         ),
         bodyLarge: baseTextTheme.bodyLarge?.copyWith(
           color: AppColors.darkTextPrimary,
-          height: 1.5,
         ),
         bodyMedium: baseTextTheme.bodyMedium?.copyWith(
           color: AppColors.darkTextSecondary,
-          height: 1.5,
         ),
         bodySmall: baseTextTheme.bodySmall?.copyWith(
           color: AppColors.darkTextMuted,
@@ -198,14 +192,14 @@ class AppTheme {
           color: AppColors.darkTextPrimary,
           fontSize: 18,
           fontWeight: FontWeight.w600,
-          letterSpacing: -0.2,
+          letterSpacing: -0.3,
         ),
       ),
       cardTheme: const CardThemeData(
         color: AppColors.darkSurfaceCard,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: AppRadius.cardBorder,
+          borderRadius: AppRadius.lgBorder,
           side: BorderSide(color: AppColors.darkBorderSubtle, width: 1),
         ),
         margin: EdgeInsets.zero,
@@ -222,7 +216,7 @@ class AppTheme {
       dialogTheme: const DialogThemeData(
         backgroundColor: AppColors.darkSurfaceElevated,
         shape: RoundedRectangleBorder(
-          borderRadius: AppRadius.cardBorder,
+          borderRadius: AppRadius.xlBorder,
         ),
         elevation: 16,
       ),
@@ -230,19 +224,19 @@ class AppTheme {
         filled: true,
         fillColor: AppColors.darkSurfaceSubtle,
         border: OutlineInputBorder(
-          borderRadius: AppRadius.buttonBorder,
-          borderSide: BorderSide(color: AppColors.darkBorderSubtle, width: 1),
+          borderRadius: AppRadius.mdBorder,
+          borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: AppRadius.buttonBorder,
+          borderRadius: AppRadius.mdBorder,
           borderSide: BorderSide(color: AppColors.darkBorderSubtle, width: 1),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: AppRadius.buttonBorder,
-          borderSide: BorderSide(color: AppColors.rauschPrimary, width: 1.5),
+          borderRadius: AppRadius.mdBorder,
+          borderSide: BorderSide(color: AppColors.emeraldLight, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: AppRadius.buttonBorder,
+          borderRadius: AppRadius.mdBorder,
           borderSide: BorderSide(color: AppColors.negativeRedDark, width: 1),
         ),
         contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),

@@ -3,24 +3,24 @@ import 'package:flutter/material.dart';
 /// Semantic colors and optical glass tokens for the Liquid Glass Design System.
 /// Preserves existing brand identity (Deep Teal-Emerald) while adding layered optical depth.
 abstract final class GlassColors {
-  // --- Brand Colors ---
-  static const Color brandPrimary = Color(0xFF0F766E); // Deep Teal-Emerald
-  static const Color brandLight = Color(0xFF14B8A6);   // Luminous Mint
-  static const Color brandDark = Color(0xFF0D534D);    // Deep Forest
+  // --- Brand Colors (Classic Kith Teal-Emerald + Deep Slate Ink) ---
+  static const Color brandPrimary = Color(0xFF0D9488);
+  static const Color brandLight = Color(0xFF14B8A6);
+  static const Color brandDark = Color(0xFF0F766E);
   static const Color brandContainer = Color(0xFFCCFBF1);
-  static const Color brandGlow = Color(0x3314B8A6);
-  static const Color brandGlowStrong = Color(0x6614B8A6);
+  static const Color brandGlow = Color(0x280D9488);
+  static const Color brandGlowStrong = Color(0x4D0D9488);
 
   // --- Semantic Accents ---
   static const Color accentIndigo = Color(0xFF6366F1);
-  static const Color accentTeal = Color(0xFF14B8A6);
+  static const Color accentTeal = Color(0xFF0D9488);
   static const Color accentAmber = Color(0xFFF59E0B);
-  static const Color accentRose = Color(0xFFF43F5E);
+  static const Color accentRose = Color(0xFFDC2626);
   static const Color accentViolet = Color(0xFF8B5CF6);
   static const Color accentIce = Color(0xFF38BDF8);
 
   // --- Financial Directional Semantics ---
-  static const Color positiveGreenLight = Color(0xFF059669);
+  static const Color positiveGreenLight = Color(0xFF16A34A);
   static const Color positiveGreenDark = Color(0xFF34D399);
   static const Color negativeRedLight = Color(0xFFDC2626);
   static const Color negativeRedDark = Color(0xFFF87171);
@@ -34,9 +34,9 @@ abstract final class GlassColors {
   static const Color darkSurfaceSubtle = Color(0xFF161D24); // Tactile Inner Container
   static const Color darkSurfaceElevated = Color(0xFF1E2630);// Elevated Modals & Sheets
 
-  static const Color lightCanvas = Color(0xFFF7F7F5);       // Crisp Off-White Foundation
+  static const Color lightCanvas = Color(0xFFF8FAFC);       // Cool Pearl White
   static const Color lightSurfaceCard = Color(0xFFFFFFFF);  // Pure White Card
-  static const Color lightSurfaceSubtle = Color(0xFFEFEFEA);// Soft Inner Container
+  static const Color lightSurfaceSubtle = Color(0xFFF1F5F9);// Soft Slate Mist
   static const Color lightSurfaceElevated = Color(0xFFFFFFFF);
 
   // --- Liquid Glass Surface Tints ---
@@ -85,7 +85,7 @@ abstract final class GlassColors {
   static const Color darkTextSecondary = Color(0xFF9EADC0);
   static const Color darkTextMuted = Color(0xFF6C7F93);
 
-  static const Color lightTextPrimary = Color(0xFF0F172A);
-  static const Color lightTextSecondary = Color(0xFF475569);
-  static const Color lightTextMuted = Color(0xFF94A3B8);
+  static const Color lightTextPrimary = Color(0xFF222222);
+  static const Color lightTextSecondary = Color(0xFF6A6A6A);
+  static const Color lightTextMuted = Color(0xFF6A6A6A);
 }

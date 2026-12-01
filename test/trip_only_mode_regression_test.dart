@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kith_app/core/config/app_config.dart';
 import 'package:kith_app/core/localization/app_localizations.dart';
 import 'package:kith_app/core/network/api_client.dart';
 import 'package:kith_app/core/services/kith_widget_service.dart';
@@ -20,8 +21,10 @@ import 'package:kith_app/presentation/router/app_router.dart';
 import 'package:kith_app/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:kith_app/presentation/viewmodels/currency_viewmodel.dart';
 import 'package:kith_app/presentation/viewmodels/home_viewmodel.dart';
+import 'package:kith_app/presentation/viewmodels/locale_viewmodel.dart';
 import 'package:kith_app/presentation/viewmodels/theme_viewmodel.dart';
 import 'package:kith_app/presentation/views/home/home_view.dart';
+import 'package:kith_app/presentation/views/settings/master_settings_view.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -79,12 +82,18 @@ void main() {
       await authVm.initSession();
     });
 
-    test('1. KithAppMode and AppExperienceMode are strictly locked to Trip Mode', () async {
-      // fromKey always resolves to trip
+    test('1. KithAppMode and AppExperienceMode are strictly locked to Trip Mode in Main flavor', () async {
+      AppConfig.setFlavor(AppFlavor.main);
+      addTearDown(AppConfig.resetFlavorForTesting);
+      expect(AppConfig.enableIpoModule, isFalse);
+
+      // fromKey always resolves to trip / tripsOnly under AppFlavor.main
       expect(KithAppMode.fromKey('personal'), equals(KithAppMode.trip));
       expect(KithAppMode.fromKey('finance'), equals(KithAppMode.trip));
       expect(KithAppMode.fromKey('all'), equals(KithAppMode.trip));
       expect(KithAppMode.fromKey('trip'), equals(KithAppMode.trip));
+      expect(AppExperienceMode.fromKey('all'), equals(AppExperienceMode.tripsOnly));
+      expect(AppExperienceMode.fromKey('trips_ipo'), equals(AppExperienceMode.tripsOnly));
 
       // AuthViewModel enforces trip mode permanently
       expect(authVm.primaryAppMode, equals(KithAppMode.trip));
@@ -124,9 +133,16 @@ void main() {
       for (final link in safeLinks) {
         expect(() => AppRouter.handleDeepLink(link), returnsNormally);
       }
+
+      AppConfig.setFlavor(AppFlavor.main);
+      addTearDown(AppConfig.resetFlavorForTesting);
+      expect(AppRouter.parseDeepLinkToRoute('/ipo'), equals('/home'));
+      expect(AppRouter.parseDeepLinkToRoute('/ipo/123'), equals('/home'));
+      expect(AppRouter.parseDeepLinkToRoute('kith://ipos'), equals('/home'));
+      expect(AppRouter.parseDeepLinkToRoute('kith://ipo/zomato'), equals('/home'));
     });
 
-    testWidgets('4. HomeView renders strictly 3 navigation destinations (Home, Trips, Profile)',
+    testWidgets('4. HomeView renders strictly 3 navigation destinations (Trips, Balances, Profile)',
         (tester) async {
       await tester.pumpWidget(
         MultiProvider(
@@ -159,14 +175,53 @@ void main() {
       await tester.pumpAndSettle();
 
       // Exactly 3 tabs exist in SplitTrip
-      expect(find.text('Home'), findsOneWidget);
       expect(find.text('Trips'), findsOneWidget);
+      expect(find.text('Balances'), findsOneWidget);
       expect(find.text('Profile'), findsOneWidget);
 
-      // Financial Mode and IPO tabs are completely absent
+      // Legacy and unrelated tabs are completely absent
+      expect(find.text('Home'), findsNothing);
       expect(find.text('Expenses'), findsNothing);
       expect(find.text('IPO'), findsNothing);
       expect(find.text('Budgets'), findsNothing);
+    });
+
+    testWidgets('5. MasterSettingsView hides IPO/Finances migration tiles in AppFlavor.main',
+        (tester) async {
+      AppConfig.setFlavor(AppFlavor.main);
+      addTearDown(AppConfig.resetFlavorForTesting);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<LocalStorageService>.value(value: storage),
+            ChangeNotifierProvider<SecurityLockService>.value(value: securityService),
+            ChangeNotifierProvider<AuthViewModel>.value(value: authVm),
+            ChangeNotifierProvider<HomeViewModel>.value(value: homeVm),
+            ChangeNotifierProvider(create: (_) => CurrencyViewModel(storage: storage)),
+            ChangeNotifierProvider(create: (_) => LocaleViewModel(storage: storage)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: const MasterSettingsView(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Export Data'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Export Data for Finances App'), findsNothing);
+      expect(find.textContaining('IPO'), findsNothing);
     });
   });
 }

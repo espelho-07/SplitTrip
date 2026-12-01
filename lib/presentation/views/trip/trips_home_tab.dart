@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../../core/design_system/kith_motion.dart';
+import '../../../core/design_system/kith_responsive.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/kith_components.dart';
-import '../../../core/widgets/shimmer_skeleton.dart';
 import '../../../data/services/sync_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/home_viewmodel.dart';
@@ -93,125 +94,182 @@ class _TripsHomeTabState extends State<TripsHomeTab> {
           await homeVm.refresh(user.id);
         }
       },
-      child: homeVm.isLoading && allTrips.isEmpty
-          ? _buildLoadingSkeleton(isDark)
-          : ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-              children: [
-                // 1. Top Bar: [ Trips ]     [ + Create ] [ Join ]
-                _buildTopBar(context, isDark, l10n),
+      child: AnimatedSwitcher(
+        duration: KithMotionDurations.listItemReveal,
+        switchInCurve: kithEaseOut,
+        child: homeVm.isLoading && allTrips.isEmpty
+            ? KeyedSubtree(
+                key: const ValueKey('trips-skeleton'),
+                child: _buildLoadingSkeleton(isDark),
+              )
+            : KeyedSubtree(
+                key: const ValueKey('trips-content'),
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: context.kithHorizontalPadding,
+                    vertical: 12.0,
+                  ),
+                  children: [
+                    // 1. Top Bar: [ Trips ]     [ + Create ] [ Join ]
+                    _buildTopBar(context, isDark, l10n),
 
-                const SizedBox(height: 24),
+                    const SizedBox(height: 24),
 
-                // 2. Section 1: CURRENT TRIP
-                _buildSectionHeader(
-                  title: l10n.tripsTabCurrentTrip.toUpperCase(),
-                  count: activeTrips.isNotEmpty ? activeTrips.length : null,
-                  isDark: isDark,
+                    // 2. Section 1: CURRENT TRIP
+                    _buildSectionHeader(
+                      title: l10n.tripsTabCurrentTrip.toUpperCase(),
+                      count: activeTrips.isNotEmpty ? activeTrips.length : null,
+                      isDark: isDark,
+                    ),
+                    const SizedBox(height: 12),
+
+                    if (activeTrips.isNotEmpty)
+                      ...activeTrips.asMap().entries.map((entry) {
+                        final idx = entry.key;
+                        final trip = entry.value;
+                        final balance = homeVm.tripBalances[trip.id];
+                        final hasPending = syncService?.hasPendingMutationsForTrip(trip.id) ?? false;
+                        return KithStaggeredItem(
+                          index: idx,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 16.0),
+                            child: ActiveTripHeroCard(
+                              trip: trip,
+                              balance: balance,
+                              totalExpensesCount: tripExpenseCounts[trip.id] ?? 0,
+                              totalExpensesPaise: tripTotalsPaise[trip.id] ?? 0,
+                              hasPendingSync: hasPending,
+                            ),
+                          ),
+                        );
+                      })
+                    else
+                      _buildNoActiveTripCard(context, isDark, l10n),
+
+                    const SizedBox(height: 28),
+
+                    // 3. Section 2: ALL TRIPS
+                    _buildAllTripsHeader(context, isDark, completedTrips.length, l10n),
+
+                    if (_isSearchOpen) ...[
+                      const SizedBox(height: 12),
+                      _buildSearchBar(isDark, l10n),
+                    ],
+
+                    const SizedBox(height: 14),
+
+                    // Historical List or 2-Column Tablet Grid or Filter Empty State
+                    if (displayedCompletedTrips.isNotEmpty)
+                      if (context.isTabletOrFoldable)
+                        GridView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            crossAxisSpacing: 12,
+                            mainAxisSpacing: 12,
+                            mainAxisExtent: 118,
+                          ),
+                          itemCount: displayedCompletedTrips.length,
+                          itemBuilder: (context, index) {
+                            final trip = displayedCompletedTrips[index];
+                            return KithStaggeredItem(
+                              index: activeTrips.length + index,
+                              child: HistoricalTripCard(
+                                trip: trip,
+                                totalExpensesPaise: tripTotalsPaise[trip.id] ?? 0,
+                                totalExpensesCount: tripExpenseCounts[trip.id] ?? 0,
+                              ),
+                            );
+                          },
+                        )
+                      else
+                        ...displayedCompletedTrips.asMap().entries.map((entry) {
+                          final idx = activeTrips.length + entry.key;
+                          final trip = entry.value;
+                          return KithStaggeredItem(
+                            index: idx,
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 12.0),
+                              child: HistoricalTripCard(
+                                trip: trip,
+                                totalExpensesPaise: tripTotalsPaise[trip.id] ?? 0,
+                                totalExpensesCount: tripExpenseCounts[trip.id] ?? 0,
+                              ),
+                            ),
+                          );
+                        })
+                    else if (completedTrips.isNotEmpty && _filterCriteria.isFiltered)
+                      _buildFilteredEmptyState(isDark, l10n)
+                    else
+                      _buildEmptyHistoryState(isDark, l10n),
+
+                    const SizedBox(height: 90),
+                  ],
                 ),
-                const SizedBox(height: 12),
-
-                if (activeTrips.isNotEmpty)
-                  ...activeTrips.map((trip) {
-                    final balance = homeVm.tripBalances[trip.id];
-                    final hasPending = syncService?.hasPendingMutationsForTrip(trip.id) ?? false;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 16.0),
-                      child: ActiveTripHeroCard(
-                        trip: trip,
-                        balance: balance,
-                        totalExpensesCount: tripExpenseCounts[trip.id] ?? 0,
-                        totalExpensesPaise: tripTotalsPaise[trip.id] ?? 0,
-                        hasPendingSync: hasPending,
-                      ),
-                    );
-                  })
-                else
-                  _buildNoActiveTripCard(context, isDark, l10n),
-
-                const SizedBox(height: 28),
-
-                // 3. Section 2: ALL TRIPS
-                _buildAllTripsHeader(context, isDark, completedTrips.length, l10n),
-
-                if (_isSearchOpen) ...[
-                  const SizedBox(height: 12),
-                  _buildSearchBar(isDark, l10n),
-                ],
-
-                const SizedBox(height: 14),
-
-                // Historical List or Filter Empty State
-                if (displayedCompletedTrips.isNotEmpty)
-                  ...displayedCompletedTrips.map((trip) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 12.0),
-                      child: HistoricalTripCard(
-                        trip: trip,
-                        totalExpensesPaise: tripTotalsPaise[trip.id] ?? 0,
-                        totalExpensesCount: tripExpenseCounts[trip.id] ?? 0,
-                      ),
-                    );
-                  })
-                else if (completedTrips.isNotEmpty && _filterCriteria.isFiltered)
-                  _buildFilteredEmptyState(isDark, l10n)
-                else
-                  _buildEmptyHistoryState(isDark, l10n),
-
-                const SizedBox(height: 90),
-              ],
-            ),
+              ),
+      ),
     );
   }
 
   /// 1. Top Bar with title and quick Create/Join actions
   Widget _buildTopBar(BuildContext context, bool isDark, AppLocalizations l10n) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(
-          child: Text(
-            l10n.tripsTitle,
-            style: TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.8,
-              color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+    final isCompact = context.isCompactPhone;
+    return KithSafeTextScale(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: Text(
+              l10n.tripsTitle,
+              style: TextStyle(
+                fontSize: isCompact ? 20 : 28,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.8,
+                color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
           ),
-        ),
-        const SizedBox(width: 8),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            KithButton(
-              label: l10n.navJoin,
-              icon: Icons.person_add_alt_1_outlined,
-              variant: KithButtonVariant.secondary,
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              onPressed: () {
-                context.push('/join-trip');
-              },
+          const SizedBox(width: 6),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  KithButton(
+                    label: l10n.navJoin,
+                    icon: Icons.person_add_alt_1_outlined,
+                    variant: KithButtonVariant.secondary,
+                    height: 36,
+                    padding: EdgeInsets.symmetric(horizontal: isCompact ? 9 : 12),
+                    onPressed: () {
+                      context.push('/join-trip');
+                    },
+                  ),
+                  SizedBox(width: isCompact ? 6 : 8),
+                  KithButton(
+                    label: l10n.tripsCreate,
+                    icon: Icons.add_rounded,
+                    variant: KithButtonVariant.primary,
+                    height: 36,
+                    padding: EdgeInsets.symmetric(horizontal: isCompact ? 10 : 14),
+                    onPressed: () {
+                      context.push('/create-trip');
+                    },
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(width: 8),
-            KithButton(
-              label: l10n.tripsCreate,
-              icon: Icons.add_rounded,
-              variant: KithButtonVariant.primary,
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              onPressed: () {
-                context.push('/create-trip');
-              },
-            ),
-          ],
-        ),
-      ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -435,31 +493,51 @@ class _TripsHomeTabState extends State<TripsHomeTab> {
     );
   }
 
-  /// Airbnb-grade Search Pill
+  /// Search Textfield
   Widget _buildSearchBar(bool isDark, AppLocalizations l10n) {
-    return KithSearchBar(
-      controller: _searchController,
-      autoFocus: true,
-      isInteractive: true,
-      title: l10n.tripsTabSearchHint,
-      subtitle: 'Filter by trip name, destination, or notes',
-      hasActiveFilters: _filterCriteria.isFiltered,
-      onChanged: (val) {
-        setState(() => _searchQuery = val);
-      },
-      onClear: () {
-        _searchController.clear();
-        setState(() => _searchQuery = '');
-      },
-      onFilterTap: () {
-        TripFilterSheet.show(
-          context,
-          initialCriteria: _filterCriteria,
-          onApply: (criteria) {
-            setState(() => _filterCriteria = criteria);
-          },
-        );
-      },
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F1418) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFCBD5E1),
+          width: 1,
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: TextField(
+        controller: _searchController,
+        autofocus: true,
+        style: TextStyle(
+          fontSize: 14,
+          color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+        ),
+        decoration: KithInputDecoration.borderless(
+          icon: Icon(
+            Icons.search_rounded,
+            size: 18,
+            color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
+          ),
+          hintText: l10n.tripsTabSearchHint,
+          hintStyle: TextStyle(
+            fontSize: 13,
+            color: isDark ? AppColors.darkTextMuted : const Color(0xFF94A3B8),
+          ),
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          suffixIcon: _searchQuery.isNotEmpty
+              ? GestureDetector(
+                  onTap: () {
+                    _searchController.clear();
+                    setState(() => _searchQuery = '');
+                  },
+                  child: const Icon(Icons.clear_rounded, size: 16),
+                )
+              : null,
+        ),
+        onChanged: (val) {
+          setState(() => _searchQuery = val);
+        },
+      ),
     );
   }
 
@@ -558,29 +636,29 @@ class _TripsHomeTabState extends State<TripsHomeTab> {
     return ListView(
       physics: const NeverScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-      children: [
-        ShimmerSkeleton(
+      children: const [
+        KithSkeletonLoader(
           width: double.infinity,
           height: 180,
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.all(Radius.circular(24)),
         ),
-        const SizedBox(height: 28),
-        ShimmerSkeleton(
+        SizedBox(height: 28),
+        KithSkeletonLoader(
           width: 140,
           height: 20,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.all(Radius.circular(6)),
         ),
-        const SizedBox(height: 16),
-        ShimmerSkeleton(
+        SizedBox(height: 16),
+        KithSkeletonLoader(
           width: double.infinity,
           height: 80,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.all(Radius.circular(20)),
         ),
-        const SizedBox(height: 12),
-        ShimmerSkeleton(
+        SizedBox(height: 12),
+        KithSkeletonLoader(
           width: double.infinity,
           height: 80,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.all(Radius.circular(20)),
         ),
       ],
     );

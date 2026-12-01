@@ -3,12 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../../core/config/app_config.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/services/platform_migration_channel.dart';
 import '../../../core/services/security_lock_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
+import '../../../core/widgets/beta_badge.dart';
+import '../../../core/widgets/tactile_pressable.dart';
 import '../../../data/services/finance_export_bridge_service.dart';
 import '../../../data/services/local_storage_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
@@ -425,7 +428,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
                           ),
                         ),
                         const Text(
-                          'kith_finance_bridge_v1 (SHA-256 Verified)',
+                          'Verified Personal Finance Export',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
@@ -488,7 +491,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
                   ),
                   child: const Icon(Icons.folder_shared_rounded, color: AppColors.emeraldPrimary, size: 20),
                 ),
-                title: const Text('Save via Device Storage (SAF)', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: const Text('Save to Device Files', style: TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: const Text('Save to Downloads or Documents so Finances can open it directly'),
                 trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: AppColors.emeraldPrimary),
                 onTap: () async {
@@ -505,7 +508,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
                       if (!mounted) return;
                       messenger.showSnackBar(
                         const SnackBar(
-                          content: Text('Archive saved via Storage Access Framework! Open Finances and select Browse File ✓'),
+                          content: Text('Backup saved to device storage. Open Finances and select Browse File ✓'),
                           behavior: SnackBarBehavior.floating,
                         ),
                       );
@@ -513,7 +516,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
                   } catch (e) {
                     if (!mounted) return;
                     messenger.showSnackBar(
-                      SnackBar(content: Text('SAF Save Error: $e'), backgroundColor: Colors.redAccent),
+                      SnackBar(content: Text('Could not save file: $e'), backgroundColor: Colors.redAccent),
                     );
                   }
                 },
@@ -763,7 +766,7 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
               Text('Version 2.2.0 (Build 42)', style: TextStyle(fontSize: 13, color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B))),
               const SizedBox(height: 16),
               Text(
-                'High-performance, local-first group travel & expense sharing engine with real-time offline sync, exact paise arithmetic, and min-cash-flow debt simplification.',
+                'Split group travel expenses effortlessly, see who owes whom at a glance, and settle up in one tap — even offline.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13, color: isDark ? Colors.white70 : Colors.black87, height: 1.4),
               ),
@@ -800,6 +803,13 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
       localeVm = context.watch<LocaleViewModel>();
     } catch (_) {}
 
+    AuthViewModel? authVm;
+    try {
+      authVm = context.watch<AuthViewModel>();
+    } catch (_) {}
+    final currentUser = authVm?.currentUser;
+    final currentKithId = (currentUser != null && currentUser.hasKithId) ? currentUser.kithId : null;
+
     final currentLangLabel = localeVm != null
         ? localeVm.currentLanguage.nativeName
         : 'English';
@@ -807,9 +817,21 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
     return Scaffold(
       backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: Text(l10n.settingsTitle, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                l10n.settingsTitle,
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const BetaBadge(margin: EdgeInsets.only(left: 8)),
+          ],
+        ),
+        leadingWidth: 56,
+        leading: KithCircularBackButton(
           onPressed: () => Navigator.pop(context),
         ),
       ),
@@ -830,6 +852,24 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
 
           _buildSectionHeader(l10n.settingsSecSecurity, isDark),
           _buildSettingsGroup(isDark, [
+            _buildSettingTile(
+              'Kith ID',
+              currentKithId ?? 'Assigned automatically when online',
+              Icons.badge_outlined,
+              isDark,
+              () {
+                if (currentKithId != null) {
+                  Clipboard.setData(ClipboardData(text: currentKithId));
+                  HapticHelper.success();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Kith ID copied to clipboard'),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
+              },
+            ),
             _buildSettingTile(l10n.settingsRecoveryKey, l10n.settingsRecoveryKeySub, Icons.lock_outline_rounded, isDark, () => _showRecoveryKeySheet(isDark)),
             _buildToggleTile(
               l10n.settingsAppLock,
@@ -855,13 +895,14 @@ class _MasterSettingsViewState extends State<MasterSettingsView> {
 
           _buildSectionHeader(l10n.settingsSecData, isDark),
           _buildSettingsGroup(isDark, [
-            _buildSettingTile(
-              'Export Data for Finances App',
-              'Transfer personal expenses, debts, budgets & IPO records to Finances',
-              Icons.swap_horiz_rounded,
-              isDark,
-              () => _showFinancesMigrationExportSheet(isDark),
-            ),
+            if (AppConfig.enableIpoModule)
+              _buildSettingTile(
+                'Export Data for Finances App',
+                'Transfer personal expenses, debts, budgets & IPO records to Finances',
+                Icons.swap_horiz_rounded,
+                isDark,
+                () => _showFinancesMigrationExportSheet(isDark),
+              ),
             _buildSettingTile(l10n.settingsExportData, l10n.settingsExportDataSub, Icons.file_download_outlined, isDark, () => _showExportDataSheet(isDark)),
             _buildSettingTile(l10n.settingsClearCache, _cacheSizeMb > 0 ? '${_cacheSizeMb.toStringAsFixed(1)} MB temporary cache' : '0.0 KB (Clean)', Icons.cleaning_services_outlined, isDark, () => _showClearCacheDialog(isDark)),
             _buildSettingTile(l10n.settingsAppVersion, l10n.settingsAppVersionSub, Icons.info_outline_rounded, isDark, () => _showAboutSheet(isDark)),

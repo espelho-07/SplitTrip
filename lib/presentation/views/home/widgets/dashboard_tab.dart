@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../../../core/design_system/components/liquid_glass_button.dart';
+import '../../../../core/design_system/components/liquid_glass_card.dart';
+import '../../../../core/design_system/components/liquid_glass_modal_sheet.dart';
+import '../../../../core/design_system/tokens/glass_tokens.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/theme/app_radius.dart';
-import '../../../../core/theme/app_typography.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/utils/haptic_feedback_helper.dart';
@@ -15,8 +17,8 @@ import '../../../viewmodels/auth_viewmodel.dart';
 import '../../../viewmodels/currency_viewmodel.dart';
 import '../../../viewmodels/home_viewmodel.dart';
 
-/// Main Trip Management Dashboard elevated with Airbnb design system tokens.
-/// Features clean 12px cards, 8px CTA buttons, zero-jitter tabular figures,
+/// Pilot Screen: Main Trip Management Dashboard elevated with the Liquid Glass Design System.
+/// Features frosted optical depth, 10th-power chamfered bevels, zero-jitter tabular figures,
 /// strict 48x48dp interactive touch targets, and responsive light/dark themes.
 class DashboardTab extends StatelessWidget {
   const DashboardTab({super.key});
@@ -62,27 +64,6 @@ class DashboardTab extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
         children: [
           _buildHeaderRow(context, user?.displayName ?? 'Traveler', isDark, l10n),
-          const SizedBox(height: 16),
-          // Signature Airbnb-style Sticky Search Pill
-          KithSearchBar(
-            title: activeTrip != null ? activeTrip.name : 'Start your search',
-            subtitle: activeTrip != null ? 'Expenses · Members · Settlements' : 'Any trip · Any member · Add expense',
-            onTap: () async {
-              if (activeTrip != null) {
-                await context.push('/trip/${activeTrip.id}');
-              } else if (trips.isNotEmpty) {
-                await context.push('/trip/${trips.first.id}');
-              } else {
-                await context.push('/create-trip');
-              }
-              if (context.mounted) {
-                final authVm = context.read<AuthViewModel>();
-                if (authVm.currentUser != null) {
-                  homeVm.refresh(authVm.currentUser!.id);
-                }
-              }
-            },
-          ),
           if (!hasConfiguredPayment && !isPromptDismissed) ...[
             const SizedBox(height: 16),
             _buildPaymentSetupPromptCard(context, isDark, storage, l10n),
@@ -209,7 +190,7 @@ class DashboardTab extends StatelessWidget {
               children: [
                 Text(
                   l10n.dashGreeting(displayName),
-                  style: AppTypography.titleLarge(isDark: isDark),
+                  style: GlassTypography.titleLarge(isDark: isDark),
                 ),
                 const SizedBox(width: 6),
                 const Text('👋', style: TextStyle(fontSize: 20)),
@@ -218,106 +199,68 @@ class DashboardTab extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               l10n.dashGreetingSub,
-              style: AppTypography.bodySmall(isDark: isDark),
+              style: GlassTypography.bodySmall(isDark: isDark),
             ),
           ],
         ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // QR Scanner Button (Adjacent to Notifications)
-            Semantics(
-              button: true,
-              label: 'Scan QR Code',
-              child: Tooltip(
-                message: 'Scan QR Code',
-                child: InkWell(
-                  onTap: () {
-                    HapticHelper.light();
-                    context.push('/qr-scanner');
-                  },
-                  borderRadius: AppRadius.pillBorder,
-                  child: Container(
-                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1,
-                      border: Border.all(
-                        color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
-                        width: 1,
-                      ),
-                    ),
-                    child: Icon(
-                      Icons.qr_code_scanner_rounded,
-                      size: 20,
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
-                    ),
+        // Notifications Button (Enforces 48x48dp target)
+        Semantics(
+          button: true,
+          label: 'Notifications',
+          child: Tooltip(
+            message: 'Notifications',
+            child: InkWell(
+              onTap: () {
+                HapticHelper.light();
+                context.push('/notifications');
+              },
+              borderRadius: GlassRadii.pillBorder,
+              child: Container(
+                constraints: GlassSpacing.touchTargetConstraints,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isDark ? GlassColors.darkSurfaceSubtle : GlassColors.lightSurfaceSubtle,
+                  border: Border.all(
+                    color: isDark ? GlassColors.darkBorderSubtle : GlassColors.lightBorderSubtle,
+                    width: 1,
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            // Notifications Button (Enforces 48x48dp target)
-            Semantics(
-              button: true,
-              label: 'Notifications',
-              child: Tooltip(
-                message: 'Notifications',
-                child: InkWell(
-                  onTap: () {
-                    HapticHelper.light();
-                    context.push('/notifications');
-                  },
-                  borderRadius: AppRadius.pillBorder,
-                  child: Container(
-                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1,
-                      border: Border.all(
-                        color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
-                        width: 1,
-                      ),
-                    ),
-                    child: Builder(
-                      builder: (ctx) {
-                        LocalStorageService? storage;
-                        try {
-                          storage = ctx.watch<LocalStorageService>();
-                        } catch (_) {}
-                        final unreadCount = storage?.getUnreadNotificationCount() ?? 0;
-                        return Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Icon(
-                              Icons.notifications_outlined,
-                              size: 22,
-                              color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
-                            ),
-                            if (unreadCount > 0)
-                              Positioned(
-                                top: 8,
-                                right: 10,
-                                child: Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: const BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: AppColors.rauschPrimary,
-                                  ),
-                                ),
+                child: Builder(
+                  builder: (ctx) {
+                    LocalStorageService? storage;
+                    try {
+                      storage = ctx.watch<LocalStorageService>();
+                    } catch (_) {}
+                    final unreadCount = storage?.getUnreadNotificationCount() ?? 0;
+                    return Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Icon(
+                          Icons.notifications_outlined,
+                          size: 22,
+                          color: isDark ? GlassColors.darkTextPrimary : const Color(0xFF334155),
+                        ),
+                        if (unreadCount > 0)
+                          Positioned(
+                            top: 8,
+                            right: 10,
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: GlassColors.brandLight,
                               ),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ],
     );
@@ -339,15 +282,9 @@ class DashboardTab extends StatelessWidget {
     return KithCard(
       padding: const EdgeInsets.all(18.0),
       borderRadius: BorderRadius.circular(20),
-      onTap: () async {
+      onTap: () {
         HapticHelper.light();
-        await context.push('/trip/${trip.id}');
-        if (context.mounted) {
-          final authVm = context.read<AuthViewModel>();
-          if (authVm.currentUser != null) {
-            context.read<HomeViewModel>().refresh(authVm.currentUser!.id);
-          }
-        }
+        context.push('/trip/${trip.id}');
       },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -457,15 +394,9 @@ class DashboardTab extends StatelessWidget {
                     icon: Icons.handshake_outlined,
                     variant: KithButtonVariant.primary,
                     height: 40,
-                    onPressed: () async {
+                    onPressed: () {
                       HapticHelper.medium();
-                      await context.push('/trip/${trip.id}?tab=1');
-                      if (context.mounted) {
-                        final authVm = context.read<AuthViewModel>();
-                        if (authVm.currentUser != null) {
-                          context.read<HomeViewModel>().refresh(authVm.currentUser!.id);
-                        }
-                      }
+                      context.push('/trip/${trip.id}?tab=1');
                     },
                   )
                 else
@@ -661,7 +592,7 @@ class DashboardTab extends StatelessWidget {
       children: [
         Text(
           l10n.dashQuickActions,
-          style: AppTypography.titleMedium(isDark: isDark),
+          style: GlassTypography.titleMedium(isDark: isDark),
         ),
         const SizedBox(height: 14),
         Row(
@@ -700,13 +631,7 @@ class DashboardTab extends StatelessWidget {
                 HapticHelper.medium();
                 final scannedCode = await context.push<String>('/qr-scanner');
                 if (scannedCode != null && scannedCode.isNotEmpty && context.mounted) {
-                  final joined = await context.push('/trip-preview?code=$scannedCode');
-                  if (joined == true && context.mounted) {
-                    final authVm = context.read<AuthViewModel>();
-                    if (authVm.currentUser != null) {
-                      homeVm.refresh(authVm.currentUser!.id);
-                    }
-                  }
+                  context.push('/trip-preview?code=$scannedCode');
                 }
               },
             ),
@@ -716,7 +641,7 @@ class DashboardTab extends StatelessWidget {
     );
   }
 
-  void _handleSmartAddExpense(BuildContext context, HomeViewModel homeVm, {int tab = 0}) async {
+  void _handleSmartAddExpense(BuildContext context, HomeViewModel homeVm, {int tab = 0}) {
     HapticHelper.medium();
     final trips = homeVm.trips;
     final activeTrips = trips.where((t) => t.lifecycleState.isActive || t.lifecycleState.isCompleting).toList();
@@ -724,15 +649,9 @@ class DashboardTab extends StatelessWidget {
     if (activeTrips.isEmpty) {
       _showNoActiveTripSheet(context);
     } else if (activeTrips.length == 1) {
-      final res = await context.push('/trip/${activeTrips.first.id}/add-expense?tab=$tab');
-      if (res == true && context.mounted) {
-        final authVm = context.read<AuthViewModel>();
-        if (authVm.currentUser != null) {
-          homeVm.refresh(authVm.currentUser!.id);
-        }
-      }
+      context.push('/trip/${activeTrips.first.id}/add-expense?tab=$tab');
     } else {
-      _showActiveTripPickerSheet(context, homeVm, activeTrips, tab);
+      _showActiveTripPickerSheet(context, activeTrips, tab);
     }
   }
 
@@ -747,10 +666,10 @@ class DashboardTab extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF141A21) : AppColors.canvas,
-            borderRadius: AppRadius.topSheetBorder,
+            color: isDark ? const Color(0xFF141A21) : Colors.white,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
             border: Border.all(
-              color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+              color: isDark ? GlassColors.darkBorderSubtle : GlassColors.lightBorderSubtle,
               width: 0.8,
             ),
           ),
@@ -770,13 +689,13 @@ class DashboardTab extends StatelessWidget {
                 width: 64,
                 height: 64,
                 decoration: BoxDecoration(
-                  color: AppColors.rauschPrimary.withValues(alpha: 0.12),
+                  color: const Color(0xFF14B8A6).withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
                   Icons.explore_off_rounded,
                   size: 32,
-                  color: AppColors.rauschPrimary,
+                  color: Color(0xFF14B8A6),
                 ),
               ),
               const SizedBox(height: 16),
@@ -785,7 +704,7 @@ class DashboardTab extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
-                  color: isDark ? Colors.white : AppColors.inkPrimary,
+                  color: isDark ? Colors.white : const Color(0xFF0F172A),
                 ),
               ),
               const SizedBox(height: 8),
@@ -797,27 +716,27 @@ class DashboardTab extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13.5,
                     height: 1.45,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
+                    color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
                   ),
                 ),
               ),
               const SizedBox(height: 24),
-              KithButton(
-                label: 'Create New Trip',
+              LiquidGlassButton(
+                text: 'Create New Trip',
                 icon: Icons.add_rounded,
                 isFullWidth: true,
-                variant: KithButtonVariant.primary,
+                variant: LiquidGlassButtonVariant.primary,
                 onPressed: () {
                   Navigator.pop(ctx);
                   context.push('/create-trip');
                 },
               ),
               const SizedBox(height: 10),
-              KithButton(
-                label: 'Join with Invite Code',
+              LiquidGlassButton(
+                text: 'Join with Invite Code',
                 icon: Icons.group_add_outlined,
                 isFullWidth: true,
-                variant: KithButtonVariant.secondary,
+                variant: LiquidGlassButtonVariant.secondary,
                 onPressed: () {
                   Navigator.pop(ctx);
                   context.push('/join-trip');
@@ -832,12 +751,11 @@ class DashboardTab extends StatelessWidget {
 
   void _showActiveTripPickerSheet(
     BuildContext context,
-    HomeViewModel homeVm,
     List<Trip> trips,
     int tab,
   ) {
     final l10n = context.l10n;
-    KithBottomSheet.show(
+    LiquidGlassModalSheet.show(
       context: context,
       title: l10n.dashSelectActiveTrip,
       subtitle: l10n.dashSelectTripSub,
@@ -847,17 +765,11 @@ class DashboardTab extends StatelessWidget {
           ...trips.map((trip) {
             return Padding(
               padding: const EdgeInsets.only(bottom: 8.0),
-              child: KithCard(
+              child: LiquidGlassCard(
                 padding: const EdgeInsets.all(14.0),
-                onTap: () async {
+                onTap: () {
                   Navigator.pop(context);
-                  final res = await context.push('/trip/${trip.id}/add-expense?tab=$tab');
-                  if (res == true && context.mounted) {
-                    final authVm = context.read<AuthViewModel>();
-                    if (authVm.currentUser != null) {
-                      homeVm.refresh(authVm.currentUser!.id);
-                    }
-                  }
+                  context.push('/trip/${trip.id}/add-expense?tab=$tab');
                 },
                 child: Row(
                   children: [
@@ -866,7 +778,7 @@ class DashboardTab extends StatelessWidget {
                     Expanded(
                       child: Text(
                         trip.name,
-                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                       ),
                     ),
                     const Icon(Icons.arrow_forward_ios_rounded, size: 14),
@@ -892,7 +804,7 @@ class DashboardTab extends StatelessWidget {
       label: label,
       child: InkWell(
         onTap: onTap,
-        borderRadius: AppRadius.cardBorder,
+        borderRadius: BorderRadius.circular(16),
         child: Container(
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           width: 76,
@@ -903,17 +815,17 @@ class DashboardTab extends StatelessWidget {
                 width: 52,
                 height: 52,
                 decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkSurfaceSubtle : AppColors.surface1,
-                  borderRadius: AppRadius.buttonBorder,
+                  color: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
+                  borderRadius: BorderRadius.circular(16),
                   border: Border.all(
-                    color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+                    color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
                     width: 0.8,
                   ),
                 ),
                 alignment: Alignment.center,
                 child: Icon(
                   icon,
-                  color: isDark ? AppColors.rauschPrimary : AppColors.rauschPrimary,
+                  color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
                   size: 24,
                 ),
               ),
@@ -926,7 +838,7 @@ class DashboardTab extends StatelessWidget {
                   fontSize: 11.5,
                   letterSpacing: -0.1,
                   height: 1.15,
-                  color: isDark ? AppColors.darkTextSecondary : AppColors.inkPrimary,
+                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
                 ),
               ),
             ],

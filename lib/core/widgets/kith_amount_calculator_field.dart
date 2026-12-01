@@ -20,6 +20,7 @@ class KithAmountCalculatorField extends StatefulWidget {
   final VoidCallback? onSubmitted;
   final bool autoFocus;
   final bool useInAppKeypad;
+  final bool heroCentered;
   final VoidCallback? onTap;
 
   const KithAmountCalculatorField({
@@ -30,6 +31,7 @@ class KithAmountCalculatorField extends StatefulWidget {
     this.onSubmitted,
     this.autoFocus = false,
     this.useInAppKeypad = false,
+    this.heroCentered = false,
     this.onTap,
   });
 
@@ -40,11 +42,13 @@ class KithAmountCalculatorField extends StatefulWidget {
 class _KithAmountCalculatorFieldState extends State<KithAmountCalculatorField> {
   late CalculatorEvaluationResult _evalResult;
   late bool _showKeypad;
+  late String _lastControllerText;
 
   @override
   void initState() {
     super.initState();
     _showKeypad = widget.useInAppKeypad;
+    _lastControllerText = widget.controller.text;
     _evalResult = KithCalculatorEngine.evaluateExpression(
       widget.controller.text,
       currencyCode: widget.currencyCode,
@@ -62,7 +66,12 @@ class _KithAmountCalculatorFieldState extends State<KithAmountCalculatorField> {
   @override
   void didUpdateWidget(covariant KithAmountCalculatorField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.currencyCode != widget.currencyCode) {
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_handleTextChange);
+      _lastControllerText = widget.controller.text;
+      widget.controller.addListener(_handleTextChange);
+      _recalculate();
+    } else if (oldWidget.currencyCode != widget.currencyCode) {
       _recalculate();
     }
   }
@@ -74,6 +83,9 @@ class _KithAmountCalculatorFieldState extends State<KithAmountCalculatorField> {
   }
 
   void _handleTextChange() {
+    final currentText = widget.controller.text;
+    if (currentText == _lastControllerText) return;
+    _lastControllerText = currentText;
     _recalculate();
   }
 
@@ -161,6 +173,169 @@ class _KithAmountCalculatorFieldState extends State<KithAmountCalculatorField> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final symbol = widget.currencyCode == 'INR' ? '₹' : widget.currencyCode;
+    final inkColor = isDark ? Colors.white : AppColors.inkPrimary;
+    final mutedColor = isDark ? AppColors.darkTextMuted : AppColors.inkMuted;
+
+    if (widget.heroCentered) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              const SizedBox(width: 32),
+              Text(
+                symbol,
+                style: TextStyle(
+                  fontSize: 32,
+                  fontWeight: FontWeight.w700,
+                  color: inkColor,
+                ),
+              ),
+              const SizedBox(width: 4),
+              IntrinsicWidth(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 64, maxWidth: 220),
+                  child: TextField(
+                    controller: widget.controller,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                      signed: true,
+                    ),
+                    textAlign: TextAlign.center,
+                    textInputAction: TextInputAction.next,
+                    readOnly: false,
+                    showCursor: true,
+                    onTap: widget.onTap,
+                    autofocus: widget.autoFocus,
+                    style: TextStyle(
+                      fontSize: 44,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -1.0,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      color: inkColor,
+                    ),
+                    decoration: KithInputDecoration.borderless(
+                      hintText: '0',
+                      hintStyle: TextStyle(
+                        fontSize: 44,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -1.0,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: isDark ? Colors.white24 : const Color(0xFFD4D4D4),
+                      ),
+                    ),
+                    onSubmitted: (_) => widget.onSubmitted?.call(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              SizedBox(
+                width: 32,
+                child: widget.controller.text.isNotEmpty
+                    ? GestureDetector(
+                        onTap: _clear,
+                        behavior: HitTestBehavior.opaque,
+                        child: Icon(
+                          Icons.cancel_rounded,
+                          size: 20,
+                          color: mutedColor,
+                        ),
+                      )
+                    : IconButton(
+                        icon: Icon(
+                          _showKeypad
+                              ? Icons.keyboard_rounded
+                              : Icons.dialpad_rounded,
+                          size: 18,
+                          color: _showKeypad
+                              ? AppColors.rauschPrimary
+                              : mutedColor,
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        tooltip: _showKeypad
+                            ? 'Switch to native keyboard'
+                            : 'Open in-app calculator keypad',
+                        onPressed: () {
+                          HapticHelper.light();
+                          setState(() => _showKeypad = !_showKeypad);
+                        },
+                      ),
+              ),
+            ],
+          ),
+          if (_evalResult.hasOperators) ...[
+            const SizedBox(height: 6),
+            if (_evalResult.isError)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE11D48).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(100),
+                ),
+                child: Text(
+                  _evalResult.errorMessage ?? 'Invalid expression',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFE11D48),
+                  ),
+                ),
+              )
+            else if (_evalResult.previewText != null)
+              GestureDetector(
+                onTap: _applyEvaluatedAmount,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? AppColors.darkSurfaceSubtle
+                        : AppColors.canvasBackground,
+                    borderRadius: BorderRadius.circular(100),
+                  ),
+                  child: Text(
+                    '${_evalResult.previewText!}  •  Tap to apply',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.rauschPrimary,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+          AnimatedCrossFade(
+            firstChild: const SizedBox.shrink(),
+            secondChild: Padding(
+              padding: const EdgeInsets.only(top: 10.0),
+              child: _buildOperatorToolbar(isDark),
+            ),
+            crossFadeState: _showKeypad
+                ? CrossFadeState.showSecond
+                : CrossFadeState.showFirst,
+            duration: const Duration(milliseconds: 200),
+          ),
+          AnimatedCrossFade(
+            firstChild: const SizedBox.shrink(),
+            secondChild: Padding(
+              padding: const EdgeInsets.only(top: 8.0),
+              child: _buildInAppKeypad(isDark),
+            ),
+            crossFadeState: _showKeypad
+                ? CrossFadeState.showSecond
+                : CrossFadeState.showFirst,
+            duration: const Duration(milliseconds: 220),
+          ),
+        ],
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

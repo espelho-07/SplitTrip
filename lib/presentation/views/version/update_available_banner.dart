@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../../core/design_system/motion.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
@@ -200,13 +201,12 @@ class UpdateAvailableBanner extends StatelessWidget {
                           visualDensity: VisualDensity.compact,
                         ),
                         child: versionVm.isPlayUpdateDownloading
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  valueColor: AlwaysStoppedAnimation<Color>(Colors.black),
-                                ),
+                            ? const KithBouncingDotsLoader(
+                                dotSize: 4.5,
+                                spacing: 3.5,
+                                dotColor: Colors.black,
+                                elevatedPill: false,
+                                padding: EdgeInsets.zero,
                               )
                             : Text(
                                 versionVm.isPlayUpdateDownloaded

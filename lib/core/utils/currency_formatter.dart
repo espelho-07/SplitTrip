@@ -64,6 +64,30 @@ class CurrencyFormatter {
     return (mainUnit * 100).round();
   }
 
+  /// Parses decimal currency text into integer paise without floating-point math.
+  /// Returns `null` if invalid or negative (e.g., `"3500"` -> `350000`, `"462.5"` -> `46250`).
+  static int? parseInputToPaise(String raw) {
+    final cleaned = raw.trim().replaceAll(',', '').replaceAll(RegExp(r'[^\d.]'), '');
+    if (cleaned.isEmpty) return null;
+    final parts = cleaned.split('.');
+    if (parts.length > 2) return null;
+    final wholeStr = parts[0].isEmpty ? '0' : parts[0];
+    final whole = int.tryParse(wholeStr);
+    if (whole == null || whole < 0) return null;
+
+    var fractionPaise = 0;
+    if (parts.length == 2 && parts[1].isNotEmpty) {
+      final fracRaw = parts[1];
+      final normalizedFrac = fracRaw.length == 1
+          ? '${fracRaw}0'
+          : fracRaw.substring(0, 2);
+      final parsedFrac = int.tryParse(normalizedFrac);
+      if (parsedFrac == null || parsedFrac < 0) return null;
+      fractionPaise = parsedFrac;
+    }
+    return whole * 100 + fractionPaise;
+  }
+
   /// Converts smallest unit (paise/cents) to standard double representation.
   static double toRupees(int paise) {
     return paise / 100.0;

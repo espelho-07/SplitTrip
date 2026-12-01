@@ -32,9 +32,9 @@ class _SplashViewState extends State<SplashView> with SingleTickerProviderStateM
   Timer? _statusTimer;
   Timer? _delayTimer;
 
-  // Minimum time the splash is shown — ensures user enjoys the full opening animation
-  static const _minSplashMs = 800;
-  static const _statusTriggerMs = 600;
+  // Brief logo reveal — fast cold startup while preserving brand polish
+  static const _minSplashMs = 350;
+  static const _statusTriggerMs = 450;
 
   @override
   void initState() {

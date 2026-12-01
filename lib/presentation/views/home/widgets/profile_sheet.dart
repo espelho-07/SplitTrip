@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/config/app_config.dart';
+import '../../../../core/design_system/motion.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -100,7 +101,7 @@ class ProfileSheet extends StatelessWidget {
         builder: (_) => const PopScope(
           canPop: false,
           child: Center(
-            child: CircularProgressIndicator(color: AppColors.emeraldPrimary),
+            child: KithBouncingDotsLoader(),
           ),
         ),
       );
@@ -157,7 +158,7 @@ class ProfileSheet extends StatelessWidget {
         builder: (_) => const PopScope(
           canPop: false,
           child: Center(
-            child: CircularProgressIndicator(color: AppColors.negativeRedDark),
+            child: KithBouncingDotsLoader(),
           ),
         ),
       );

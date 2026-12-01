@@ -12,22 +12,22 @@ void main() {
   });
   group('Airbnb Design Tokens Verification', () {
     test('Exact Airbnb color tokens match reference spec', () {
-      expect(AppColors.rauschPrimary, const Color(0xFFFF5A5F));
-      expect(AppColors.rauschGradientEnd, const Color(0xFFFC642D));
-      expect(AppColors.babuTeal, const Color(0xFF00A699));
+      expect(AppColors.rauschPrimary, const Color(0xFF0F172A));
+      expect(AppColors.rauschGradientEnd, const Color(0xFF1E293B));
+      expect(AppColors.babuTeal, const Color(0xFF0D9488));
       expect(AppColors.goldStar, const Color(0xFFFFB400));
-      expect(AppColors.inkPrimary, const Color(0xFF222222));
-      expect(AppColors.inkSoft, const Color(0xFF363636));
-      expect(AppColors.inkMuted, const Color(0xFF717171));
-      expect(AppColors.inkDim, const Color(0xFFB0B0B0));
-      expect(AppColors.borderSubtle, const Color(0xFFEBEBEB));
-      expect(AppColors.borderStrong, const Color(0xFFDDDDDD));
+      expect(AppColors.inkPrimary, const Color(0xFF0F172A));
+      expect(AppColors.inkSoft, const Color(0xFF334155));
+      expect(AppColors.inkMuted, const Color(0xFF64748B));
+      expect(AppColors.inkDim, const Color(0xFF94A3B8));
+      expect(AppColors.borderSubtle, const Color(0xFFE2E8F0));
+      expect(AppColors.borderStrong, const Color(0xFFCBD5E1));
       expect(AppColors.canvas, const Color(0xFFFFFFFF));
-      expect(AppColors.surface1, const Color(0xFFF7F7F7));
-      expect(AppColors.surface2, const Color(0xFFF0F0F0));
+      expect(AppColors.surface1, const Color(0xFFF8FAFC));
+      expect(AppColors.surface2, const Color(0xFFF1F5F9));
       expect(AppColors.cardAlt, const Color(0xFFFAFAFA));
-      expect(AppColors.airbnbSuccess, const Color(0xFF008A05));
-      expect(AppColors.airbnbNegative, const Color(0xFFC13515));
+      expect(AppColors.airbnbSuccess, const Color(0xFF16A34A));
+      expect(AppColors.airbnbNegative, const Color(0xFFDC2626));
     });
 
     test('Exact Airbnb corner radius tokens match reference spec', () {

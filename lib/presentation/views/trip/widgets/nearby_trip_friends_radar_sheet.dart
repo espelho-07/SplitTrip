@@ -1,16 +1,15 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import '../../../../core/design_system/motion.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/haptic_feedback_helper.dart';
-import '../../../../core/network/api_client.dart';
 import '../../../../data/services/p2p_sync_service.dart';
 import '../../../../data/services/sync_service.dart';
 import '../../../../domain/models/trip.dart';
 import '../../../../domain/models/trip_member.dart';
 import '../../../../core/widgets/member_avatar.dart';
 
-/// Interactive Radar Sheet showing all trip friends and enabling 1-tap mesh sync.
+/// Live Radar Sheet showing nearby trip friends and autonomous mesh activity.
 class NearbyTripFriendsRadarSheet extends StatefulWidget {
   final Trip trip;
   final P2PSyncService p2pService;
@@ -55,9 +54,7 @@ class _NearbyTripFriendsRadarSheetState extends State<NearbyTripFriendsRadarShee
   late AnimationController _radarController;
   StreamSubscription<List<NearbyPeer>>? _peersSub;
   List<NearbyPeer> _peers = [];
-  bool _isSyncingAll = false;
   NearbyMeshSyncResult? _meshResult;
-  String? _syncingPeerId;
 
   @override
   void initState() {
@@ -89,108 +86,6 @@ class _NearbyTripFriendsRadarSheetState extends State<NearbyTripFriendsRadarShee
     _radarController.dispose();
     widget.p2pService.stop();
     super.dispose();
-  }
-
-  Future<void> _handleSyncAll() async {
-    if (_isSyncingAll) return;
-    setState(() {
-      _isSyncingAll = true;
-      _meshResult = null;
-    });
-    HapticHelper.selection();
-
-    // 1. Opportunistically flush local outbox to cloud if online
-    try {
-      final apiClient = context.read<ApiClient>();
-      await widget.syncService.flushQueue(apiClient, force: true);
-      await widget.syncService.syncTripBatchWithServer(apiClient, widget.trip.id);
-    } catch (_) {}
-
-    // 2. Perform direct offline P2P mesh synchronization
-    final res = await widget.p2pService.syncAllNearbyPeers(targetTripId: widget.trip.id);
-
-    if (mounted) {
-      setState(() {
-        _isSyncingAll = false;
-        _meshResult = res;
-      });
-      if (res.success) {
-        HapticHelper.success();
-        widget.onSyncCompleted?.call();
-      } else {
-        HapticHelper.error();
-      }
-    }
-  }
-
-  Future<void> _handleCloudAndMeshSync() async {
-    if (_isSyncingAll) return;
-    setState(() {
-      _isSyncingAll = true;
-      _meshResult = null;
-    });
-    HapticHelper.selection();
-
-    try {
-      final apiClient = context.read<ApiClient>();
-      // 1. Flush pending outbox mutations
-      await widget.syncService.flushQueue(apiClient, force: true);
-      // 2. Authoritative batch sync for this trip from server
-      await widget.syncService.syncTripBatchWithServer(apiClient, widget.trip.id);
-      // 3. Restart discovery beacon burst for nearby friends
-      await widget.p2pService.startDiscoverySession(timeout: const Duration(seconds: 30));
-      // 4. Try syncing with any newly detected peers
-      final res = await widget.p2pService.syncAllNearbyPeers(targetTripId: widget.trip.id);
-
-      if (mounted) {
-        setState(() {
-          _isSyncingAll = false;
-          _meshResult = res.success && res.totalPeersSynced > 0
-              ? res
-              : NearbyMeshSyncResult(
-                  success: true,
-                  totalPeersSynced: 0,
-                  operationsSent: 0,
-                  operationsReceived: 0,
-                  errorMessage: null,
-                );
-        });
-        HapticHelper.success();
-        widget.onSyncCompleted?.call();
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isSyncingAll = false;
-          _meshResult = NearbyMeshSyncResult(
-            success: false,
-            totalPeersSynced: 0,
-            operationsSent: 0,
-            operationsReceived: 0,
-            errorMessage: 'Could not connect to cloud or mesh friends',
-          );
-        });
-        HapticHelper.error();
-      }
-    }
-  }
-
-  Future<void> _handleSyncIndividual(NearbyPeer peer) async {
-    if (_syncingPeerId != null) return;
-    setState(() => _syncingPeerId = peer.deviceId);
-    HapticHelper.selection();
-
-    final res = await widget.p2pService.syncWithPeer(peer, targetTripId: widget.trip.id);
-
-    if (mounted) {
-      setState(() => _syncingPeerId = null);
-      if (res.success) {
-        HapticHelper.success();
-        widget.onSyncCompleted?.call();
-      } else {
-        HapticHelper.error();
-      }
-    }
   }
 
   @override
@@ -447,58 +342,24 @@ class _NearbyTripFriendsRadarSheetState extends State<NearbyTripFriendsRadarShee
               ),
             ),
 
-            // Bottom Action Dock: Sync All
+            // Bottom Action Dock: Passive Dismiss (mesh sync runs automatically)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
               child: SizedBox(
                 width: double.infinity,
-                height: 52,
+                height: 48,
                 child: ElevatedButton(
-                  onPressed: !_isSyncingAll
-                      ? (nearbyPeersForTrip.isNotEmpty ? _handleSyncAll : _handleCloudAndMeshSync)
-                      : null,
+                  onPressed: () => Navigator.of(context).pop(),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
                     foregroundColor: Colors.white,
                     elevation: 0,
-                    disabledBackgroundColor: isDark ? const Color(0xFF1E2836) : const Color(0xFFE2E8F0),
-                    disabledForegroundColor: isDark ? Colors.white38 : Colors.black38,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   ),
-                  child: _isSyncingAll
-                      ? Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              nearbyPeersForTrip.isNotEmpty
-                                  ? 'Syncing Mesh with Friends...'
-                                  : 'Syncing with Cloud & Friends...',
-                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                            ),
-                          ],
-                        )
-                      : Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              nearbyPeersForTrip.isNotEmpty ? Icons.bolt_rounded : Icons.cloud_sync_rounded,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              nearbyPeersForTrip.isNotEmpty
-                                  ? 'Sync All Nearby Friends (${nearbyPeersForTrip.length})'
-                                  : 'Sync Trip with Cloud & Friends',
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-                            ),
-                          ],
-                        ),
+                  child: const Text(
+                    'Done',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                  ),
                 ),
               ),
             ),
@@ -770,13 +631,20 @@ class _NearbyTripFriendsRadarSheetState extends State<NearbyTripFriendsRadarShee
             ),
           ),
           if (peer.canSyncData)
-            IconButton(
-              icon: Icon(
-                Icons.sync_rounded,
-                size: 20,
-                color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.emeraldPrimary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
               ),
-              onPressed: () => _handleSyncIndividual(peer),
+              child: const Text(
+                'Auto-Mesh',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.emeraldPrimary,
+                ),
+              ),
             ),
         ],
       ),
@@ -785,7 +653,7 @@ class _NearbyTripFriendsRadarSheetState extends State<NearbyTripFriendsRadarShee
 
   Widget _buildMemberStatusRow(bool isDark, TripMember member, NearbyPeer? peer) {
     final isNearby = peer != null;
-    final isSyncingThis = peer != null && (_syncingPeerId == peer.deviceId || peer.isSyncing);
+    final isSyncingThis = peer != null && peer.isSyncing;
     final isBleOnly = peer != null && peer.isBleOnly;
     final canDirectSync = peer != null && peer.canSyncData;
 
@@ -855,20 +723,28 @@ class _NearbyTripFriendsRadarSheetState extends State<NearbyTripFriendsRadarShee
           ),
           if (isNearby) ...[
             if (isSyncingThis)
-              const SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(strokeWidth: 2),
+              const KithBouncingDotsLoader(
+                dotSize: 4.5,
+                spacing: 3.5,
+                dotColor: AppColors.rauschPrimary,
+                elevatedPill: false,
+                padding: EdgeInsets.zero,
               )
             else if (canDirectSync)
-              IconButton(
-                icon: Icon(
-                  Icons.sync_rounded,
-                  size: 20,
-                  color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.emeraldPrimary.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                tooltip: 'Sync with ${member.displayName}',
-                onPressed: () => _handleSyncIndividual(peer),
+                child: Text(
+                  peer.lastSyncedAt != null ? 'Auto-Synced' : 'Mesh Active',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.emeraldPrimary,
+                  ),
+                ),
               )
             else if (isBleOnly)
               Container(

@@ -1,18 +1,31 @@
 package com.nirniq.kith
 
+import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.ContactsContract
+import android.provider.Settings
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import java.net.NetworkInterface
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterFragmentActivity() {
@@ -21,12 +34,15 @@ class MainActivity : FlutterFragmentActivity() {
     private val CONTACTS_CHANNEL = "com.nirniq.kith/contacts"
     private val MIGRATION_CHANNEL = "com.kith.migration/channel"
     private val BLE_CHANNEL = "com.nirniq.kith/ble_discovery"
+    private val CONNECTIVITY_EVENT_CHANNEL = "com.nirniq.kith/connectivity"
     private val REQUEST_CODE_PICK_CONTACT = 4242
     private val REQUEST_CODE_SAF_CREATE = 4243
     private var pendingSafCreateResult: MethodChannel.Result? = null
     private var pendingSafCreateContent: String? = null
 
     private var bleManager: KithBleManager? = null
+    private var connectivityCallback: ConnectivityManager.NetworkCallback? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var initialDeepLink: String? = null
     private var flutterEngineInstance: FlutterEngine? = null
     private var pendingContactPickerResult: MethodChannel.Result? = null
@@ -382,9 +398,83 @@ class MainActivity : FlutterFragmentActivity() {
                     mgr.stopAll()
                     result.success(true)
                 }
+                "getHardwareStatus" -> {
+                    result.success(buildP2PHardwareStatus(mgr))
+                }
+                "requestP2PPermissions" -> {
+                    requestP2PRuntimePermissions()
+                    result.success(true)
+                }
+                "openBluetoothSettings" -> {
+                    openSystemSettingsSafe(Settings.ACTION_BLUETOOTH_SETTINGS)
+                    result.success(true)
+                }
+                "openLocationSettings" -> {
+                    openSystemSettingsSafe(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                    result.success(true)
+                }
+                "openWifiSettings" -> {
+                    openSystemSettingsSafe(Settings.ACTION_WIFI_SETTINGS)
+                    result.success(true)
+                }
                 else -> result.notImplemented()
             }
         }
+
+        // Native Network Connectivity EventChannel for instant offline/online transitions
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, CONNECTIVITY_EVENT_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    if (cm == null || events == null) return
+
+                    fun isCurrentlyConnected(): Boolean {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            val active = cm.activeNetwork ?: return false
+                            val caps = cm.getNetworkCapabilities(active) ?: return false
+                            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        }
+                        @Suppress("DEPRECATION")
+                        return cm.activeNetworkInfo?.isConnected == true
+                    }
+
+                    mainHandler.post { events.success(isCurrentlyConnected()) }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        val cb = object : ConnectivityManager.NetworkCallback() {
+                            override fun onAvailable(network: Network) {
+                                mainHandler.post { events.success(true) }
+                            }
+
+                            override fun onCapabilitiesChanged(
+                                network: Network,
+                                networkCapabilities: NetworkCapabilities
+                            ) {
+                                val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                                mainHandler.post { events.success(validated) }
+                            }
+
+                            override fun onLost(network: Network) {
+                                mainHandler.post { events.success(isCurrentlyConnected()) }
+                            }
+                        }
+                        connectivityCallback = cb
+                        try {
+                            cm.registerDefaultNetworkCallback(cb)
+                        } catch (_: Exception) {}
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    val cb = connectivityCallback ?: return
+                    connectivityCallback = null
+                    try {
+                        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                        cm?.unregisterNetworkCallback(cb)
+                    } catch (_: Exception) {}
+                }
+            })
     }
 
     override fun onStop() {
@@ -395,6 +485,13 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onDestroy() {
         bleManager?.stopAll()
         bleManager = null
+        connectivityCallback?.let { cb ->
+            try {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            } catch (_: Exception) {}
+        }
+        connectivityCallback = null
         try {
             pendingSafCreateResult?.error("ACTIVITY_DESTROYED", "Activity was destroyed before SAF operation completed", null)
         } catch (_: Exception) {}
@@ -407,6 +504,82 @@ class MainActivity : FlutterFragmentActivity() {
         flutterEngineInstance = null
         super.onDestroy()
     }
+    private fun buildP2PHardwareStatus(mgr: KithBleManager): Map<String, Boolean> {
+        val locationManager = applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val locationEnabled = locationManager?.let { LocationManagerCompat.isLocationEnabled(it) } ?: false
+        val hasLocationPermission =
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+        var wifiOrHotspotConnected = false
+        try {
+            val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && cm != null) {
+                @Suppress("DEPRECATION")
+                for (network in cm.allNetworks) {
+                    val caps = cm.getNetworkCapabilities(network)
+                    if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                        wifiOrHotspotConnected = true
+                        break
+                    }
+                }
+            }
+            if (!wifiOrHotspotConnected) {
+                val interfaces = NetworkInterface.getNetworkInterfaces()
+                while (interfaces != null && interfaces.hasMoreElements()) {
+                    val nif = interfaces.nextElement()
+                    val name = nif.name.lowercase()
+                    if (nif.isUp && !nif.isLoopback &&
+                        (name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("p2p")) &&
+                        nif.inetAddresses.hasMoreElements()
+                    ) {
+                        wifiOrHotspotConnected = true
+                        break
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        return mapOf(
+            "bluetoothSupported" to mgr.isSupported(),
+            "bluetoothEnabled" to mgr.isEnabled(),
+            "hasBluetoothPermissions" to mgr.hasPermissions(),
+            "locationEnabled" to locationEnabled,
+            "hasLocationPermission" to hasLocationPermission,
+            "wifiOrHotspotConnected" to wifiOrHotspotConnected,
+        )
+    }
+
+    private fun requestP2PRuntimePermissions() {
+        val required = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            required.add(Manifest.permission.BLUETOOTH_SCAN)
+            required.add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            required.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        val missing = required.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, missing.toTypedArray(), 4249)
+        }
+    }
+
+    private fun openSystemSettingsSafe(action: String) {
+        try {
+            val intent = Intent(action).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            } catch (_: Exception) {}
+        }
+    }
+
     companion object {
         private const val TAG = "MainActivity"
         private val SENSITIVE_QUERY_PARAMS = setOf(

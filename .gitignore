@@ -70,6 +70,13 @@ server/data_storage/
 supabase/.temp/
 test_reports/
 
+# Local SQLite databases
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
 # Scratch, forensic snapshots, and diagnostics
 scratch/
 forensic_backups/

@@ -1,7 +1,9 @@
 import '../enums/expense_category.dart';
 import '../enums/split_type.dart';
 import '../models/expense.dart';
+import '../models/expense_partial_payment.dart';
 import '../models/expense_split.dart';
+import 'deterministic_ledger_reconciler.dart';
 
 /// Entity tracking a resolved concurrent financial modification between two devices/users.
 /// Preserves complete historical context and audit trail so financial edits are never silently lost.
@@ -336,7 +338,44 @@ class ExpenseMergeEngine {
       }
     }
 
-    // 8. Timestamps
+    // 8. Partial Payment Ledger Union-by-ID & Status Reconciliation
+    final mergedPartialMap = <String, ExpensePartialPayment>{};
+    for (final p in remote.partialPayments) {
+      if (p.id.isNotEmpty) mergedPartialMap[p.id] = p;
+    }
+    for (final p in local.partialPayments) {
+      if (p.id.isNotEmpty) mergedPartialMap[p.id] = p;
+    }
+    final mergedPartialList = mergedPartialMap.values.toList()
+      ..sort((a, b) => a.paidAt.compareTo(b.paidAt));
+
+    final bool mergedPartialEnabled;
+    final int mergedPaidPaise;
+    final Expense finWinnerOverride = base != null
+        ? (_isFinancialGroupChanged(local, base) && !_isFinancialGroupChanged(remote, base)
+            ? local
+            : (!_isFinancialGroupChanged(local, base) && _isFinancialGroupChanged(remote, base)
+                ? remote
+                : (isLocalNewer ? local : remote)))
+        : (isLocalNewer ? local : remote);
+    mergedPartialEnabled = finWinnerOverride.isPartialPaymentEnabled ||
+        mergedPartialList.isNotEmpty;
+
+    if (!mergedPartialEnabled) {
+      mergedPaidPaise = amountInPaise;
+    } else if (mergedPartialList.isNotEmpty) {
+      final ledgerSum = mergedPartialList.fold<int>(0, (s, p) => s + p.amountInPaise);
+      mergedPaidPaise = ledgerSum.clamp(0, amountInPaise);
+      if (mergedPartialList.length != remote.partialPayments.length ||
+          mergedPartialList.length != local.partialPayments.length) {
+        hasCombinedEdits = true;
+      }
+    } else {
+      mergedPaidPaise = finWinnerOverride.paidAmountInPaise
+          .clamp(0, amountInPaise);
+    }
+
+    // 9. Timestamps
     final DateTime effectiveUpdatedAt;
     final latestUpdate = isLocalNewer ? local.updatedAt : remote.updatedAt;
     if (hasCombinedEdits) {
@@ -367,6 +406,16 @@ class ExpenseMergeEngine {
       createdAt: effectiveCreatedAt,
       updatedAt: effectiveUpdatedAt,
       isDeleted: false,
+      isPartialPaymentEnabled: mergedPartialEnabled,
+      paidAmountInPaise: mergedPaidPaise,
+      remainingAmountInPaise:
+          mergedPartialEnabled ? (amountInPaise - mergedPaidPaise).clamp(0, amountInPaise) : 0,
+      paymentStatus: ExpensePaymentStatus.derive(
+        amountInPaise: amountInPaise,
+        paidAmountInPaise: mergedPaidPaise,
+        isPartialPaymentEnabled: mergedPartialEnabled,
+      ),
+      partialPayments: mergedPartialList,
     );
   }
 
@@ -374,9 +423,27 @@ class ExpenseMergeEngine {
     if (a.amountInPaise != b.amountInPaise) return true;
     if (a.paidById != b.paidById) return true;
     if (a.splitType != b.splitType) return true;
+    if (a.isPartialPaymentEnabled != b.isPartialPaymentEnabled) return true;
+    if (a.paidAmountInPaise != b.paidAmountInPaise) return true;
     if (!_splitsEqual(a.splits, b.splits)) return true;
     if (!_mapsEqual(a.paidByMap, b.paidByMap)) return true;
+    if (!_partialPaymentsEqual(a.partialPayments, b.partialPayments)) return true;
     return false;
+  }
+
+  static bool _partialPaymentsEqual(
+    List<ExpensePartialPayment> a,
+    List<ExpensePartialPayment> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id ||
+          a[i].paidByMemberId != b[i].paidByMemberId ||
+          a[i].amountInPaise != b[i].amountInPaise) {
+        return false;
+      }
+    }
+    return true;
   }
 
   static bool _splitsEqual(List<ExpenseSplit> a, List<ExpenseSplit> b) {
@@ -413,11 +480,37 @@ class ExpenseMergeEngine {
         a.receiptUrl == b.receiptUrl &&
         a.voiceTranscript == b.voiceTranscript &&
         a.isDeleted == b.isDeleted &&
+        a.isPartialPaymentEnabled == b.isPartialPaymentEnabled &&
+        a.paidAmountInPaise == b.paidAmountInPaise &&
+        a.remainingAmountInPaise == b.remainingAmountInPaise &&
+        a.paymentStatus == b.paymentStatus &&
+        _partialPaymentsEqual(a.partialPayments, b.partialPayments) &&
         _splitsEqual(a.splits, b.splits) &&
         _mapsEqual(a.paidByMap, b.paidByMap);
   }
 
   static bool _areExpensesIdentical(Expense a, Expense b) => areExpensesIdentical(a, b);
+}
+
+/// Canonical facade exposing [mergeExpenses] for conflict-free offline & P2P reconciliation.
+class ExpenseMerge {
+  const ExpenseMerge._();
+
+  /// Deterministically merges [local] and [remote] (optionally against common [base]),
+  /// unioning unique partial payment entries and respecting soft-delete tombstones.
+  static Expense mergeExpenses({
+    required Expense local,
+    required Expense remote,
+    Expense? base,
+    void Function(FinancialConflictRecord)? onConflict,
+  }) {
+    return ExpenseMergeEngine.merge3Way(
+      local: local,
+      remote: remote,
+      base: base,
+      onConflict: onConflict,
+    );
+  }
 }
 
 /// Result of merging a local expense list with a successful server snapshot.
@@ -462,8 +555,18 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
   final localById = <String, Expense>{
     for (final expense in localExpenses) expense.id: expense,
   };
+  final localByCompositeKey = <String, Expense>{
+    for (final expense in localExpenses)
+      if (!expense.isDeleted &&
+          !pendingDeletedIds.contains(expense.id) &&
+          !tombstonedIds.contains(expense.id))
+        DeterministicLedgerReconciler.computeExpenseCompositeKeyForExpense(
+          expense,
+        ): expense,
+  };
   final serverIds = serverExpenses.map((expense) => expense.id).toSet();
   final merged = <String, Expense>{};
+  final canonicalIdByCompositeKey = <String, String>{};
   final remoteDeletedIds = <String>{};
   final localCreatedIds = <String>{};
   final localUpdatedIds = <String>{};
@@ -472,14 +575,33 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
   bool isBlocked(String id) =>
       pendingDeletedIds.contains(id) || tombstonedIds.contains(id);
 
+  String canonicalPairId(String a, String b) => a.compareTo(b) <= 0 ? a : b;
+
+  Expense retargetExpenseId(Expense expense, String canonicalId) {
+    if (expense.id == canonicalId) return expense;
+    final updatedPayments = expense.partialPayments
+        .map((p) => p.copyWith(expenseId: canonicalId))
+        .toList();
+    return expense.copyWith(
+      id: canonicalId,
+      partialPayments: updatedPayments,
+    );
+  }
+
   for (final server in serverExpenses) {
     if (server.isDeleted || isBlocked(server.id)) {
       remoteDeletedIds.add(server.id);
       continue;
     }
 
+    final compositeKey =
+        DeterministicLedgerReconciler.computeExpenseCompositeKeyForExpense(
+          server,
+        );
     final pending = pendingUpserts[server.id];
     final local = localById[server.id];
+    final alreadyMergedId = canonicalIdByCompositeKey[compositeKey];
+    final compositeLocal = localByCompositeKey[compositeKey];
 
     if (pending != null) {
       // Determine the true base ancestor for 3-way merge.
@@ -505,6 +627,7 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
         onConflict: (c) => financialConflicts.add(c),
       );
       merged[server.id] = mergedExpense;
+      canonicalIdByCompositeKey[compositeKey] = server.id;
       final bool hasRealChange = !ExpenseMergeEngine.areExpensesIdentical(mergedExpense, server);
       if (hasRealChange && mergedExpense.updatedAt.isAfter(server.updatedAt)) {
         localUpdatedIds.add(server.id);
@@ -520,6 +643,7 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
         onConflict: (c) => financialConflicts.add(c),
       );
       merged[server.id] = mergedExpense;
+      canonicalIdByCompositeKey[compositeKey] = server.id;
       final bool hasRealChange = !ExpenseMergeEngine.areExpensesIdentical(mergedExpense, server);
       if (hasRealChange && mergedExpense.updatedAt.isAfter(server.updatedAt)) {
         localUpdatedIds.add(server.id);
@@ -527,7 +651,33 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
       continue;
     }
 
+    if (alreadyMergedId != null && merged.containsKey(alreadyMergedId)) {
+      final existingMerged = merged.remove(alreadyMergedId)!;
+      final mergedComposite = ExpenseMergeEngine.merge3Way(
+        local: existingMerged,
+        remote: server,
+        onConflict: (c) => financialConflicts.add(c),
+      );
+      final targetId = canonicalPairId(alreadyMergedId, server.id);
+      merged[targetId] = retargetExpenseId(mergedComposite, targetId);
+      canonicalIdByCompositeKey[compositeKey] = targetId;
+      continue;
+    }
+
+    if (compositeLocal != null && !compositeLocal.isDeleted) {
+      final mergedComposite = ExpenseMergeEngine.merge3Way(
+        local: compositeLocal,
+        remote: server,
+        onConflict: (c) => financialConflicts.add(c),
+      );
+      final targetId = canonicalPairId(compositeLocal.id, server.id);
+      merged[targetId] = retargetExpenseId(mergedComposite, targetId);
+      canonicalIdByCompositeKey[compositeKey] = targetId;
+      continue;
+    }
+
     merged[server.id] = server;
+    canonicalIdByCompositeKey[compositeKey] = server.id;
   }
 
   for (final local in localExpenses) {
@@ -537,9 +687,31 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
     }
     if (merged.containsKey(local.id)) continue;
 
+    final compositeKey =
+        DeterministicLedgerReconciler.computeExpenseCompositeKeyForExpense(
+          local,
+        );
+    final existingCompositeTarget = canonicalIdByCompositeKey[compositeKey];
+    if (existingCompositeTarget != null &&
+        merged.containsKey(existingCompositeTarget)) {
+      final existing = merged.remove(existingCompositeTarget)!;
+      final pending = pendingUpserts[local.id];
+      final localToMerge = pending ?? local;
+      final mergedComposite = ExpenseMergeEngine.merge3Way(
+        local: localToMerge,
+        remote: existing,
+        onConflict: (c) => financialConflicts.add(c),
+      );
+      final targetId = canonicalPairId(localToMerge.id, existing.id);
+      merged[targetId] = retargetExpenseId(mergedComposite, targetId);
+      canonicalIdByCompositeKey[compositeKey] = targetId;
+      continue;
+    }
+
     final pending = pendingUpserts[local.id];
     if (pending != null) {
       merged[local.id] = pending;
+      canonicalIdByCompositeKey[compositeKey] = local.id;
       continue;
     }
 
@@ -548,12 +720,12 @@ ExpenseMergeOutcome mergeAuthoritativeExpenses({
     // Preserve it locally and schedule it to be synced/uploaded to the server.
     if (!serverIds.contains(local.id)) {
       merged[local.id] = local;
+      canonicalIdByCompositeKey[compositeKey] = local.id;
       localCreatedIds.add(local.id);
     }
   }
 
-  final expenses = merged.values.toList()
-    ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  final expenses = DeterministicLedgerReconciler.sortExpenses(merged.values);
 
   return ExpenseMergeOutcome(
     expenses: expenses,

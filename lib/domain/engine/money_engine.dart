@@ -130,4 +130,73 @@ class MoneyEngine {
     final sum = splits.fold(0, (prev, s) => prev + s.amountInPaise);
     return sum == totalPaise;
   }
+
+  /// Proportionally allocates [paidAmountInPaise] across [splits] using pure
+  /// 64-bit integer largest-remainder (Hamilton) math with zero floating-point
+  /// arithmetic and exact sum conservation (`sum == paidAmountInPaise`).
+  static List<ExpenseSplit> prorateSplitsForPaidAmount({
+    required int totalAmountInPaise,
+    required int paidAmountInPaise,
+    required List<ExpenseSplit> splits,
+    String? priorityMemberId,
+  }) {
+    if (splits.isEmpty) return const [];
+    if (paidAmountInPaise <= 0 || totalAmountInPaise <= 0) {
+      return splits
+          .map((s) => ExpenseSplit(
+                memberId: s.memberId,
+                amountInPaise: 0,
+                percentage: s.percentage,
+                shares: s.shares,
+              ))
+          .toList();
+    }
+    if (paidAmountInPaise >= totalAmountInPaise) {
+      return splits;
+    }
+
+    final splitSum = splits.fold<int>(0, (prev, s) => prev + s.amountInPaise);
+    final denominator = splitSum > 0 ? splitSum : totalAmountInPaise;
+
+    final baseShares = <int>[];
+    final remainders = <int>[];
+    var allocatedTotal = 0;
+
+    for (final split in splits) {
+      final numerator = split.amountInPaise * paidAmountInPaise;
+      final base = numerator ~/ denominator;
+      final rem = numerator % denominator;
+      baseShares.add(base);
+      remainders.add(rem);
+      allocatedTotal += base;
+    }
+
+    final deficit = paidAmountInPaise - allocatedTotal;
+    if (deficit > 0) {
+      final indices = List<int>.generate(splits.length, (i) => i);
+      indices.sort((a, b) {
+        final remCmp = remainders[b].compareTo(remainders[a]);
+        if (remCmp != 0) return remCmp;
+        if (priorityMemberId != null) {
+          final aIsPriority = splits[a].memberId == priorityMemberId;
+          final bIsPriority = splits[b].memberId == priorityMemberId;
+          if (aIsPriority != bIsPriority) return aIsPriority ? -1 : 1;
+        }
+        return a.compareTo(b);
+      });
+      for (var k = 0; k < deficit && k < indices.length; k++) {
+        baseShares[indices[k]] += 1;
+      }
+    }
+
+    return List<ExpenseSplit>.generate(
+      splits.length,
+      (i) => ExpenseSplit(
+        memberId: splits[i].memberId,
+        amountInPaise: baseShares[i],
+        percentage: splits[i].percentage,
+        shares: splits[i].shares,
+      ),
+    );
+  }
 }

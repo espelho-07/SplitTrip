@@ -28,6 +28,8 @@ class DebtTransfer {
 /// Comprehensive balance snapshot for a Trip.
 class BalanceSummary {
   final int totalTripSpentInPaise;
+  final int totalPaidInPaise;
+  final int totalRemainingLiabilityInPaise;
   final Map<String, int> memberNetBalances;
   final int currentUserNetBalanceInPaise;
   final List<DebtTransfer> debtsToPay;
@@ -36,6 +38,8 @@ class BalanceSummary {
 
   const BalanceSummary({
     required this.totalTripSpentInPaise,
+    this.totalPaidInPaise = 0,
+    this.totalRemainingLiabilityInPaise = 0,
     required this.memberNetBalances,
     required this.currentUserNetBalanceInPaise,
     required this.debtsToPay,
@@ -49,6 +53,8 @@ class BalanceSummary {
 
   Map<String, dynamic> toJson() => {
     'totalTripSpendingInPaise': totalTripSpentInPaise,
+    'totalPaidInPaise': totalPaidInPaise,
+    'totalRemainingLiabilityInPaise': totalRemainingLiabilityInPaise,
     'netBalancesInPaise': memberNetBalances,
     'currentUserNetBalanceInPaise': currentUserNetBalanceInPaise,
     'debtsToPay': debtsToPay.map((d) => d.toJson()).toList(),
@@ -75,8 +81,11 @@ class BalanceSummary {
         .map((d) => DebtTransfer.fromJson(d as Map<String, dynamic>))
         .toList();
 
+    final totalSpent = (json['totalTripSpendingInPaise'] as num?)?.toInt() ?? 0;
     return BalanceSummary(
-      totalTripSpentInPaise: (json['totalTripSpendingInPaise'] as num?)?.toInt() ?? 0,
+      totalTripSpentInPaise: totalSpent,
+      totalPaidInPaise: (json['totalPaidInPaise'] as num?)?.toInt() ?? totalSpent,
+      totalRemainingLiabilityInPaise: (json['totalRemainingLiabilityInPaise'] as num?)?.toInt() ?? 0,
       memberNetBalances: netBalances,
       currentUserNetBalanceInPaise: (json['currentUserNetBalanceInPaise'] as num?)?.toInt() ?? 0,
       debtsToPay: debtsToPay,
@@ -88,6 +97,8 @@ class BalanceSummary {
   static BalanceSummary empty() {
     return const BalanceSummary(
       totalTripSpentInPaise: 0,
+      totalPaidInPaise: 0,
+      totalRemainingLiabilityInPaise: 0,
       memberNetBalances: {},
       currentUserNetBalanceInPaise: 0,
       debtsToPay: [],

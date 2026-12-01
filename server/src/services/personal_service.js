@@ -356,6 +356,36 @@ class PersonalService {
     return { success: true, id: debtId };
   }
 
+  updatePersonalDebt(userId, debtId, data = {}, realtimeHub = null) {
+    const debt = db.get('personal_debts', debtId);
+    if (!debt || debt.isDeleted) {
+      throw AppError.notFound('Debt record not found');
+    }
+    if (debt.userId !== userId) {
+      throw AppError.forbidden('You are not authorized to update this debt');
+    }
+
+    const now = new Date().toISOString();
+    const updates = { updatedAt: now };
+    if (data.personName !== undefined) updates.personName = String(data.personName).trim();
+    if (data.description !== undefined) updates.description = data.description;
+    if (data.remainingAmountInPaise !== undefined) {
+      const rem = parseInt(data.remainingAmountInPaise, 10);
+      if (!isNaN(rem) && rem >= 0) {
+        updates.remainingAmountInPaise = rem;
+        updates.isSettled = rem === 0;
+      }
+    }
+    if (data.isSettled !== undefined) updates.isSettled = Boolean(data.isSettled);
+    if (data.date !== undefined) updates.date = data.date;
+
+    const updated = db.update('personal_debts', debtId, updates);
+    if (realtimeHub) {
+      realtimeHub.broadcastToUser(userId, 'personal_debt_updated', { debt: updated });
+    }
+    return updated;
+  }
+
   // ==========================================
   // 3. Personal Budgets
   // ==========================================

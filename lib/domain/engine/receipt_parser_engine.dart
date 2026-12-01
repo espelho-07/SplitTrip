@@ -91,8 +91,14 @@ class ReceiptParserEngine {
       RegExp(r'(?:subtotal|sub\s+total)\s*[:=]?\s*(?:₹|rs\.?|inr|\$)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)', caseSensitive: false),
     ];
 
+    final quantityLineRegex = RegExp(
+      r'\b(?:total\s*qty|total\s*quantity|qty|quantity|no\.?\s*of\s*items|total\s*items|items?\s*count)\b',
+      caseSensitive: false,
+    );
+
     for (final pattern in totalPatterns) {
       for (final line in lines.reversed) {
+        if (quantityLineRegex.hasMatch(line)) continue;
         final match = pattern.firstMatch(line);
         if (match != null && match.group(1) != null) {
           final cleaned = match.group(1)!.replaceAll(',', '');

@@ -57,3 +57,16 @@ class SettlementRecordedEvent extends AppEvent {
   final String tripId;
   SettlementRecordedEvent({required this.tripId});
 }
+
+/// Emitted after background outbox flush completes for one or more offline changes.
+class OutboxSyncedEvent extends AppEvent {
+  final int syncedCount;
+  OutboxSyncedEvent({required this.syncedCount});
+}
+
+/// Emitted after nearby P2P/BLE mesh exchange applies remote trip updates.
+class MeshSyncCompletedEvent extends AppEvent {
+  final String tripId;
+  final int appliedCount;
+  MeshSyncCompletedEvent({required this.tripId, required this.appliedCount});
+}

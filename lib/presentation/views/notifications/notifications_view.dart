@@ -2,12 +2,19 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../../core/config/app_config.dart';
+import '../../../core/design_system/motion.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_elevation.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
+import '../../../core/widgets/empty_state_view.dart';
+import '../../../core/widgets/kith_illustrated_badges.dart';
+import '../../../core/widgets/shimmer_skeleton.dart';
+import '../../../core/widgets/tactile_pressable.dart';
 import '../../../data/repositories/expense_repository.dart';
 import '../../../data/services/local_storage_service.dart';
 import '../../../domain/models/payment_verification_request.dart';
@@ -23,7 +30,12 @@ enum _DateGroup {
 }
 
 class NotificationsView extends StatefulWidget {
-  const NotificationsView({super.key});
+  final bool embedded;
+
+  const NotificationsView({
+    super.key,
+    this.embedded = false,
+  });
 
   @override
   State<NotificationsView> createState() => _NotificationsViewState();
@@ -39,6 +51,8 @@ class _NotificationsViewState extends State<NotificationsView> {
 
   List<AppNotificationItem> _notifications = [];
   String? _loadingNotificationId;
+  bool _isInitialLoading = true;
+  bool _isSyncing = false;
   StreamSubscription<AppNotificationItem>? _notifSub;
 
   @override
@@ -74,9 +88,15 @@ class _NotificationsViewState extends State<NotificationsView> {
   }
 
   Future<void> _loadNotifications() async {
-    final storage = context.read<LocalStorageService>();
+    final storage = Provider.of<LocalStorageService?>(context, listen: false);
+    if (storage == null) {
+      if (mounted) setState(() => _isInitialLoading = false);
+      return;
+    }
     final raw = storage.getSavedNotifications();
+    if (!mounted) return;
     setState(() {
+      _isInitialLoading = false;
       _pushEnabled = storage.getBool('notif_pref_push') ?? true;
       _expenseAlerts = storage.getBool('notif_pref_expense') ?? true;
       _settleAlerts = storage.getBool('notif_pref_settlement') ?? true;
@@ -97,8 +117,9 @@ class _NotificationsViewState extends State<NotificationsView> {
       final notifService = Provider.of<NotificationService?>(context, listen: false);
       final apiClient = Provider.of<ApiClient?>(context, listen: false);
       final expenseRepo = Provider.of<ExpenseRepository?>(context, listen: false);
-      final storage = context.read<LocalStorageService>();
-      if (notifService != null && apiClient != null) {
+      final storage = Provider.of<LocalStorageService?>(context, listen: false);
+      if (notifService != null && apiClient != null && storage != null) {
+        if (mounted) setState(() => _isSyncing = true);
         try {
           await notifService.syncServerNotifications(apiClient);
           if (expenseRepo != null) {
@@ -111,16 +132,19 @@ class _NotificationsViewState extends State<NotificationsView> {
               _notifications.sort(AppNotificationItem.compareNewestFirst);
             });
           }
-        } catch (_) {}
+        } catch (_) {
+        } finally {
+          if (mounted) setState(() => _isSyncing = false);
+        }
       }
     }
   }
 
   Future<void> _markAllAsRead() async {
     HapticHelper.medium();
-    final storage = context.read<LocalStorageService>();
+    final storage = Provider.of<LocalStorageService?>(context, listen: false);
     final apiClient = Provider.of<ApiClient?>(context, listen: false);
-    await storage.markAllNotificationsAsRead();
+    await storage?.markAllNotificationsAsRead();
     if (apiClient != null) {
       try {
         await apiClient.post('/notifications/read-all', body: {});
@@ -136,7 +160,6 @@ class _NotificationsViewState extends State<NotificationsView> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('All notifications marked as read ✓'),
-          backgroundColor: AppColors.emeraldPrimary,
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -152,23 +175,25 @@ class _NotificationsViewState extends State<NotificationsView> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => Container(
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF0F1418) : Colors.white,
+            color: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
             borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            border: Border.all(
-              color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
-            ),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 18.0),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            14,
+            20,
+            MediaQuery.paddingOf(ctx).bottom + 20,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Center(
                 child: Container(
-                  width: 40,
+                  width: 36,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: isDark ? Colors.white24 : Colors.black12,
+                    color: isDark ? Colors.white24 : const Color(0xFFDDDDDD),
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -176,14 +201,14 @@ class _NotificationsViewState extends State<NotificationsView> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  const Icon(Icons.tune_rounded, size: 20, color: AppColors.emeraldLight),
+                  const Icon(Icons.tune_rounded, size: 20, color: AppColors.rauschPrimary),
                   const SizedBox(width: 8),
                   Text(
                     l10n.notificationsSettingsTitle,
                     style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                     ),
                   ),
                 ],
@@ -237,20 +262,21 @@ class _NotificationsViewState extends State<NotificationsView> {
                   setState(() => _tripAlerts = v);
                 },
               ),
-              _buildPrefSwitch(
-                title: 'IPO Reminders & Status Alerts',
-                subtitle: 'Timely reminders for IPO opening, closing, allotment & listing',
-                value: _ipoAlerts,
-                isDark: isDark,
-                onChanged: (v) {
-                  final storage = context.read<LocalStorageService>();
-                  final notifService = context.read<NotificationService>();
-                  storage.setBool('notif_pref_ipo', v);
-                  notifService.setPreference(NotificationCategory.ipoActivity, v);
-                  setSheetState(() => _ipoAlerts = v);
-                  setState(() => _ipoAlerts = v);
-                },
-              ),
+              if (AppConfig.enableIpoModule)
+                _buildPrefSwitch(
+                  title: 'IPO Reminders & Status Alerts',
+                  subtitle: 'Timely reminders for IPO opening, closing, allotment & listing',
+                  value: _ipoAlerts,
+                  isDark: isDark,
+                  onChanged: (v) {
+                    final storage = context.read<LocalStorageService>();
+                    final notifService = context.read<NotificationService>();
+                    storage.setBool('notif_pref_ipo', v);
+                    notifService.setPreference(NotificationCategory.ipoActivity, v);
+                    setSheetState(() => _ipoAlerts = v);
+                    setState(() => _ipoAlerts = v);
+                  },
+                ),
               const SizedBox(height: 24),
             ],
           ),
@@ -279,14 +305,14 @@ class _NotificationsViewState extends State<NotificationsView> {
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
-                    color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
                   ),
                 ),
                 Text(
                   subtitle,
                   style: TextStyle(
-                    fontSize: 11,
-                    color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                    fontSize: 11.5,
+                    color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                   ),
                 ),
               ],
@@ -294,7 +320,7 @@ class _NotificationsViewState extends State<NotificationsView> {
           ),
           Switch.adaptive(
             value: value,
-            activeTrackColor: AppColors.emeraldLight,
+            activeTrackColor: AppColors.rauschPrimary,
             onChanged: (v) {
               HapticHelper.selection();
               onChanged(v);
@@ -371,57 +397,39 @@ class _NotificationsViewState extends State<NotificationsView> {
     final l10n = context.l10n;
     final items = _filteredList;
     final unreadCount = _notifications.where((n) => !n.isRead).length;
+    final canvas = isDark ? AppColors.darkBackground : AppColors.canvasBackground;
+    final cardSurface = isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface;
+    final hairline = isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle;
+    final ink = isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary;
 
-    return Scaffold(
-      backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Row(
-          children: [
-            Text(
-              l10n.notificationsTitle,
-              style: AppTypography.titleMedium(isDark: isDark),
-            ),
-            if (unreadCount > 0) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AppColors.rauschPrimary,
-                  borderRadius: AppRadius.pillBorder,
-                ),
-                child: Text(
-                  '$unreadCount',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.done_all_rounded, size: 20),
-            tooltip: l10n.notificationsMarkRead,
-            onPressed: _notifications.isEmpty ? null : _markAllAsRead,
-          ),
-          IconButton(
-            icon: const Icon(Icons.tune_rounded, size: 20),
-            tooltip: l10n.notificationsSettingsTitle,
-            onPressed: () => _showPreferencesSheet(context, isDark, l10n),
-          ),
-        ],
-      ),
-      body: Column(
+    final bodyContent = KithBouncingDotsOverlay(
+      isLoading: _isSyncing,
+      child: Column(
         children: [
+          if (widget.embedded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 14, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Activity',
+                      style: AppTypography.displayHero(isDark: isDark),
+                    ),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.done_all_rounded, size: 20, color: ink),
+                    tooltip: l10n.notificationsMarkRead,
+                    onPressed: _notifications.isEmpty ? null : _markAllAsRead,
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.tune_rounded, size: 20, color: ink),
+                    tooltip: l10n.notificationsSettingsTitle,
+                    onPressed: () => _showPreferencesSheet(context, isDark, l10n),
+                  ),
+                ],
+              ),
+            ),
           Container(
             height: 44,
             margin: const EdgeInsets.symmetric(vertical: 6.0),
@@ -435,17 +443,88 @@ class _NotificationsViewState extends State<NotificationsView> {
                 _buildFilterChip('settlements', l10n.notificationsTabSettlements, isDark),
                 _buildFilterChip('trips', 'Trips', isDark),
                 _buildFilterChip('members', 'Members', isDark),
-                _buildFilterChip('ipos', 'IPOs', isDark),
               ],
             ),
           ),
           Expanded(
-            child: items.isEmpty
-                ? _buildEmptyState(isDark, l10n)
-                : _buildGroupedList(items, isDark),
+            child: _isInitialLoading && items.isEmpty
+                ? const NotificationsSkeleton()
+                : items.isEmpty
+                    ? _buildEmptyState(isDark, l10n)
+                    : _buildGroupedList(items, isDark),
           ),
         ],
       ),
+    );
+
+    if (widget.embedded) {
+      return Container(
+        color: canvas,
+        child: bodyContent,
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: canvas,
+      appBar: AppBar(
+        backgroundColor: cardSurface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: hairline),
+        ),
+        leadingWidth: 56,
+        leading: KithCircularBackButton(
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Row(
+          children: [
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  l10n.notificationsTitle,
+                  maxLines: 1,
+                  style: AppTypography.titleLarge(isDark: isDark),
+                ),
+              ),
+            ),
+            if (unreadCount > 0) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.rauschPrimary,
+                  borderRadius: AppRadius.pillBorder,
+                ),
+                child: Text(
+                  '$unreadCount',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: Icon(Icons.done_all_rounded, size: 20, color: ink),
+            tooltip: l10n.notificationsMarkRead,
+            onPressed: _notifications.isEmpty ? null : _markAllAsRead,
+          ),
+          IconButton(
+            icon: Icon(Icons.tune_rounded, size: 20, color: ink),
+            tooltip: l10n.notificationsSettingsTitle,
+            onPressed: () => _showPreferencesSheet(context, isDark, l10n),
+          ),
+        ],
+      ),
+      body: bodyContent,
     );
   }
 
@@ -458,8 +537,8 @@ class _NotificationsViewState extends State<NotificationsView> {
 
     return RefreshIndicator(
       onRefresh: _syncNotifications,
-      color: AppColors.emeraldLight,
-      backgroundColor: isDark ? const Color(0xFF0F1418) : Colors.white,
+      color: AppColors.rauschPrimary,
+      backgroundColor: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
         physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
@@ -511,7 +590,10 @@ class _NotificationsViewState extends State<NotificationsView> {
     final isSelected = _selectedFilter == key;
     return Padding(
       padding: const EdgeInsets.only(right: 8.0),
-      child: GestureDetector(
+      child: TactilePressable(
+        pressedScale: 0.96,
+        isPrimaryAction: false,
+        borderRadius: AppRadius.pillBorder,
         onTap: () {
           HapticHelper.selection();
           setState(() => _selectedFilter = key);
@@ -581,21 +663,27 @@ class _NotificationsViewState extends State<NotificationsView> {
         break;
       case NotificationType.expense:
         icon = Icons.receipt_long_rounded;
-        iconColor = AppColors.emeraldLight;
-        iconBg = AppColors.emeraldLight.withValues(alpha: 0.15);
+        iconColor = AppColors.airbnbSuccess;
+        iconBg = isDark
+            ? AppColors.positiveGreenDark.withValues(alpha: 0.16)
+            : AppColors.successSoftTint;
         break;
       case NotificationType.trip:
         final isMemberEvent = item.subtype?.toLowerCase().contains('member') == true ||
             item.title.toLowerCase().contains('member') ||
             item.title.toLowerCase().contains('joined');
         icon = isMemberEvent ? Icons.person_add_alt_1_rounded : Icons.flight_takeoff_rounded;
-        iconColor = AppColors.indigoAccent;
-        iconBg = AppColors.indigoAccent.withValues(alpha: 0.15);
+        iconColor = AppColors.rauschPrimary;
+        iconBg = isDark
+            ? AppColors.rauschPrimary.withValues(alpha: 0.16)
+            : AppColors.rauschSoftTint;
         break;
       case NotificationType.ipo:
         icon = Icons.show_chart_rounded;
-        iconColor = isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary;
-        iconBg = (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.15);
+        iconColor = AppColors.rauschPrimary;
+        iconBg = isDark
+            ? AppColors.rauschPrimary.withValues(alpha: 0.16)
+            : AppColors.rauschSoftTint;
         break;
       case NotificationType.system:
         icon = Icons.auto_awesome_rounded;
@@ -606,7 +694,10 @@ class _NotificationsViewState extends State<NotificationsView> {
 
     final isLoadingThis = _loadingNotificationId == item.id;
 
-    return GestureDetector(
+    return TactilePressable(
+      pressedScale: 0.985,
+      isPrimaryAction: false,
+      borderRadius: AppRadius.xlBorder,
       onTap: () async {
         HapticHelper.light();
         setState(() {
@@ -631,18 +722,41 @@ class _NotificationsViewState extends State<NotificationsView> {
           if (item.type == NotificationType.settlement) {
             final currentUserId = authVm?.currentUser?.id;
             if (currentUserId != null) {
-              var pending = storage.getPendingVerificationsForReceiver(userId: currentUserId);
-              if (pending.isEmpty) {
-                if (expenseRepo != null) {
-                  await expenseRepo.syncPendingVerifications(currentUserId);
-                  pending = storage.getPendingVerificationsForReceiver(userId: currentUserId);
+              final routeUri = item.route != null ? Uri.tryParse(item.route!) : null;
+              final targetSettlementId = routeUri?.queryParameters['settlementId'];
+
+              Map<String, dynamic>? findSavedMatch() {
+                final all = storage.getSavedPaymentVerifications();
+                if (targetSettlementId != null && targetSettlementId.isNotEmpty) {
+                  final exact = all.where(
+                    (p) =>
+                        p['settlementId']?.toString() == targetSettlementId ||
+                        p['id']?.toString() == targetSettlementId ||
+                        p['id']?.toString() == 'pvr_$targetSettlementId',
+                  ).firstOrNull;
+                  if (exact != null) return exact;
                 }
+                final pending = storage.getPendingVerificationsForReceiver(userId: currentUserId);
+                if (pending.isNotEmpty) return pending.first;
+                return all.where(
+                  (p) => p['receiverUserId']?.toString() == currentUserId,
+                ).firstOrNull;
               }
-              if (pending.isNotEmpty) {
-                final req = PaymentVerificationRequest.fromJson(pending.first);
+
+              var match = findSavedMatch();
+              if (match == null && expenseRepo != null) {
+                await expenseRepo.syncPendingVerifications(currentUserId);
+                match = findSavedMatch();
+              }
+              if (match != null) {
+                final req = PaymentVerificationRequest.fromJson(match);
                 if (mounted) {
                   setState(() => _loadingNotificationId = null);
-                  await PaymentVerificationView.show(context, request: req);
+                  await PaymentVerificationView.show(
+                    context,
+                    request: req,
+                    allowReadOnlyIfResolved: true,
+                  );
                   _loadNotifications();
                   return;
                 }
@@ -665,18 +779,19 @@ class _NotificationsViewState extends State<NotificationsView> {
         }
       },
       child: Container(
-        padding: const EdgeInsets.all(14.0),
+        padding: const EdgeInsets.all(16.0),
         decoration: BoxDecoration(
           color: isDark
-              ? (item.isRead ? AppColors.darkSurfaceCard : AppColors.darkSurfaceSubtle)
-              : (item.isRead ? AppColors.canvas : AppColors.surface1),
-          borderRadius: AppRadius.cardBorder,
+              ? (item.isRead ? AppColors.darkSurfaceCard : AppColors.darkSurfaceElevated)
+              : AppColors.cardSurface,
+          borderRadius: AppRadius.xlBorder,
           border: Border.all(
             color: isDark
-                ? (item.isRead ? AppColors.darkBorderSubtle : AppColors.rauschPrimary.withValues(alpha: 0.35))
+                ? (item.isRead ? AppColors.darkBorderSubtle : AppColors.rauschPrimary.withValues(alpha: 0.45))
                 : (item.isRead ? AppColors.borderSubtle : AppColors.rauschPrimary.withValues(alpha: 0.45)),
-            width: item.isRead ? 1 : 1.2,
+            width: item.isRead ? 1.0 : 1.3,
           ),
+          boxShadow: isDark ? AppElevation.darkCard : AppElevation.lightCard,
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -690,13 +805,12 @@ class _NotificationsViewState extends State<NotificationsView> {
               ),
               alignment: Alignment.center,
               child: isLoadingThis
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: AppColors.rauschPrimary,
-                      ),
+                  ? const KithBouncingDotsLoader(
+                      elevatedPill: false,
+                      dotColor: AppColors.rauschPrimary,
+                      dotSize: 4,
+                      spacing: 3,
+                      padding: EdgeInsets.zero,
                     )
                   : Icon(icon, color: iconColor, size: 20),
             ),
@@ -806,13 +920,12 @@ class _NotificationsViewState extends State<NotificationsView> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 if (isLoadingThis) ...[
-                                  const SizedBox(
-                                    width: 11,
-                                    height: 11,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 1.8,
-                                      color: AppColors.rauschPrimary,
-                                    ),
+                                  const KithBouncingDotsLoader(
+                                    elevatedPill: false,
+                                    dotColor: AppColors.rauschPrimary,
+                                    dotSize: 3.5,
+                                    spacing: 2.5,
+                                    padding: EdgeInsets.zero,
                                   ),
                                   const SizedBox(width: 6),
                                   const Text(
@@ -861,39 +974,10 @@ class _NotificationsViewState extends State<NotificationsView> {
   }
 
   Widget _buildEmptyState(bool isDark, AppLocalizations l10n) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(
-              color: AppColors.emeraldLight.withValues(alpha: 0.12),
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: const Icon(Icons.notifications_off_rounded, size: 36, color: AppColors.emeraldLight),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            l10n.notificationsEmptyTitle,
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            l10n.notificationsEmptyDesc,
-            style: TextStyle(
-              fontSize: 13,
-              color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
-            ),
-          ),
-        ],
-      ),
+    return EmptyStateView(
+      illustration: const KithIllustratedBellOrReceiptBadge(size: 72),
+      title: 'No notifications yet',
+      subtitle: l10n.notificationsEmptyDesc,
     );
   }
 }

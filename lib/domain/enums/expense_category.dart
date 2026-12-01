@@ -76,22 +76,28 @@ enum ExpenseCategory {
   IconData get icon {
     switch (this) {
       case ExpenseCategory.transport:
-        return Icons.directions_car_outlined;
+        return Icons.directions_car_rounded;
       case ExpenseCategory.food:
-        return Icons.restaurant_outlined;
+        return Icons.restaurant_rounded;
       case ExpenseCategory.stay:
-        return Icons.hotel_outlined;
+        return Icons.hotel_rounded;
       case ExpenseCategory.drinks:
-        return Icons.local_bar_outlined;
+        return Icons.local_bar_rounded;
       case ExpenseCategory.activities:
-        return Icons.sports_tennis_outlined;
+        return Icons.sports_tennis_rounded;
       case ExpenseCategory.shopping:
-        return Icons.shopping_bag_outlined;
+        return Icons.shopping_bag_rounded;
       case ExpenseCategory.groceries:
-        return Icons.shopping_cart_outlined;
+        return Icons.shopping_cart_rounded;
       case ExpenseCategory.general:
-        return Icons.receipt_long_outlined;
+        return Icons.receipt_long_rounded;
     }
+  }
+
+  /// Cohesive, airy pastel container background that pairs gently with Rausch coral
+  /// and neutral warm-paper cards in both light and dark themes.
+  Color softTint({required bool isDark}) {
+    return color.withValues(alpha: isDark ? 0.18 : 0.11);
   }
 
   Color get color {

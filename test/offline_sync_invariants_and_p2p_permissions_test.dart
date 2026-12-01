@@ -181,7 +181,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.text('Trip Synchronization'), findsOneWidget);
-      expect(find.text('Kith Cloud (Supabase)'), findsOneWidget);
+      expect(find.text('Kith Cloud'), findsOneWidget);
       expect(find.text('Offline Mode • Changes Queued'), findsOneWidget);
       expect(find.text('All Sources Synchronized 🎉'), findsNothing);
       expect(find.text('Search Nearby / Bluetooth Devices'), findsOneWidget);

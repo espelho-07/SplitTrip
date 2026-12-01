@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../../core/network/api_client.dart';
+import '../../../core/design_system/motion.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../data/services/sync_service.dart';
+import '../../views/onboarding/widgets/recovery_key_sheet.dart';
 import '../../views/sync/offline_synchronization_sheet.dart';
 
 /// Top-level reactive connectivity and synchronization status bar.
@@ -20,25 +21,89 @@ class GlobalSyncStatusBar extends StatefulWidget {
 }
 
 class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
+  static const Duration _transientDebounce = Duration(milliseconds: 300);
+
   StreamSubscription<SyncStatus>? _statusSub;
+  StreamSubscription<int>? _outboxSub;
+  Timer? _debounceTimer;
+  SyncService? _boundSync;
+
+  SyncStatus _displayedStatus = SyncStatus.synced;
+  int _displayedPendingCount = 0;
+  int _displayedQuarantinedCount = 0;
+  bool _displayedSessionExpired = false;
+  String? _displayedErrorMessage;
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final syncService = Provider.of<SyncService?>(context, listen: false);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final syncService = Provider.of<SyncService?>(context, listen: false);
+    if (!identical(syncService, _boundSync)) {
+      _statusSub?.cancel();
+      _outboxSub?.cancel();
+      _debounceTimer?.cancel();
+      _boundSync = syncService;
       if (syncService != null) {
-        _statusSub = syncService.statusStream.listen((_) {
-          if (mounted) setState(() {});
+        _captureFrom(syncService);
+        _statusSub = syncService.statusStream.distinct().listen((_) {
+          _scheduleStabilizedUpdate();
+        });
+        _outboxSub = syncService.outboxCountStream.distinct().listen((_) {
+          _scheduleStabilizedUpdate();
         });
       }
-    });
+    }
+  }
+
+  void _captureFrom(SyncService syncService) {
+    _displayedStatus = syncService.currentStatus;
+    _displayedPendingCount = syncService.pendingMutationCount;
+    _displayedQuarantinedCount = syncService.quarantinedCount;
+    _displayedSessionExpired = syncService.isSessionExpired;
+    _displayedErrorMessage = syncService.lastErrorMessage;
+  }
+
+  bool _hasSameState(SyncService syncService) {
+    return _displayedStatus == syncService.currentStatus &&
+        _displayedPendingCount == syncService.pendingMutationCount &&
+        _displayedQuarantinedCount == syncService.quarantinedCount &&
+        _displayedSessionExpired == syncService.isSessionExpired &&
+        _displayedErrorMessage == syncService.lastErrorMessage;
+  }
+
+  void _scheduleStabilizedUpdate() {
+    if (!mounted || _boundSync == null) return;
+    final syncService = _boundSync!;
+    if (_hasSameState(syncService)) return;
+
+    final nextStatus = syncService.currentStatus;
+    final isTransient = nextStatus == SyncStatus.pending ||
+        nextStatus == SyncStatus.syncing ||
+        nextStatus == SyncStatus.reconnecting;
+
+    _debounceTimer?.cancel();
+    if (isTransient) {
+      // Debounce rapid transient states (pending -> syncing -> 401/synced)
+      // so the banner stays calm and never flickers every couple of seconds.
+      _debounceTimer = Timer(_transientDebounce, () {
+        if (!mounted || _boundSync == null) return;
+        if (_hasSameState(_boundSync!)) return;
+        setState(() {
+          _captureFrom(_boundSync!);
+        });
+      });
+    } else {
+      setState(() {
+        _captureFrom(syncService);
+      });
+    }
   }
 
   @override
   void dispose() {
+    _debounceTimer?.cancel();
     _statusSub?.cancel();
+    _outboxSub?.cancel();
     super.dispose();
   }
 
@@ -47,13 +112,33 @@ class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
     final syncService = Provider.of<SyncService?>(context);
     if (syncService == null) return const SizedBox.shrink();
 
-    final status = syncService.currentStatus;
-    final pendingCount = syncService.pendingMutationCount;
-    final quarantinedCount = syncService.quarantinedCount;
+    // Sync immediately on initial/inherited rebuild if no debounce timer is active
+    // and the live status is non-transient (error/offline/synced).
+    final liveStatus = syncService.currentStatus;
+    final isLiveTransient = liveStatus == SyncStatus.pending ||
+        liveStatus == SyncStatus.syncing ||
+        liveStatus == SyncStatus.reconnecting;
+    if (!isLiveTransient || (_debounceTimer == null || !_debounceTimer!.isActive)) {
+      if (!isLiveTransient && !_hasSameState(syncService)) {
+        _captureFrom(syncService);
+      }
+    }
+
+    final status = _displayedStatus;
+    final pendingCount = _displayedPendingCount;
+    final quarantinedCount = _displayedQuarantinedCount;
+    final isSessionExpired = _displayedSessionExpired;
+    final lastErrorMessage = _displayedErrorMessage;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     // Normal state: fully synced and not offline -> hide completely
     if (status == SyncStatus.synced && pendingCount == 0 && quarantinedCount == 0) {
+      return const SizedBox.shrink();
+    }
+    if (status == SyncStatus.error &&
+        !isSessionExpired &&
+        pendingCount == 0 &&
+        quarantinedCount == 0) {
       return const SizedBox.shrink();
     }
 
@@ -103,21 +188,9 @@ class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
         textColor = isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary;
         iconData = Icons.cloud_queue_rounded;
         message = pendingCount > 1
-            ? '$pendingCount changes waiting to sync'
-            : 'Your changes are waiting to sync.';
-        actionLabel = 'Sync now';
-        onAction = () async {
-          HapticHelper.medium();
-          final apiClient = Provider.of<ApiClient?>(context, listen: false);
-          if (apiClient != null && !syncService.isProcessing) {
-            await syncService.flushQueue(apiClient, force: true);
-            if (context.mounted) {
-              if (syncService.pendingMutationCount > 0 || syncService.quarantinedCount > 0) {
-                OfflineSynchronizationSheet.show(context);
-              }
-            }
-          }
-        };
+            ? '$pendingCount changes syncing automatically'
+            : 'Saving & syncing automatically...';
+        showSpinner = true;
         break;
 
       case SyncStatus.reconnecting:
@@ -133,7 +206,7 @@ class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
         bgColor = isDark ? const Color(0xFF2B1116) : const Color(0xFFFFF1F2);
         borderColor = const Color(0xFFE11D48).withValues(alpha: 0.35);
         textColor = const Color(0xFFE11D48);
-        if (syncService.isSessionExpired) {
+        if (isSessionExpired) {
           iconData = Icons.lock_clock_rounded;
           message = 'Your session has expired. Sign in again to synchronize your changes.';
           actionLabel = 'Sign in';
@@ -143,12 +216,16 @@ class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
           actionLabel = 'Review';
         } else {
           iconData = Icons.sync_problem_rounded;
-          message = syncService.lastErrorMessage ?? 'Unable to sync right now. Your local changes are preserved.';
+          message = lastErrorMessage ?? 'Unable to sync right now. Your local changes are preserved.';
           actionLabel = 'Review';
         }
         onAction = () {
           HapticHelper.light();
-          OfflineSynchronizationSheet.show(context);
+          if (isSessionExpired) {
+            RecoveryKeySheet.show(context);
+          } else {
+            OfflineSynchronizationSheet.show(context);
+          }
         };
         break;
 
@@ -160,7 +237,11 @@ class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
       behavior: HitTestBehavior.opaque,
       onTap: () {
         HapticHelper.light();
-        OfflineSynchronizationSheet.show(context);
+        if (_displayedStatus == SyncStatus.error && isSessionExpired) {
+          RecoveryKeySheet.show(context);
+        } else {
+          OfflineSynchronizationSheet.show(context);
+        }
       },
       child: Container(
         width: double.infinity,
@@ -174,13 +255,12 @@ class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
         child: Row(
           children: [
             if (showSpinner)
-              SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: textColor,
-                ),
+              KithBouncingDotsLoader(
+                dotSize: 4.0,
+                spacing: 3.0,
+                dotColor: textColor,
+                elevatedPill: false,
+                padding: EdgeInsets.zero,
               )
             else
               Icon(iconData, size: 15, color: textColor),

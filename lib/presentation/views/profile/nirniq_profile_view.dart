@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../../core/design_system/motion.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/payment/upi_validator.dart';
 import '../../../core/theme/app_colors.dart';
@@ -8,6 +9,7 @@ import '../../../core/theme/app_radius.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/kith_components.dart';
 import '../../../core/widgets/member_avatar.dart';
+import '../../../core/widgets/tactile_pressable.dart';
 import '../../../data/services/local_storage_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../widgets/progress/progress.dart';
@@ -139,8 +141,8 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
+        leadingWidth: 56,
+        leading: KithCircularBackButton(
           onPressed: () => context.pop(),
         ),
         title: Text(
@@ -152,16 +154,18 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
             padding: const EdgeInsets.only(right: 16.0),
             child: _isSaving
                 ? const Center(
-                    child: SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF14B8A6)),
+                    child: KithBouncingDotsLoader(
+                      dotSize: 5.0,
+                      spacing: 4.0,
+                      dotColor: AppColors.rauschPrimary,
+                      elevatedPill: false,
+                      padding: EdgeInsets.zero,
                     ),
                   )
                 : TextButton(
                     onPressed: _handleSave,
                     style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFF14B8A6),
+                      foregroundColor: AppColors.rauschPrimary,
                       textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                     ),
                     child: Text(l10n.actionSave),

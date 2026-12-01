@@ -2,18 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/config/app_config.dart';
+import '../../../core/design_system/kith_motion.dart';
 import '../../../core/services/kith_contacts_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
-import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/kith_components.dart';
 import '../../../core/widgets/member_avatar.dart';
+import '../../../core/widgets/shimmer_skeleton.dart';
+import '../../../core/widgets/tactile_pressable.dart';
 import '../../../data/repositories/trip_repository.dart';
 import '../../../domain/models/trip.dart';
 import '../../../domain/models/trip_member.dart';
+import '../../router/app_router.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/trip_detail_viewmodel.dart';
 import 'widgets/merge_members_sheet.dart';
@@ -24,7 +27,7 @@ class ManageMembersView extends StatefulWidget {
   const ManageMembersView({super.key, required this.tripId});
 
   static Route<void> route(String tripId) {
-    return MaterialPageRoute(
+    return KithPredictiveSlidePage.route(
       builder: (_) => ManageMembersView(tripId: tripId),
     );
   }
@@ -44,14 +47,15 @@ class _ManageMembersViewState extends State<ManageMembersView> {
 
     if (trip == null) {
       return Scaffold(
-        backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
-        appBar: AppBar(leading: const BackButton()),
-        body: const Center(
-          child: CircularProgressIndicator(
-            strokeWidth: 2.5,
-            color: AppColors.rauschPrimary,
-          ),
+        backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
+        appBar: AppBar(
+          backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          leadingWidth: 56,
+          leading: KithCircularBackButton(onPressed: () => Navigator.pop(context)),
         ),
+        body: const TripDetailSkeleton(),
       );
     }
 
@@ -63,13 +67,16 @@ class _ManageMembersViewState extends State<ManageMembersView> {
 
 
     return Scaffold(
-      backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
+      backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
       appBar: AppBar(
-        title: Text('Manage Members', style: AppTypography.titleMedium(isDark: isDark)),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
+        backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leadingWidth: 56,
+        leading: KithCircularBackButton(
           onPressed: () => Navigator.pop(context),
         ),
+        title: Text('Manage Members', style: AppTypography.titleMedium(isDark: isDark)),
         actions: [
           IconButton(
             icon: const Icon(Icons.person_add_alt_1_rounded, color: AppColors.rauschPrimary),
@@ -83,12 +90,12 @@ class _ManageMembersViewState extends State<ManageMembersView> {
         children: [
           // Admin Status Banner
           Container(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
-              color: isDark ? AppColors.darkSurfaceCard : AppColors.surface1,
-              borderRadius: AppRadius.cardBorder,
+              color: isDark ? AppColors.darkSurfaceCard : Colors.white,
+              borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+                color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
                 width: 1,
               ),
             ),
@@ -291,13 +298,13 @@ class _ManageMembersViewState extends State<ManageMembersView> {
     final isSelf = member.userId == currentUserId || member.id == currentUserId;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurfaceCard : AppColors.canvas,
-        borderRadius: AppRadius.cardBorder,
+        color: isDark ? AppColors.darkSurfaceCard : Colors.white,
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+          color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
           width: 1,
         ),
       ),
@@ -362,17 +369,19 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: AppColors.babuTeal.withValues(alpha: 0.12),
+                    color: isDark
+                        ? AppColors.positiveGreenDark.withValues(alpha: 0.14)
+                        : AppColors.successSoftTint,
                     borderRadius: AppRadius.buttonBorder,
                   ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.check_circle_rounded, size: 12, color: AppColors.babuTeal),
+                      Icon(Icons.check_circle_rounded, size: 12, color: AppColors.airbnbSuccess),
                       SizedBox(width: 4),
                       Text(
                         'KITH Member',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.babuTeal),
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.airbnbSuccess),
                       ),
                     ],
                   ),
@@ -474,147 +483,166 @@ class _ManageMembersViewState extends State<ManageMembersView> {
     );
   }
 
-  void _showAddMemberDialog(BuildContext parentContext, TripDetailViewModel vm, String currentUserId) {
-    final controller = TextEditingController();
-    showDialog(
-      context: parentContext,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add Trip Member', style: TextStyle(fontWeight: FontWeight.w800)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Enter your friend\'s name to add them to this trip and split expenses.',
-              style: TextStyle(fontSize: 13),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              textCapitalization: TextCapitalization.words,
-              decoration: InputDecoration(
-                labelText: 'Name',
-                hintText: 'e.g. Rahul',
-                prefixIcon: const Icon(Icons.person_outline_rounded),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.contacts_rounded, color: AppColors.rauschPrimary),
-                  tooltip: 'Pick from contacts',
-                  onPressed: () async {
-                    HapticHelper.light();
-                    try {
-                      final contact = await KithContactsService.pickContact();
-                      if (contact != null && contact.name.trim().isNotEmpty) {
-                        controller.text = contact.name.trim();
-                        HapticHelper.medium();
-                      }
-                    } catch (e) {
-                      debugPrint('[ManageMembersView] Failed to pick contact: $e');
-                    }
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          AppButton(
-            text: 'Add',
-            height: 40.0,
-            onPressed: () async {
-              final name = controller.text.trim();
-              if (name.isEmpty) return;
-              final trip = vm.trip;
-              if (trip != null && trip.members.any((m) => !m.isMerged && m.displayName.trim().toLowerCase() == name.toLowerCase())) {
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(parentContext).showSnackBar(
-                  SnackBar(content: Text('"$name" is already a member of this trip.')),
-                );
-                return;
-              }
-              Navigator.pop(ctx);
-              final messenger = ScaffoldMessenger.of(parentContext);
-              try {
-                await vm.addMember(name, currentUserId);
-                HapticHelper.heavy();
-                messenger.showSnackBar(
-                  SnackBar(content: Text('Added "$name" to trip ✓')),
-                );
-              } catch (e) {
-                messenger.showSnackBar(
-                  SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
-                );
-              }
-            },
+  Future<void> _showAddMemberDialog(
+    BuildContext parentContext,
+    TripDetailViewModel vm,
+    String currentUserId,
+  ) async {
+    final existingNames = (vm.trip?.members ?? const <TripMember>[])
+        .where((m) => !m.isMerged)
+        .map((m) => m.displayName.trim().toLowerCase())
+        .toSet();
 
-          ),
-        ],
-      ),
+    final name = await showKithModalBottomSheet<String>(
+      context: parentContext,
+      builder: (_) => const _ManageAddMemberSheet(),
     );
+
+    if (!mounted || name == null || name.isEmpty) return;
+
+    if (existingNames.contains(name.toLowerCase())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('"$name" is already a member of this trip.')),
+      );
+      return;
+    }
+
+    try {
+      await vm.addMember(name, currentUserId);
+      if (!mounted) return;
+      HapticHelper.heavy();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Added "$name" to trip ✓')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
+      );
+    }
   }
 
   void _showRenameDialog(BuildContext parentContext, TripMember member, TripDetailViewModel vm, String currentUserId) {
     final controller = TextEditingController(text: member.displayName);
-    showDialog(
+    final isDark = Theme.of(parentContext).brightness == Brightness.dark;
+    final cardBg = isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface;
+    final subtle = isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground;
+    final border = isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB);
+    final ink = isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary;
+    final muted = isDark ? AppColors.darkTextSecondary : AppColors.inkMuted;
+
+    showModalBottomSheet<void>(
       context: parentContext,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Rename Participant', style: TextStyle(fontWeight: FontWeight.w800)),
-        content: Column(
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: AppRadius.topSheetBorder,
+        ),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          12,
+          20,
+          MediaQuery.viewInsetsOf(ctx).bottom + MediaQuery.paddingOf(ctx).bottom + 20,
+        ),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white24 : const Color(0xFFDDDDDD),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Rename Participant',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink),
+            ),
+            const SizedBox(height: 6),
             Text(
               'Change the display name for unclaimed member "${member.displayName}".',
-              style: const TextStyle(fontSize: 13),
+              style: TextStyle(fontSize: 13.5, color: muted),
             ),
             const SizedBox(height: 16),
             TextField(
               controller: controller,
               autofocus: true,
               textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
+              style: TextStyle(fontWeight: FontWeight.w600, color: ink),
+              decoration: InputDecoration(
                 labelText: 'Display Name',
-                prefixIcon: Icon(Icons.badge_outlined),
+                prefixIcon: Icon(Icons.badge_outlined, color: muted),
+                filled: true,
+                fillColor: subtle,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: border),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: border),
+                ),
               ),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      side: BorderSide(color: border),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: Text('Cancel', style: TextStyle(color: ink, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      backgroundColor: AppColors.rauschPrimary,
+                      foregroundColor: Colors.white,
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: () async {
+                      final newName = controller.text.trim();
+                      if (newName.isEmpty || newName == member.displayName) {
+                        Navigator.pop(ctx);
+                        return;
+                      }
+                      Navigator.pop(ctx);
+                      final messenger = ScaffoldMessenger.of(parentContext);
+                      try {
+                        await vm.renameMember(member.id, newName, currentUserId);
+                        HapticHelper.heavy();
+                        messenger.showSnackBar(
+                          SnackBar(content: Text('Renamed to "$newName" ✓')),
+                        );
+                      } catch (e) {
+                        messenger.showSnackBar(
+                          SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
+                        );
+                      }
+                    },
+                    child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          AppButton(
-            text: 'Save',
-            height: 40.0,
-            onPressed: () async {
-              final newName = controller.text.trim();
-              if (newName.isEmpty || newName == member.displayName) {
-                Navigator.pop(ctx);
-                return;
-              }
-              Navigator.pop(ctx);
-              final messenger = ScaffoldMessenger.of(parentContext);
-              try {
-                await vm.renameMember(member.id, newName, currentUserId);
-                HapticHelper.heavy();
-                messenger.showSnackBar(
-                  SnackBar(content: Text('Renamed to "$newName" ✓')),
-                );
-              } catch (e) {
-                messenger.showSnackBar(
-                  SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
-                );
-              }
-            },
-          ),
-        ],
       ),
-    );
+    ).whenComplete(controller.dispose);
   }
 
   void _showRemoveConfirmation(
@@ -624,6 +652,12 @@ class _ManageMembersViewState extends State<ManageMembersView> {
     TripDetailViewModel vm,
     String currentUserId,
   ) {
+    final isDark = Theme.of(parentContext).brightness == Brightness.dark;
+    final cardBg = isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface;
+    final border = isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB);
+    final ink = isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary;
+    final muted = isDark ? AppColors.darkTextSecondary : AppColors.inkMuted;
+
     // Check if member has financial records
     final expenses = vm.expenses;
     final hasExpenses = expenses.any((e) =>
@@ -636,78 +670,320 @@ class _ManageMembersViewState extends State<ManageMembersView> {
         s['fromMemberId'] == member.id || s['toMemberId'] == member.id);
 
     if (hasExpenses || hasSettlements) {
-      // Show Financial Safety Warning dialog
-      showDialog(
+      showModalBottomSheet<void>(
         context: parentContext,
-        builder: (ctx) => AlertDialog(
-          title: const Row(
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) => Container(
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: AppRadius.topSheetBorder,
+          ),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            MediaQuery.paddingOf(ctx).bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(Icons.shield_outlined, color: AppColors.amberAccent),
-              SizedBox(width: 8),
-              Text('Financial Protection', style: TextStyle(fontWeight: FontWeight.w800)),
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.white24 : const Color(0xFFDDDDDD),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  const Icon(Icons.shield_outlined, color: AppColors.amberAccent),
+                  const SizedBox(width: 8),
+                  Text('Financial Protection', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: ink)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Cannot remove "${member.displayName}" because they are involved in active expenses or settlements.\n\nTo remove this participant safely, either settle all balances or use "Merge Members" to combine them with another participant.',
+                style: TextStyle(fontSize: 13.5, height: 1.4, color: muted),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        side: BorderSide(color: border),
+                        shape: const StadiumBorder(),
+                      ),
+                      child: Text('Got it', style: TextStyle(color: ink, fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        backgroundColor: AppColors.rauschPrimary,
+                        foregroundColor: Colors.white,
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        MergeMembersSheet.show(parentContext, trip: trip, preselectedMemberA: member);
+                      },
+                      child: const Text('Merge Instead', style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
-          content: Text(
-            'Cannot remove "${member.displayName}" because they are involved in active expenses or settlements.\n\nTo remove this participant safely, either settle all balances or use "Merge Members" to combine them with another participant.',
-            style: const TextStyle(fontSize: 13, height: 1.4),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Got it'),
-            ),
-            AppButton(
-              text: 'Merge Instead',
-              height: 40.0,
-              variant: AppButtonVariant.primary,
-              onPressed: () {
-                Navigator.pop(ctx);
-                MergeMembersSheet.show(parentContext, trip: trip, preselectedMemberA: member);
-              },
-            ),
-          ],
         ),
       );
       return;
     }
 
-    // Clean member confirmation dialog
-    showDialog(
+    showModalBottomSheet<void>(
       context: parentContext,
-      builder: (ctx) => AlertDialog(
-        title: Text('Remove "${member.displayName}"?', style: const TextStyle(fontWeight: FontWeight.w800)),
-        content: const Text(
-          'This participant has zero financial activity and will be removed from the trip participant list.',
-          style: TextStyle(fontSize: 13),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: AppRadius.topSheetBorder,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          12,
+          20,
+          MediaQuery.paddingOf(ctx).bottom + 20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white24 : const Color(0xFFDDDDDD),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Remove "${member.displayName}"?',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: ink),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'This participant has zero financial activity and will be removed from the trip participant list.',
+              style: TextStyle(fontSize: 13.5, color: muted),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      side: BorderSide(color: border),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: Text('Cancel', style: TextStyle(color: ink, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      backgroundColor: AppColors.airbnbNegative,
+                      foregroundColor: Colors.white,
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      final messenger = ScaffoldMessenger.of(parentContext);
+                      try {
+                        await vm.removeMember(member.id, currentUserId);
+                        HapticHelper.heavy();
+                        messenger.showSnackBar(
+                          SnackBar(content: Text('Removed "${member.displayName}" from trip ✓')),
+                        );
+                      } catch (e) {
+                        messenger.showSnackBar(
+                          SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
+                        );
+                      }
+                    },
+                    child: const Text('Remove', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ManageAddMemberSheet extends StatefulWidget {
+  const _ManageAddMemberSheet();
+
+  @override
+  State<_ManageAddMemberSheet> createState() => _ManageAddMemberSheetState();
+}
+
+class _ManageAddMemberSheetState extends State<_ManageAddMemberSheet> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _controller.text.trim();
+    if (name.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    Navigator.pop(context, name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface;
+    final subtle = isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground;
+    final border = isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle;
+    final ink = isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary;
+    final muted = isDark ? AppColors.darkTextSecondary : AppColors.inkMuted;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: AppRadius.topSheetBorder,
+      ),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        MediaQuery.viewInsetsOf(context).bottom +
+            MediaQuery.paddingOf(context).bottom +
+            20,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: isDark ? Colors.white24 : AppColors.divider,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
           ),
-          AppButton(
-            text: 'Remove',
-            height: 40.0,
-            variant: AppButtonVariant.danger,
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final messenger = ScaffoldMessenger.of(parentContext);
-              try {
-                await vm.removeMember(member.id, currentUserId);
-                HapticHelper.heavy();
-                messenger.showSnackBar(
-                  SnackBar(content: Text('Removed "${member.displayName}" from trip ✓')),
-                );
-              } catch (e) {
-                messenger.showSnackBar(
-                  SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
-                );
-              }
-            },
+          const SizedBox(height: 18),
+          Text(
+            'Add Trip Member',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Enter your friend\'s name to add them to this trip and split expenses.',
+            style: TextStyle(fontSize: 13.5, color: muted),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+            style: TextStyle(fontWeight: FontWeight.w600, color: ink),
+            decoration: InputDecoration(
+              labelText: 'Name',
+              hintText: 'e.g. Rahul',
+              prefixIcon: Icon(Icons.person_outline_rounded, color: muted),
+              filled: true,
+              fillColor: subtle,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: border),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: border),
+              ),
+              suffixIcon: IconButton(
+                icon: const Icon(Icons.contacts_rounded, color: AppColors.rauschPrimary),
+                tooltip: 'Pick from contacts',
+                onPressed: () async {
+                  HapticHelper.light();
+                  try {
+                    final contact = await KithContactsService.pickContact();
+                    if (!mounted) return;
+                    if (contact != null && contact.name.trim().isNotEmpty) {
+                      _controller.text = contact.name.trim();
+                      HapticHelper.medium();
+                    }
+                  } catch (e) {
+                    debugPrint('[ManageMembersView] Failed to pick contact: $e');
+                  }
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () {
+                    FocusScope.of(context).unfocus();
+                    Navigator.pop(context);
+                  },
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                    side: BorderSide(color: border),
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Text('Cancel', style: TextStyle(color: ink, fontWeight: FontWeight.w700)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                    backgroundColor: AppColors.rauschPrimary,
+                    foregroundColor: Colors.white,
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: _submit,
+                  child: const Text('Add', style: TextStyle(fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
-
 }

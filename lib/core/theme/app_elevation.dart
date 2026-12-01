@@ -61,4 +61,6 @@ class AppElevation {
       offset: const Offset(0, 10),
     ),
   ];
+
+  static List<BoxShadow> lightSearchPill = lightCard;
 }

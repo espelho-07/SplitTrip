@@ -232,11 +232,11 @@ void main() {
       expect(find.text('Rohan Sharma'), findsOneWidget);
       expect(find.text('₹1,250'), findsOneWidget);
       expect(find.text('rohan@okhdfcbank'), findsOneWidget);
-      expect(find.text('Pay via UPI'), findsOneWidget);
-      expect(find.text("I'll pay manually / Mark as Paid"), findsOneWidget);
+      expect(find.text('Pay with UPI'), findsOneWidget);
+      expect(find.text('Record Cash / Paid'), findsOneWidget);
 
-      // 2. Tap "Pay via UPI"
-      await tester.tap(find.text('Pay via UPI'));
+      // 2. Tap "Pay with UPI"
+      await tester.tap(find.text('Pay with UPI'));
       await tester.pumpAndSettle();
 
       // 3. Stage 2 Verification: Shows "Payment Initiated" and asks for confirmation
@@ -294,8 +294,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tap manual "I'll pay manually / Mark as Paid"
-      await tester.tap(find.text("I'll pay manually / Mark as Paid"));
+      // Tap manual "Record Cash / Paid"
+      await tester.ensureVisible(find.text('Record Cash / Paid'));
+      await tester.tap(find.text('Record Cash / Paid'));
       await tester.pumpAndSettle();
 
       expect(recorded, isTrue);

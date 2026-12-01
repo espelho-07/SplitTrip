@@ -67,8 +67,8 @@ class _HelpFaqViewState extends State<HelpFaqView> {
         categoryIcon: '⚡',
         question: 'How do I get started with Kith?',
         answer:
-            'You can start immediately as an anonymous guest without entering a password, or sign in seamlessly with Google. Choose whether you want Trips & Group Splitting only, or the full experience with Personal Expenses & Monthly Budgets.',
-        tip: 'Pro-Tip: You can switch between guest and Google mode anytime without losing your local trips or expenses.',
+            'You can start right away as a guest without a password, or sign in with Google to create trips and split group bills in seconds.',
+        tip: 'Pro-Tip: You can connect your Google account anytime without losing your saved trips or expenses.',
         actionLabel: 'Open Setup Guide',
         onAction: () => context.push('/guide'),
       ),
@@ -76,10 +76,10 @@ class _HelpFaqViewState extends State<HelpFaqView> {
         category: 'GETTING STARTED',
         categoryLabel: l10n.faqCatGettingStarted,
         categoryIcon: '⚡',
-        question: 'How do I switch between Personal Expenses and Trips?',
+        question: 'How do I navigate between Trips and Balances?',
         answer:
-            'Use the floating bottom navigation bar to transition between your private Personal Finance ledger and your collaborative Group Trips.',
-        tip: 'Navigation Tip: Double-tapping the active tab quickly scrolls to top or refreshes the view.',
+            'Use the bottom navigation bar to switch cleanly between your Trips, overall Balances across trips, and your Profile.',
+        tip: 'Navigation Tip: Pull down on Trips or Balances anytime to refresh your latest trip updates.',
       ),
 
       // 2. ACCOUNT & SECURITY
@@ -89,8 +89,8 @@ class _HelpFaqViewState extends State<HelpFaqView> {
         categoryIcon: '🛡️',
         question: 'What is a Recovery Key and how does it protect me?',
         answer:
-            'Your Recovery Key (e.g. KITH-ABCD-EFGH) is a cryptographic 128-bit backup token generated securely on your device. You can enter it on any new phone to restore your account identity, trips, and expenses without needing a password.',
-        tip: 'Security Guarantee: We store only a one-way cryptographic SHA-256 hash on our servers. Your plaintext key is private to you.',
+            'Your Recovery Key (e.g. KITH-ABCD-EFGH) is a private backup code generated on your device. Enter it on a new phone to restore your account, trips, and expenses without a password.',
+        tip: 'Security Guarantee: Only a secure one-way verification check is stored remotely, so your private code stays yours alone.',
         actionLabel: 'View Recovery Key Sheet',
         onAction: () => RecoveryKeySheet.show(context),
       ),
@@ -100,7 +100,7 @@ class _HelpFaqViewState extends State<HelpFaqView> {
         categoryIcon: '🛡️',
         question: 'Can I use Kith completely without a Google account?',
         answer:
-            'Yes! Kith has a true Guest-First architecture. You can create unlimited trips, add members, split bills, and track personal budgets 100% anonymously with your Recovery Key.',
+            'Yes! You can create unlimited trips, add friends, split bills, and settle up completely as a guest backed by your Recovery Key.',
       ),
       FaqTopic(
         category: 'ACCOUNT & SECURITY',
@@ -116,27 +116,27 @@ class _HelpFaqViewState extends State<HelpFaqView> {
         category: 'PERSONAL EXPENSES',
         categoryLabel: l10n.faqCatPersonal,
         categoryIcon: '💳',
-        question: 'How does personal expense tracking work?',
+        question: 'How are my net balances calculated across trips?',
         answer:
-            'In the Personal tab, tap + to log expenses with categories (Food, Transport, Bills, Shopping, etc.), set monthly spending limits, and track friend lending & borrowing with exact paise math.',
-        tip: 'Insight: Personal expenses are strictly private to you and are never visible to your trip members.',
+            'Open the Balances tab anytime to see what you are owed or owe across every active and past trip, and settle up with friends in one tap.',
+        tip: 'Instant Math: Every trip total updates automatically whenever you add an expense or mark a payment as settled.',
       ),
       FaqTopic(
         category: 'PERSONAL EXPENSES',
         categoryLabel: l10n.faqCatPersonal,
         categoryIcon: '💳',
-        question: 'Can I set and monitor a monthly spending budget?',
+        question: 'Can I track advance payments or partial installments?',
         answer:
-            'Yes! Tap the budget card on the Personal Home tab to configure a monthly limit. Kith automatically computes your daily spending runway and alerts you before you exceed your target.',
-        tip: 'Runway Math: Kith dynamically divides remaining budget by remaining days in the month to calculate your optimal daily runway.',
+            'Yes! Toggle Advance / Partial Payment when adding a shared bill to log a deposit now and record remaining installments anytime later.',
+        tip: 'Fair Balances: Only what has already been paid counts toward current group balances until the rest is settled.',
       ),
       FaqTopic(
         category: 'PERSONAL EXPENSES',
         categoryLabel: l10n.faqCatPersonal,
         categoryIcon: '💳',
-        question: 'How does Lending and Borrowing (Debts) tracking work?',
+        question: 'Can I keep a backup of my trip records?',
         answer:
-            'Open Personal → Debts to record money you lent or borrowed from friends outside of trips. You can record partial or full repayments anytime with timestamped transaction receipts.',
+            'Yes! Open Profile → Settings → Export Data to save a clean summary of your trips anytime.',
       ),
 
       // 4. TRIPS
@@ -165,8 +165,8 @@ class _HelpFaqViewState extends State<HelpFaqView> {
         categoryIcon: '⚖️',
         question: 'What split modes does Kith support?',
         answer:
-            'Kith supports: 1) Split Equally among selected members, 2) Exact Amounts (paise-perfect), and 3) Custom Percentages. The internal MoneyEngine guarantees zero remainder rounding loss.',
-        tip: 'Zero Loss Formula: Any odd paise left over from uneven divisions are deterministically distributed one paise per member in payer order.',
+            'Kith supports splitting Equally, by Exact Amounts, by Percentage, or by Shares — accurate down to ₹0.01 with zero missing cents.',
+        tip: 'Fair Rounding: Any odd ₹0.01 from uneven splits is distributed fairly one unit at a time.',
       ),
       FaqTopic(
         category: 'SPLITTING EXPENSES',
@@ -184,8 +184,8 @@ class _HelpFaqViewState extends State<HelpFaqView> {
         categoryIcon: '🤝',
         question: 'How does Debt Simplification work?',
         answer:
-            'Kith uses an optimized graph-reduction settlement algorithm. Instead of 10 people sending 45 micro-payments to each other, Kith simplifies the mesh to the minimal direct transfers required to settle all balances to zero.',
-        tip: 'Efficiency: An n-person mesh of debts is reduced to at most n-1 direct transfers with zero arithmetic discrepancy.',
+            'Instead of everyone sending dozens of tiny transfers back and forth, Kith automatically finds the fewest direct payments needed to square up the whole group.',
+        tip: 'Fewer Transfers: Even a large group settles up in only a handful of direct payments.',
       ),
       FaqTopic(
         category: 'SETTLEMENTS',
@@ -241,10 +241,10 @@ class _HelpFaqViewState extends State<HelpFaqView> {
         category: 'CLOUD SYNCHRONIZATION',
         categoryLabel: l10n.faqCatCloud,
         categoryIcon: '☁️',
-        question: 'How does Cloud Sync work?',
+        question: 'How does automatic Cloud Sync work?',
         answer:
-            'Kith uses an offline-first mutation queue. Every action you take is saved locally in milliseconds and synced with Supabase PostgreSQL as soon as an active internet connection is detected.',
-        tip: 'Idempotency: Every mutation has a client UUID. Retrying a sync or reconnection will never produce duplicate charges.',
+            'Every expense or edit saves right away on your phone first and syncs quietly in the background the moment internet is available.',
+        tip: 'Safe Retries: Reconnecting or syncing again will never create duplicate expenses.',
       ),
       FaqTopic(
         category: 'CLOUD SYNCHRONIZATION',
@@ -252,7 +252,7 @@ class _HelpFaqViewState extends State<HelpFaqView> {
         categoryIcon: '☁️',
         question: 'Why does it say "Changes waiting to sync"?',
         answer:
-            'If you create or edit expenses while offline, Kith queues them securely. When your connection returns or you tap "Sync now", all changes upload automatically in background.',
+            'If you create or edit expenses while offline, Kith queues them safely on this device, shares over nearby mesh if available, and auto-uploads when coverage returns.',
       ),
 
       // 11. OFFLINE MODE

@@ -23,7 +23,7 @@ router.get(['/', '/check'], (req, res) => {
  * POST /api/app/version (Admin dynamic update)
  */
 router.post(['/', '/config'], (req, res) => {
-  const { latestVersion, minimumSupportedVersion, releaseNotes, storeUrl, updatePriority, featureFlags } = req.body;
+  const { latestVersion, minimumSupportedVersion, releaseNotes, storeUrl, updatePriority, featureFlags, flavorFlags } = req.body;
 
   const updated = versionService.updateConfig({
     latestVersion,
@@ -32,6 +32,7 @@ router.post(['/', '/config'], (req, res) => {
     storeUrl,
     updatePriority,
     featureFlags,
+    flavorFlags,
   });
 
   res.status(200).json({

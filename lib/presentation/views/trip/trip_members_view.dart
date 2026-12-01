@@ -4,15 +4,20 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_elevation.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/member_avatar.dart';
+import '../../../core/widgets/shimmer_skeleton.dart';
+import '../../../core/widgets/tactile_pressable.dart';
 import '../../../data/repositories/trip_repository.dart';
 import '../../../domain/models/trip.dart';
 import '../../../domain/models/trip_member.dart';
+import '../../router/app_router.dart';
 import '../../viewmodels/auth_viewmodel.dart';
+import '../../viewmodels/trip_detail_viewmodel.dart';
 
 /// Complete participant experience view with distinct categorization:
 /// - All Participants
@@ -24,7 +29,7 @@ class TripMembersView extends StatefulWidget {
   const TripMembersView({super.key, required this.tripId});
 
   static Route<void> route(String tripId) {
-    return MaterialPageRoute(
+    return KithPredictiveSlidePage.route(
       builder: (_) => TripMembersView(tripId: tripId),
     );
   }
@@ -46,14 +51,15 @@ class _TripMembersViewState extends State<TripMembersView> {
 
     if (trip == null) {
       return Scaffold(
-        backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
-        appBar: AppBar(leading: const BackButton()),
-        body: const Center(
-          child: CircularProgressIndicator(
-            strokeWidth: 2.5,
-            color: AppColors.rauschPrimary,
-          ),
+        backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
+        appBar: AppBar(
+          backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          leadingWidth: 56,
+          leading: KithCircularBackButton(onPressed: () => Navigator.pop(context)),
         ),
+        body: const TripDetailSkeleton(),
       );
     }
 
@@ -79,15 +85,18 @@ class _TripMembersViewState extends State<TripMembersView> {
     }
 
     return Scaffold(
-      backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvas,
+      backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
       appBar: AppBar(
+        backgroundColor: isDark ? AppColors.darkBackground : AppColors.canvasBackground,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leadingWidth: 56,
+        leading: KithCircularBackButton(
+          onPressed: () => Navigator.pop(context),
+        ),
         title: Text(
           'Trip Participants',
           style: AppTypography.titleMedium(isDark: isDark),
-        ),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.pop(context),
         ),
         actions: [
           if (isCreator)
@@ -100,9 +109,9 @@ class _TripMembersViewState extends State<TripMembersView> {
               },
             ),
           IconButton(
-            icon: const Icon(Icons.share_outlined, color: AppColors.rauschPrimary),
-            tooltip: 'Share Invite Code',
-            onPressed: () => _copyInviteCode(trip.inviteCode),
+            icon: const Icon(Icons.person_add_alt_1_rounded, color: AppColors.rauschPrimary),
+            tooltip: 'Add friend',
+            onPressed: () => _showQuickAddFriendSheet(context, trip, currentUserId),
           ),
         ],
       ),
@@ -146,7 +155,11 @@ class _TripMembersViewState extends State<TripMembersView> {
           const SizedBox(height: AppSpacing.xl),
 
           // 4. Invite & Claim Guidance Box
-          _buildInviteGuidanceBox(trip: trip, isDark: isDark),
+          _buildInviteGuidanceBox(
+            trip: trip,
+            isDark: isDark,
+            currentUserId: currentUserId,
+          ),
 
           const SizedBox(height: 32),
         ],
@@ -163,14 +176,15 @@ class _TripMembersViewState extends State<TripMembersView> {
     required int virtualCount,
   }) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurfaceCard : AppColors.canvas,
-        borderRadius: AppRadius.cardBorder,
+        color: isDark ? AppColors.darkSurfaceCard : Colors.white,
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+          color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
           width: 1,
         ),
+        boxShadow: isDark ? AppElevation.darkCard : AppElevation.lightCard,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -221,10 +235,12 @@ class _TripMembersViewState extends State<TripMembersView> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
-                    color: AppColors.babuTeal.withValues(alpha: 0.10),
+                    color: isDark
+                        ? AppColors.positiveGreenDark.withValues(alpha: 0.14)
+                        : AppColors.successSoftTint,
                     borderRadius: AppRadius.buttonBorder,
                     border: Border.all(
-                      color: AppColors.babuTeal.withValues(alpha: 0.25),
+                      color: AppColors.airbnbSuccess.withValues(alpha: 0.25),
                       width: 1,
                     ),
                   ),
@@ -232,7 +248,7 @@ class _TripMembersViewState extends State<TripMembersView> {
                     children: [
                       const Icon(
                         Icons.check_circle_rounded,
-                        color: AppColors.babuTeal,
+                        color: AppColors.airbnbSuccess,
                         size: 18,
                       ),
                       const SizedBox(width: 8),
@@ -245,7 +261,7 @@ class _TripMembersViewState extends State<TripMembersView> {
                               style: const TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
-                                color: AppColors.babuTeal,
+                                color: AppColors.airbnbSuccess,
                               ),
                             ),
                             Text(
@@ -341,12 +357,8 @@ class _TripMembersViewState extends State<TripMembersView> {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurfaceElevated : AppColors.surface1,
-        borderRadius: AppRadius.pillBorder,
-        border: Border.all(
-          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
-          width: 1,
-        ),
+        color: isDark ? AppColors.darkSurfaceSubtle : const Color(0xFFEBEBEB),
+        borderRadius: BorderRadius.circular(100),
       ),
       child: Row(
         children: [
@@ -421,17 +433,16 @@ class _TripMembersViewState extends State<TripMembersView> {
     final isVirtual = member.isVirtual;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurfaceCard : AppColors.canvas,
-        borderRadius: AppRadius.cardBorder,
+        color: isDark ? AppColors.darkSurfaceCard : Colors.white,
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: isVirtual
-              ? (isDark ? AppColors.goldStar.withValues(alpha: 0.3) : AppColors.goldStar.withValues(alpha: 0.45))
-              : (isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle),
+          color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
           width: 1,
         ),
+        boxShadow: isDark ? AppElevation.darkCard : AppElevation.lightCard,
       ),
       child: Column(
         children: [
@@ -510,7 +521,9 @@ class _TripMembersViewState extends State<TripMembersView> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: AppColors.babuTeal.withValues(alpha: 0.12),
+                    color: isDark
+                        ? AppColors.positiveGreenDark.withValues(alpha: 0.14)
+                        : AppColors.successSoftTint,
                     borderRadius: AppRadius.buttonBorder,
                   ),
                   child: const Row(
@@ -519,7 +532,7 @@ class _TripMembersViewState extends State<TripMembersView> {
                       Icon(
                         Icons.check_circle_rounded,
                         size: 12,
-                        color: AppColors.babuTeal,
+                        color: AppColors.airbnbSuccess,
                       ),
                       SizedBox(width: 4),
                       Text(
@@ -527,7 +540,7 @@ class _TripMembersViewState extends State<TripMembersView> {
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
-                          color: AppColors.babuTeal,
+                          color: AppColors.airbnbSuccess,
                         ),
                       ),
                     ],
@@ -571,61 +584,74 @@ class _TripMembersViewState extends State<TripMembersView> {
               color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
             ),
             const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Unclaimed profile',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
-                  ),
-                ),
-                InkWell(
-                  borderRadius: AppRadius.buttonBorder,
-                  onTap: () {
-                    HapticHelper.light();
-                    final claimLink = (member.claimToken != null && member.claimToken!.isNotEmpty)
-                        ? AppConfig.buildClaimLink(
-                            trip.inviteCode,
-                            memberId: member.id,
-                            claimToken: member.claimToken!,
-                            p2pTripSecret: trip.p2pTripSecret,
-                          )
-                        : trip.inviteCode;
-                    Clipboard.setData(ClipboardData(text: claimLink));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Claim link for ${member.displayName} copied! Share with them to claim. ✓',
-                        ),
-                      ),
-                    );
-                  },
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.copy_rounded,
-                          size: 13,
-                          color: Color(0xFFD97706),
-                        ),
-                        SizedBox(width: 4),
-                        Text(
-                          'Share Invite Code',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFFD97706),
-                          ),
-                        ),
-                      ],
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  Text(
+                    'Unclaimed profile',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                     ),
                   ),
-                ),
-              ],
+                  TactilePressable(
+                    pressedScale: 0.96,
+                    onTap: () {
+                      HapticHelper.light();
+                      final claimLink = (member.claimToken != null && member.claimToken!.isNotEmpty)
+                          ? AppConfig.buildClaimLink(
+                              trip.inviteCode,
+                              memberId: member.id,
+                              claimToken: member.claimToken!,
+                              p2pTripSecret: trip.p2pTripSecret,
+                            )
+                          : trip.inviteCode;
+                      Clipboard.setData(ClipboardData(text: claimLink));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Claim link for ${member.displayName} copied! Share with them to claim. ✓',
+                          ),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.goldStar.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(100),
+                        border: Border.all(
+                          color: AppColors.goldStar.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.copy_rounded,
+                            size: 13,
+                            color: Color(0xFFD97706),
+                          ),
+                          SizedBox(width: 5),
+                          Text(
+                            'Share Invite Code',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFD97706),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ],
@@ -678,16 +704,21 @@ class _TripMembersViewState extends State<TripMembersView> {
   }
 
   /// Bottom invite guidance card
-  Widget _buildInviteGuidanceBox({required Trip trip, required bool isDark}) {
+  Widget _buildInviteGuidanceBox({
+    required Trip trip,
+    required bool isDark,
+    required String currentUserId,
+  }) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurfaceElevated : AppColors.surface1,
-        borderRadius: AppRadius.cardBorder,
+        color: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
+          color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
           width: 1,
         ),
+        boxShadow: isDark ? AppElevation.darkCard : AppElevation.lightCard,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -731,9 +762,46 @@ class _TripMembersViewState extends State<TripMembersView> {
           Text(
             'When a friend enters this code, they can choose to claim any unclaimed virtual participant to keep all past expenses and splits intact.',
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 12,
               height: 1.4,
               color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TactilePressable(
+            pressedScale: 0.98,
+            onTap: () => _showQuickAddFriendSheet(context, trip, currentUserId),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
+                borderRadius: BorderRadius.circular(100),
+                border: Border.all(
+                  color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
+                ),
+              ),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.person_add_alt_1_rounded, size: 16, color: AppColors.rauschPrimary),
+                  SizedBox(width: 8),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Add Virtual Friend',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.rauschPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -754,6 +822,192 @@ class _TripMembersViewState extends State<TripMembersView> {
     Clipboard.setData(ClipboardData(text: 'https://kith.app/join/$code'));
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Invite link copied to clipboard! ✓')),
+    );
+  }
+
+  Future<void> _showQuickAddFriendSheet(
+    BuildContext context,
+    Trip trip,
+    String currentUserId,
+  ) async {
+    HapticHelper.light();
+    final tripDetailVm = Provider.of<TripDetailViewModel?>(context, listen: false);
+    final tripRepo = context.read<TripRepository>();
+
+    final name = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _QuickAddFriendSheet(
+        inviteCode: trip.inviteCode,
+        onCopyInviteCode: () => _copyInviteCode(trip.inviteCode),
+      ),
+    );
+
+    if (!mounted || name == null || name.isEmpty) return;
+
+    try {
+      if (tripDetailVm != null) {
+        await tripDetailVm.addMember(name, currentUserId);
+      } else {
+        await tripRepo.addMember(
+          tripId: trip.id,
+          displayName: name,
+        );
+      }
+      if (!mounted) return;
+      setState(() {});
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(content: Text('Added $name ✓')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
+      );
+    }
+  }
+}
+
+class _QuickAddFriendSheet extends StatefulWidget {
+  final String inviteCode;
+  final VoidCallback onCopyInviteCode;
+
+  const _QuickAddFriendSheet({
+    required this.inviteCode,
+    required this.onCopyInviteCode,
+  });
+
+  @override
+  State<_QuickAddFriendSheet> createState() => _QuickAddFriendSheetState();
+}
+
+class _QuickAddFriendSheetState extends State<_QuickAddFriendSheet> {
+  final TextEditingController _nameController = TextEditingController();
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    Navigator.pop(context, name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurfaceCard : Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        16,
+        20,
+        MediaQuery.viewInsetsOf(context).bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: isDark ? Colors.white24 : Colors.black12,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Add friend',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Add an offline placeholder now or share trip code ${widget.inviteCode}.',
+            style: TextStyle(
+              fontSize: 13.5,
+              color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _nameController,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              hintText: "Friend's name (e.g. Kabir)",
+              filled: true,
+              fillColor: isDark
+                  ? AppColors.darkSurfaceSubtle
+                  : AppColors.canvasBackground,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      FocusScope.of(context).unfocus();
+                      Navigator.pop(context);
+                      widget.onCopyInviteCode();
+                    },
+                    style: OutlinedButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(100),
+                      ),
+                    ),
+                    icon: const Icon(Icons.copy_rounded, size: 16),
+                    label: Text(widget.inviteCode),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: SizedBox(
+                  height: 48,
+                  child: FilledButton(
+                    onPressed: _submit,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.rauschPrimary,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(100),
+                      ),
+                    ),
+                    child: const Text(
+                      'Add to trip',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

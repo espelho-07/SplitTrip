@@ -91,15 +91,15 @@ class _SurfaceCardState extends State<SurfaceCard> with SingleTickerProviderStat
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final r = widget.borderRadius ?? AppRadius.cardBorder;
+    final r = widget.borderRadius ?? AppRadius.lgBorder;
 
     final bg = widget.backgroundColor ??
-        (isDark ? AppColors.darkSurfaceCard : AppColors.canvas);
+        (isDark ? AppColors.darkSurfaceCard : AppColors.lightSurfaceCard);
 
     final b = widget.border ??
         Border.all(
-          color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
-          width: 1.0,
+          color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
+          width: 1,
         );
 
     final shadows = widget.hasElevation
@@ -121,15 +121,6 @@ class _SurfaceCardState extends State<SurfaceCard> with SingleTickerProviderStat
     );
 
     if (widget.onTap != null) {
-      if (MediaQuery.maybeOf(context)?.disableAnimations == true) {
-        return GestureDetector(
-          onTap: () {
-            HapticHelper.light();
-            widget.onTap!();
-          },
-          child: card,
-        );
-      }
       return ScaleTransition(
         scale: _scaleAnimation ?? const AlwaysStoppedAnimation<double>(1.0),
         child: GestureDetector(

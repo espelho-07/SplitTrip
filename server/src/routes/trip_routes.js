@@ -1,4 +1,5 @@
 const express = require('express');
+const { db } = require('../db/database');
 const tripService = require('../services/trip_service');
 const operationSyncService = require('../services/operation_sync_service');
 const { authMiddleware } = require('../middleware/auth');
@@ -301,9 +302,18 @@ router.patch('/:id/lifecycle', (req, res, next) => {
 // POST /api/trips/:id/members - Add member to trip
 router.post('/:id/members', (req, res, next) => {
   try {
-    const { id, userId, displayName, claimToken, isVirtual } = req.body;
-    const trip = tripService.addMember(req.params.id, req.user.id, { id, userId, displayName, claimToken, isVirtual }, realtimeHub);
-    res.status(201).json({ data: trip });
+    const { id, userId, displayName, claimToken, isVirtual, clientMutationId, client_mutation_id } = req.body;
+    const effectiveClientMutationId = clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
+    const alreadyProcessed = effectiveClientMutationId
+      ? Boolean(db.getProcessedMutation(String(effectiveClientMutationId).trim()))
+      : false;
+    const result = tripService.addMember(
+      req.params.id,
+      req.user.id,
+      { id, userId, displayName, claimToken, isVirtual, clientMutationId: effectiveClientMutationId },
+      realtimeHub
+    );
+    res.status(alreadyProcessed ? 200 : 201).json({ data: result });
   } catch (e) {
     next(e);
   }
@@ -312,9 +322,17 @@ router.post('/:id/members', (req, res, next) => {
 // PATCH /api/trips/:id/members/:memberId - Rename an unclaimed member
 router.patch('/:id/members/:memberId', (req, res, next) => {
   try {
-    const { displayName } = req.body;
-    const trip = tripService.renameMember(req.params.id, req.user.id, req.params.memberId, displayName, realtimeHub);
-    res.status(200).json({ data: trip });
+    const { displayName, clientMutationId, client_mutation_id } = req.body;
+    const effectiveClientMutationId = clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
+    const result = tripService.renameMember(
+      req.params.id,
+      req.user.id,
+      req.params.memberId,
+      displayName,
+      realtimeHub,
+      { clientMutationId: effectiveClientMutationId }
+    );
+    res.status(200).json({ data: result });
   } catch (e) {
     next(e);
   }
@@ -347,18 +365,37 @@ router.post('/:id/members/merge', (req, res, next) => {
 });
 
 
+// POST /api/trips/:id/settle - Canonical top-level settlement endpoint with idempotency
+router.post('/:id/settle', (req, res, next) => {
+  try {
+    const settlementService = require('../services/settlement_service');
+    const { id, clientMutationId, client_mutation_id, fromMemberId, toMemberId, amountInPaise, paymentReference, recipientUpiId, status, note } = req.body;
+    const effectiveClientMutationId = clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
+    const result = settlementService.recordSettlement(
+      req.user,
+      req.params.id,
+      { id, clientMutationId: effectiveClientMutationId, fromMemberId, toMemberId, amountInPaise, paymentReference, recipientUpiId, status, note },
+      realtimeHub
+    );
+    res.status(result.idempotentReplay ? 200 : 201).json({ data: result });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // POST /api/trips/:id/settlements - Record a settlement transfer
 router.post('/:id/settlements', (req, res, next) => {
   try {
     const settlementService = require('../services/settlement_service');
-    const { id, fromMemberId, toMemberId, amountInPaise, paymentReference, recipientUpiId, status, note } = req.body;
+    const { id, clientMutationId, client_mutation_id, fromMemberId, toMemberId, amountInPaise, paymentReference, recipientUpiId, status, note } = req.body;
+    const effectiveClientMutationId = clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
     const result = settlementService.recordSettlement(
       req.user,
       req.params.id,
-      { id, fromMemberId, toMemberId, amountInPaise, paymentReference, recipientUpiId, status, note },
+      { id, clientMutationId: effectiveClientMutationId, fromMemberId, toMemberId, amountInPaise, paymentReference, recipientUpiId, status, note },
       realtimeHub
     );
-    res.status(201).json({ data: result });
+    res.status(result.idempotentReplay ? 200 : 201).json({ data: result });
   } catch (e) {
     next(e);
   }
@@ -368,11 +405,14 @@ router.post('/:id/settlements', (req, res, next) => {
 router.post('/:id/settlements/:settlementId/confirm', (req, res, next) => {
   try {
     const settlementService = require('../services/settlement_service');
+    const { clientMutationId, client_mutation_id } = req.body || {};
+    const effectiveClientMutationId = clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
     const result = settlementService.confirmSettlement(
       req.user,
       req.params.id,
       req.params.settlementId,
-      realtimeHub
+      realtimeHub,
+      { clientMutationId: effectiveClientMutationId }
     );
     res.status(200).json({ data: result });
   } catch (e) {
@@ -384,12 +424,13 @@ router.post('/:id/settlements/:settlementId/confirm', (req, res, next) => {
 router.post('/:id/settlements/:settlementId/dispute', (req, res, next) => {
   try {
     const settlementService = require('../services/settlement_service');
-    const { reason } = req.body || {};
+    const { reason, clientMutationId, client_mutation_id } = req.body || {};
+    const effectiveClientMutationId = clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
     const result = settlementService.disputeSettlement(
       req.user,
       req.params.id,
       req.params.settlementId,
-      { reason },
+      { reason, clientMutationId: effectiveClientMutationId },
       realtimeHub
     );
     res.status(200).json({ data: result });
@@ -402,12 +443,13 @@ router.post('/:id/settlements/:settlementId/dispute', (req, res, next) => {
 router.post('/:id/settlements/:settlementId/proof', (req, res, next) => {
   try {
     const settlementService = require('../services/settlement_service');
-    const { transactionRef, proofImageUrl, proofNote } = req.body || {};
+    const { transactionRef, proofImageUrl, proofNote, clientMutationId, client_mutation_id } = req.body || {};
+    const effectiveClientMutationId = clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
     const result = settlementService.submitPaymentProof(
       req.user,
       req.params.id,
       req.params.settlementId,
-      { transactionRef, proofImageUrl, proofNote },
+      { transactionRef, proofImageUrl, proofNote, clientMutationId: effectiveClientMutationId },
       realtimeHub
     );
     res.status(200).json({ data: result });

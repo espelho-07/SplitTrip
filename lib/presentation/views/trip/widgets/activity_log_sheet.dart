@@ -7,6 +7,7 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/utils/haptic_feedback_helper.dart';
 import '../../../../core/widgets/app_button.dart';
+import '../../../../core/widgets/shimmer_skeleton.dart';
 import '../../../../core/widgets/surface_card.dart';
 import '../../../../domain/models/activity_log.dart';
 
@@ -244,14 +245,17 @@ class _ActivityLogSheetState extends State<ActivityLogSheet> {
           // Content
           Expanded(
             child: widget.isLoading
-                ? const Center(child: CircularProgressIndicator.adaptive())
+                ? const SingleChildScrollView(
+                    physics: NeverScrollableScrollPhysics(),
+                    child: NotificationsSkeleton(count: 4),
+                  )
                 : filtered.isEmpty
                     ? Center(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Icon(
-                              Icons.receipt_long_outlined,
+                              Icons.receipt_long_rounded,
                               size: 44,
                               color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
                             ),

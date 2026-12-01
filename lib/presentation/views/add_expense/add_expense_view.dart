@@ -4,10 +4,12 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
+import '../../../core/config/feature_flags.dart';
+import '../../../core/design_system/kith_motion.dart';
+import '../../../core/design_system/kith_responsive.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/services/receipt_scanner_service.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -20,8 +22,10 @@ import '../../../core/widgets/kith_amount_calculator_field.dart';
 import '../../../core/widgets/kith_components.dart';
 import '../../../core/widgets/kith_description_input_field.dart';
 import '../../../core/widgets/member_avatar.dart';
+import '../../../core/widgets/offline_mode_notice_dialog.dart';
 import '../../../core/widgets/waveform_visualizer.dart';
 import '../../../domain/engine/multi_expense_voice_parser.dart';
+import '../../../domain/engine/voice_expense_parser.dart';
 import '../../../domain/enums/expense_category.dart';
 import '../../../domain/enums/split_type.dart';
 import '../../../domain/models/expense.dart';
@@ -50,6 +54,8 @@ class AddExpenseView extends StatefulWidget {
   final String? initialMemberId;
   final String? initialTitle;
   final int? initialAmountInPaise;
+  final ExpenseCategory? initialCategory;
+  final DateTime? initialDate;
 
   const AddExpenseView({
     super.key,
@@ -60,6 +66,8 @@ class AddExpenseView extends StatefulWidget {
     this.initialMemberId,
     this.initialTitle,
     this.initialAmountInPaise,
+    this.initialCategory,
+    this.initialDate,
   });
 
   @override
@@ -81,6 +89,8 @@ class _AddExpenseViewState extends State<AddExpenseView> {
   final ReceiptScannerService _receiptScannerService = ReceiptScannerService();
   bool _isProcessingVoice = false;
   bool _isVoiceListening = false;
+  double _voiceSoundLevel = 0.0;
+  String? _voiceAutoFilledSummary;
   final TextEditingController _voiceTranscriptController = TextEditingController();
   final VoiceSpeechService _voiceSpeechService = VoiceSpeechService();
 
@@ -163,8 +173,11 @@ class _AddExpenseViewState extends State<AddExpenseView> {
       }
 
       if (widget.existingExpense == null) {
-        _selectedDate = DateTime.now();
+        _selectedDate = widget.initialDate ?? DateTime.now();
         addVm.setDate(_selectedDate);
+        if (widget.initialCategory != null) {
+          addVm.setCategory(widget.initialCategory!);
+        }
         addVm.setTab(widget.initialTab);
         _fetchCurrentLocation(addVm, silent: true);
       }
@@ -315,6 +328,13 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     HapticHelper.light();
     final expense = await addVm.saveExpense(trip.id);
     if (expense != null && mounted) {
+      final syncService = Provider.of<SyncService?>(context, listen: false);
+      final isOffline = syncService?.currentStatus == SyncStatus.offline ||
+          syncService?.currentStatus == SyncStatus.pending;
+      if (isOffline) {
+        await OfflineModeNoticeDialog.showOncePerOfflineSessionIfNeeded(context);
+      }
+      if (!mounted) return;
       if (Navigator.canPop(context)) {
         Navigator.pop(context, true);
       } else {
@@ -324,9 +344,7 @@ class _AddExpenseViewState extends State<AddExpenseView> {
           // No enclosing GoRouter in test harnesses
         }
       }
-      final syncService = Provider.of<SyncService?>(context, listen: false);
-      if (syncService?.currentStatus == SyncStatus.offline ||
-          syncService?.currentStatus == SyncStatus.pending) {
+      if (isOffline) {
         KithSuccessToast.show(
           context,
           "Expense saved on this device. It will sync when you're online. ✓",
@@ -506,17 +524,21 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     return Scaffold(
       backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
       appBar: _buildTopAppBar(context, isDark, addVm, l10n),
-      body: Column(
-        children: [
-          _buildModeTabs(context, isDark, addVm, l10n),
-          Expanded(
-            child: addVm.currentTab == 1
-                ? _buildReceiptScannerTab(context, isDark, addVm, trip, l10n)
-                : (addVm.currentTab == 0
-                    ? _buildVoiceTab(context, isDark, addVm, trip, l10n)
-                    : _buildManualExpenseForm(context, isDark, addVm, trip, currency, l10n)),
-          ),
-        ],
+      body: KithResponsiveShell(
+        child: Column(
+          children: [
+            KithSafeTextScale(
+              child: _buildModeTabs(context, isDark, addVm, l10n),
+            ),
+            Expanded(
+              child: addVm.currentTab == 1
+                  ? _buildReceiptScannerTab(context, isDark, addVm, trip, l10n)
+                  : (addVm.currentTab == 0
+                      ? _buildVoiceTab(context, isDark, addVm, trip, l10n)
+                      : _buildManualExpenseForm(context, isDark, addVm, trip, currency, l10n)),
+            ),
+          ],
+        ),
       ),
       bottomNavigationBar: addVm.currentTab == 2
           ? _buildBottomActionDock(context, isDark, addVm, trip, l10n)
@@ -696,13 +718,13 @@ class _AddExpenseViewState extends State<AddExpenseView> {
       _amountController.text = rupees % 1 == 0 ? rupees.toInt().toString() : rupees.toStringAsFixed(2);
     }
     if (confirmedReceipt.receipt.date != null) {
-      _selectedDate = confirmedReceipt.receipt.date!;
+      setState(() {
+        _selectedDate = confirmedReceipt.receipt.date!;
+      });
     }
     if (confirmedReceipt.merchant.address != null && confirmedReceipt.merchant.address!.trim().isNotEmpty) {
       _locationController.text = confirmedReceipt.merchant.address!.trim();
     }
-    setState(() {});
-    addVm.setTab(2);
     HapticHelper.medium();
     KithSuccessToast.show(context, 'Receipt details applied! Choose split & save. ✓');
   }
@@ -716,71 +738,32 @@ class _AddExpenseViewState extends State<AddExpenseView> {
   ) {
     if (_isProcessingReceipt) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 140,
-                height: 140,
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF141C24) : Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: const Color(0xFF14B8A6).withValues(alpha: 0.4),
-                    width: 1.5,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF14B8A6).withValues(alpha: 0.15),
-                      blurRadius: 16,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(15),
-                  child: const Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Icon(
-                        Icons.receipt_long_rounded,
-                        size: 56,
-                        color: Color(0xFF14B8A6),
-                      ),
-                      Positioned.fill(
-                        child: KithScannerLaser(
-                          height: 140,
-                          laserColor: Color(0xFF14B8A6),
-                          isScanning: true,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(
+              valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF14B8A6)),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              _receiptProcessingStatus.isNotEmpty
+                  ? _receiptProcessingStatus
+                  : 'Processing receipt...',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: isDark ? Colors.white : const Color(0xFF0F172A),
               ),
-              const SizedBox(height: 24),
-              Text(
-                _receiptProcessingStatus.isNotEmpty
-                    ? _receiptProcessingStatus
-                    : 'Processing receipt...',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: isDark ? Colors.white : const Color(0xFF0F172A),
-                ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Running 100% on-device OCR for maximum privacy',
+              style: TextStyle(
+                fontSize: 12,
+                color: isDark ? Colors.white60 : Colors.grey[600],
               ),
-              const SizedBox(height: 8),
-              Text(
-                'Running 100% on-device OCR for maximum privacy',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: isDark ? Colors.white60 : Colors.grey[600],
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
     }
@@ -939,12 +922,24 @@ class _AddExpenseViewState extends State<AddExpenseView> {
   }
 
   Future<void> _startVoiceListening(AddExpenseViewModel addVm, Trip trip) async {
-    HapticHelper.selection();
+    HapticHelper.medium();
     setState(() {
       _isVoiceListening = true;
+      _voiceSoundLevel = 0.0;
+      _voiceAutoFilledSummary = null;
     });
 
     final ok = await _voiceSpeechService.startListening(
+      onSoundLevelChange: (level) {
+        if (!mounted) return;
+        setState(() => _voiceSoundLevel = level);
+      },
+      onStatus: (status) {
+        if (!mounted) return;
+        if ((status == 'done' || status == 'notListening') && _isVoiceListening) {
+          _onVoiceSilenceAutoStopped(addVm, trip);
+        }
+      },
       onResult: (words, isFinal) {
         if (!mounted) return;
         setState(() {
@@ -952,15 +947,16 @@ class _AddExpenseViewState extends State<AddExpenseView> {
         });
 
         if (isFinal && words.trim().isNotEmpty) {
-          setState(() {
-            _isVoiceListening = false;
-          });
+          _onVoiceSilenceAutoStopped(addVm, trip);
         }
       },
     );
 
     if (!ok && mounted) {
-      setState(() => _isVoiceListening = false);
+      setState(() {
+        _isVoiceListening = false;
+        _voiceSoundLevel = 0.0;
+      });
       final error = _voiceSpeechService.userFacingError ?? 'Microphone permission or speech recognition unavailable.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -968,6 +964,52 @@ class _AddExpenseViewState extends State<AddExpenseView> {
           backgroundColor: const Color(0xFFE11D48),
         ),
       );
+    }
+  }
+
+  void _onVoiceSilenceAutoStopped(AddExpenseViewModel addVm, Trip trip) {
+    final transcript = _voiceTranscriptController.text.trim();
+    String? summaryLabel;
+
+    if (transcript.isNotEmpty) {
+      final currentUserId = context.read<AuthViewModel>().currentUser?.id ?? '';
+      final parsed = VoiceExpenseParser.parse(
+        transcript,
+        members: trip.members,
+        currentUserId: currentUserId,
+        tripCurrency: trip.currencyCode,
+      );
+      final drafts = VoiceExpenseParser.parseAll(
+        transcript,
+        members: trip.members,
+        currentUserId: currentUserId,
+        tripCurrency: trip.currencyCode,
+      );
+      if (drafts.isNotEmpty) {
+        final draft = drafts.first;
+        addVm.applyDraft(draft);
+        if (draft.amountInPaise > 0) {
+          _amountController.text = (draft.amountInPaise / 100.0).toStringAsFixed(
+            draft.amountInPaise % 100 == 0 ? 0 : 2,
+          );
+        }
+        if (draft.title.trim().isNotEmpty) {
+          _titleController.text = draft.title.trim();
+        }
+      }
+      if (parsed != null && parsed.isValid) {
+        summaryLabel = parsed.summaryLabel;
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _isVoiceListening = false;
+        _voiceSoundLevel = 0.0;
+        if (summaryLabel != null) {
+          _voiceAutoFilledSummary = summaryLabel;
+        }
+      });
     }
   }
 
@@ -1169,11 +1211,11 @@ class _AddExpenseViewState extends State<AddExpenseView> {
           child: Column(
             children: [
               // Animated / Pulsing Microphone Button
-              KithPulseGlow(
-                isPulsing: _isVoiceListening,
-                glowColor: const Color(0xFFE11D48),
-                child: GestureDetector(
-                  onTap: () => _handleVoiceMicToggle(addVm, trip),
+              GestureDetector(
+                onTap: () => _handleVoiceMicToggle(addVm, trip),
+                child: AnimatedScale(
+                  scale: _isVoiceListening ? (1.0 + (_voiceSoundLevel * 0.18)) : 1.0,
+                  duration: const Duration(milliseconds: 100),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 250),
                     width: 80,
@@ -1230,6 +1272,50 @@ class _AddExpenseViewState extends State<AddExpenseView> {
                   isListening: _isVoiceListening,
                   height: 38,
                   color: const Color(0xFFE11D48),
+                ),
+              ],
+              if (!_isVoiceListening && _voiceAutoFilledSummary != null) ...[
+                const SizedBox(height: 14),
+                Container(
+                  key: const Key('voice_autofill_summary_banner'),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.emeraldPrimary.withValues(alpha: isDark ? 0.16 : 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: AppColors.emeraldPrimary.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.check_circle_rounded,
+                        size: 18,
+                        color: AppColors.emeraldPrimary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _voiceAutoFilledSummary!,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? Colors.white : const Color(0xFF0F172A),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Retry voice input',
+                        icon: const Icon(
+                          Icons.mic_rounded,
+                          size: 18,
+                          color: AppColors.emeraldPrimary,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _startVoiceListening(addVm, trip),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ],
@@ -1539,6 +1625,11 @@ class _AddExpenseViewState extends State<AddExpenseView> {
         // 3. Paid By (Who Paid?)
         _buildPayerSection(isDark, addVm, trip, l10n),
 
+        if (FeatureFlags.watchOrDefault(context).enablePartialPayments) ...[
+          const SizedBox(height: 14),
+          _buildPartialPaymentSection(isDark, addVm, currency),
+        ],
+
         const SizedBox(height: 14),
 
         // 4. Split with Whom?
@@ -1703,14 +1794,10 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     );
   }
 
-  /// Compact Horizontal Category Chips via Airbnb-grade Category Scroller.
+  /// Compact Horizontal Category Chips.
   Widget _buildCategorySection(bool isDark, AddExpenseViewModel addVm, AppLocalizations l10n) {
     const categories = ExpenseCategory.values;
-    final items = categories.map((cat) => KithCategoryItem(
-      id: cat.name,
-      label: cat.displayName,
-      emoji: cat.emoji,
-    )).toList();
+    final activeColor = isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1721,20 +1808,172 @@ class _AddExpenseViewState extends State<AddExpenseView> {
             fontSize: 11,
             fontWeight: FontWeight.w800,
             letterSpacing: 0.8,
-            color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
+            color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
           ),
         ),
         const SizedBox(height: 8),
-        KithCategoryScroller(
-          categories: items,
-          selectedId: addVm.category.name,
-          onSelected: (id) {
-            final cat = categories.firstWhere((c) => c.name == id, orElse: () => ExpenseCategory.food);
-            addVm.setCategory(cat);
-          },
-          padding: EdgeInsets.zero,
+        SizedBox(
+          height: 36,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            itemCount: categories.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 6),
+            itemBuilder: (context, index) {
+              final cat = categories[index];
+              final isSelected = addVm.category == cat;
+
+              return InkWell(
+                onTap: () {
+                  HapticHelper.selection();
+                  addVm.setCategory(cat);
+                },
+                borderRadius: BorderRadius.circular(10),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? activeColor.withValues(alpha: isDark ? 0.2 : 0.12)
+                        : (isDark ? AppColors.darkSurfaceCard : AppColors.lightSurfaceCard),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isSelected
+                          ? activeColor
+                          : (isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle),
+                      width: isSelected ? 1.4 : 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(cat.emoji, style: const TextStyle(fontSize: 13)),
+                      const SizedBox(width: 5),
+                      Text(
+                        cat.displayName,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                          color: isSelected
+                              ? (isDark ? Colors.white : activeColor)
+                              : (isDark ? AppColors.darkTextSecondary : const Color(0xFF475569)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       ],
+    );
+  }
+
+  Widget _buildPartialPaymentSection(
+    bool isDark,
+    AddExpenseViewModel addVm,
+    String currency,
+  ) {
+    final surface = isDark ? AppColors.darkSurfaceCard : AppColors.lightSurfaceCard;
+    final border = isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle;
+    final ink = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final muted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final accent = AppColors.emeraldPrimary;
+    final paidPaise = addVm.advancePaidInPaise;
+    final remainingPaise = addVm.remainingBalanceInPaise;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: AppRadius.lgBorder,
+        border: Border.all(
+          color: addVm.isPartialPaymentEnabled ? accent : border,
+          width: addVm.isPartialPaymentEnabled ? 1.2 : 1.0,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.payments_outlined, size: 18, color: accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Advance / Partial Payment',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: ink,
+                      ),
+                    ),
+                    Text(
+                      'Split total cost now, track advance paid',
+                      style: TextStyle(fontSize: 12, color: muted),
+                    ),
+                  ],
+                ),
+              ),
+              Switch.adaptive(
+                key: const Key('partial_payment_toggle'),
+                value: addVm.isPartialPaymentEnabled,
+                activeTrackColor: accent,
+                onChanged: (val) {
+                  HapticHelper.selection();
+                  addVm.togglePartialPayment(val);
+                },
+              ),
+            ],
+          ),
+          AnimatedSize(
+            duration: KithMotionDurations.panelExpand,
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: addVm.isPartialPaymentEnabled
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        key: const Key('partial_payment_amount_field'),
+                        initialValue: paidPaise > 0
+                            ? (paidPaise % 100 == 0
+                                ? (paidPaise ~/ 100).toString()
+                                : (paidPaise / 100.0).toStringAsFixed(2))
+                            : '',
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: ink),
+                        decoration: InputDecoration(
+                          labelText: 'Advance Paid Now ($currency)',
+                          hintText: '0.00',
+                          prefixText: '$currency ',
+                          isDense: true,
+                        ),
+                        onChanged: (val) {
+                          final parsed = double.tryParse(val.trim()) ?? 0.0;
+                          addVm.setAdvancePaidInPaise((parsed * 100).round());
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Remaining balance: ${CurrencyFormatter.formatPaise(remainingPaise, currencyCode: currency)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: accent,
+                        ),
+                      ),
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2206,11 +2445,21 @@ class _AddExpenseViewState extends State<AddExpenseView> {
 
           const SizedBox(height: 8),
 
-          // Validation indicator for Exact or % splits
-          if (addVm.splitType == SplitType.exact)
-            _buildExactValidationBar(isDark, addVm, currency),
-          if (addVm.splitType == SplitType.percentage)
-            _buildPercentValidationBar(isDark, addVm),
+          // Validation indicator for Exact or % splits with smooth AnimatedSize
+          AnimatedSize(
+            duration: KithMotionDurations.panelExpand,
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (addVm.splitType == SplitType.exact)
+                  _buildExactValidationBar(isDark, addVm, currency),
+                if (addVm.splitType == SplitType.percentage)
+                  _buildPercentValidationBar(isDark, addVm),
+              ],
+            ),
+          ),
 
           // Member item list
           ListView.separated(
@@ -2605,13 +2854,9 @@ class _AddExpenseViewState extends State<AddExpenseView> {
         ? (addVm.amountInPaise / selectedCount).round()
         : 0;
 
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 160),
-      curve: Curves.easeOutCubic,
-      opacity: isChecked ? 1.0 : 0.65,
-      child: Row(
-        children: [
-          // Tappable Checkbox & Member Identity
+    return Row(
+      children: [
+        // Tappable Checkbox & Member Identity
         Expanded(
           child: InkWell(
             onTap: () {
@@ -2800,9 +3045,8 @@ class _AddExpenseViewState extends State<AddExpenseView> {
             ],
           ),
       ],
-    ),
-  );
-}
+    );
+  }
 
   void _showMemberSplitKeypad(
     BuildContext context,
@@ -3174,8 +3418,8 @@ class _AddExpenseViewState extends State<AddExpenseView> {
 
     return Container(
       padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
+        left: context.kithHorizontalPadding,
+        right: context.kithHorizontalPadding,
         top: 12,
         bottom: MediaQuery.of(context).padding.bottom + 12,
       ),
@@ -3195,37 +3439,43 @@ class _AddExpenseViewState extends State<AddExpenseView> {
           ),
         ],
       ),
-      child: SizedBox(
-        width: double.infinity,
-        height: 50,
-        child: ElevatedButton(
-          onPressed: addVm.isSaving ? null : _handleSave,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF14B8A6),
-            foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            elevation: 2,
+      child: KithResponsiveShell(
+        child: SizedBox(
+          width: double.infinity,
+          height: 50,
+          child: ElevatedButton(
+            onPressed: addVm.isSaving ? null : _handleSave,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF14B8A6),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              elevation: 2,
+            ),
+            child: addVm.isSaving
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                  )
+                : Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        widget.existingExpense != null ? Icons.save_rounded : Icons.check_circle_rounded,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          buttonText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
           ),
-          child: addVm.isSaving
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                )
-              : Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      widget.existingExpense != null ? Icons.save_rounded : Icons.check_circle_rounded,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      buttonText,
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                    ),
-                  ],
-                ),
         ),
       ),
     );

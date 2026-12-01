@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kith_app/core/localization/app_localizations.dart';
 import 'package:kith_app/core/network/api_client.dart';
+import 'package:kith_app/core/widgets/morphing_accordion_sheet.dart';
 import 'package:kith_app/data/repositories/expense_repository.dart';
 import 'package:kith_app/data/repositories/trip_repository.dart';
 import 'package:kith_app/data/repositories/user_repository.dart';
@@ -16,7 +17,7 @@ import 'package:kith_app/domain/models/trip_member.dart';
 import 'package:kith_app/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:kith_app/presentation/viewmodels/currency_viewmodel.dart';
 import 'package:kith_app/presentation/viewmodels/home_viewmodel.dart';
-import 'package:kith_app/presentation/views/home/widgets/dashboard_tab.dart';
+import 'package:kith_app/presentation/views/trip/trips_home_tab.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -108,36 +109,54 @@ void main() {
     );
   }
 
-  group('Master Expenses Page Redesign & Smart Add Expense Suite', () {
-    testWidgets('1. Quick Actions renders Join Scanner in place of Voice AI', (tester) async {
-      await tester.pumpWidget(wrapWithProviders(const Scaffold(body: DashboardTab())));
+  group('Trips Dashboard Entry & Quick Action Redesign Suite', () {
+    testWidgets('1. TripsHomeTab exposes 1-tap Join scanner & Create triggers without legacy DashboardTab clutter', (tester) async {
+      await tester.pumpWidget(wrapWithProviders(const Scaffold(body: TripsHomeTab())));
       await tester.pumpAndSettle();
 
-      expect(find.text('Quick Actions'), findsOneWidget);
-      expect(find.text('Add\nExpense'), findsOneWidget);
-      expect(find.text('Add Trip'), findsOneWidget);
-      expect(find.text('Scan\nReceipt'), findsOneWidget);
-      expect(find.text('Join\nScanner'), findsOneWidget);
+      expect(find.text('Where to next?'), findsOneWidget);
+      expect(find.text('Your Trips'), findsOneWidget);
+      expect(find.text('Join'), findsOneWidget);
+      expect(find.byIcon(Icons.qr_code_scanner_rounded), findsAtLeastNWidgets(1));
+      expect(find.text('Create your first trip'), findsOneWidget);
+      expect(find.text('Join with invite code or QR'), findsOneWidget);
       expect(find.text('Voice AI'), findsNothing);
+      expect(find.text('Quick Actions'), findsNothing);
     });
 
-    testWidgets('2. Quick Add Expense opens active trip picker when multiple active trips exist', (tester) async {
+    testWidgets('2. MorphingAccordionSheet expenses mode lets user pick across multiple active trips cleanly', (tester) async {
       await storage.saveTrips([activeTrip1.toJson(), activeTrip2.toJson()]);
       await homeVm.loadTrips(testUser.id);
 
-      await tester.pumpWidget(wrapWithProviders(const Scaffold(body: DashboardTab())));
+      await tester.pumpWidget(
+        wrapWithProviders(
+          Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    MorphingAccordionSheet.show(
+                      context,
+                      heroTag: 'test_search_pill',
+                      initialMode: MorphingFlowMode.expenses,
+                      trips: [activeTrip1, activeTrip2],
+                      tripBalances: homeVm.tripBalances,
+                    );
+                  },
+                  child: const Text('Open Search'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
 
-      final addExpenseBtn = find.text('Add\nExpense');
-      await tester.scrollUntilVisible(addExpenseBtn, 200);
-      await tester.tap(addExpenseBtn);
+      await tester.tap(find.text('Open Search'));
       await tester.pumpAndSettle();
 
-      // Should show trip picker modal with both active trips
-      expect(find.text('Select Active Trip'), findsOneWidget);
       expect(find.text('Goa Trip'), findsAtLeastNWidgets(1));
       expect(find.text('Manali Trip'), findsOneWidget);
     });
-
   });
 }

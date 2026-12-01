@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
+import '../../core/config/feature_flags.dart';
+import '../../core/services/connectivity_service.dart';
 import '../../core/services/voice_speech_service.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/error_formatter.dart';
@@ -11,6 +13,7 @@ import '../../domain/enums/expense_category.dart';
 import '../../domain/enums/split_type.dart';
 import '../../domain/models/expense.dart';
 import '../../domain/models/expense_draft.dart';
+import '../../domain/models/expense_partial_payment.dart';
 import '../../domain/models/expense_split.dart';
 import '../../domain/models/receipt_data.dart';
 import '../../domain/models/trip.dart';
@@ -18,6 +21,8 @@ import '../../domain/models/trip_member.dart';
 
 class AddExpenseViewModel extends ChangeNotifier {
   final ExpenseRepository expenseRepo;
+  final FeatureFlags? featureFlags;
+  final ConnectivityService? connectivityService;
   final VoiceSpeechService _speechService = VoiceSpeechService();
   final Uuid _uuid = const Uuid();
 
@@ -33,6 +38,9 @@ class AddExpenseViewModel extends ChangeNotifier {
   bool _isMultiplePayers = false;
   final Map<String, int> _payerAmountsInPaise = {};
   SplitType _splitType = SplitType.equal;
+  bool _isPartialPaymentEnabled = false;
+  int _advancePaidInPaise = 0;
+  List<ExpensePartialPayment> _existingPartialPayments = const [];
 
   // Split configurations
   final Set<String> _selectedParticipantMemberIds = {};
@@ -67,7 +75,11 @@ class AddExpenseViewModel extends ChangeNotifier {
   bool _isSaving = false;
   String? _errorMessage;
 
-  AddExpenseViewModel({required this.expenseRepo});
+  AddExpenseViewModel({
+    required this.expenseRepo,
+    this.featureFlags,
+    this.connectivityService,
+  });
 
   int get currentTab => _currentTab;
   bool get isEditMode => _isEditMode;
@@ -80,6 +92,55 @@ class AddExpenseViewModel extends ChangeNotifier {
   String get paidById => _paidById;
   bool get isMultiplePayers => _isMultiplePayers;
   Map<String, int> get payerAmountsInPaise => _payerAmountsInPaise;
+  bool get isPartialPaymentFeatureEnabled =>
+      (featureFlags ?? expenseRepo.featureFlags)?.enablePartialPayments ??
+      FeatureFlags.current.enablePartialPayments;
+  bool get isPartialPaymentEnabled =>
+      isPartialPaymentFeatureEnabled && _isPartialPaymentEnabled;
+  int get advancePaidInPaise =>
+      isPartialPaymentEnabled ? _advancePaidInPaise : _amountInPaise;
+  int get remainingBalanceInPaise => isPartialPaymentEnabled
+      ? (_amountInPaise - _advancePaidInPaise).clamp(0, _amountInPaise)
+      : 0;
+  bool get hasOverpaidAdvance =>
+      isPartialPaymentEnabled && _advancePaidInPaise > _amountInPaise;
+  ExpensePaymentStatus get projectedPaymentStatus => ExpensePaymentStatus.derive(
+        amountInPaise: _amountInPaise,
+        paidAmountInPaise: advancePaidInPaise,
+        isPartialPaymentEnabled: isPartialPaymentEnabled,
+      );
+
+  void togglePartialPayment(bool enabled) {
+    if (!isPartialPaymentFeatureEnabled) {
+      _isPartialPaymentEnabled = false;
+      _advancePaidInPaise = 0;
+      notifyListeners();
+      return;
+    }
+    _isPartialPaymentEnabled = enabled;
+    if (enabled) {
+      if (_advancePaidInPaise > _amountInPaise) {
+        _advancePaidInPaise = _amountInPaise;
+      }
+      if (_isMultiplePayers && _payerAmountsInPaise.length == 1) {
+        _payerAmountsInPaise[_payerAmountsInPaise.keys.first] = _advancePaidInPaise;
+      }
+    } else {
+      _advancePaidInPaise = 0;
+      if (_isMultiplePayers && _payerAmountsInPaise.length == 1) {
+        _payerAmountsInPaise[_payerAmountsInPaise.keys.first] = _amountInPaise;
+      }
+    }
+    notifyListeners();
+  }
+
+  void setAdvancePaidInPaise(int paise) {
+    _advancePaidInPaise = paise < 0 ? 0 : paise;
+    if (isPartialPaymentEnabled && _isMultiplePayers && _payerAmountsInPaise.length == 1) {
+      _payerAmountsInPaise[_payerAmountsInPaise.keys.first] = _advancePaidInPaise;
+    }
+    notifyListeners();
+  }
 
   void toggleMultiplePayers(bool value) {
     _isMultiplePayers = value;
@@ -209,6 +270,9 @@ class AddExpenseViewModel extends ChangeNotifier {
     _paidById = currentMember?.id ?? (trip.members.isNotEmpty ? trip.members.first.id : '');
     _isMultiplePayers = false;
     _payerAmountsInPaise.clear();
+    _isPartialPaymentEnabled = false;
+    _advancePaidInPaise = 0;
+    _existingPartialPayments = const [];
 
     // Default participants to all trip members
     _selectedParticipantMemberIds.clear();
@@ -305,6 +369,10 @@ class AddExpenseViewModel extends ChangeNotifier {
     }
     _splitType = expense.splitType;
     _currentTab = 2; // Manual edit tab
+    _isPartialPaymentEnabled =
+        isPartialPaymentFeatureEnabled && expense.isPartialPaymentEnabled;
+    _advancePaidInPaise = _isPartialPaymentEnabled ? expense.paidAmountInPaise : 0;
+    _existingPartialPayments = expense.partialPayments;
 
     _selectedParticipantMemberIds.clear();
     _selectedParticipantMemberIds.addAll(expense.splits.map((s) => s.memberId));
@@ -657,16 +725,94 @@ class AddExpenseViewModel extends ChangeNotifier {
         ? Map<String, int>.from(_payerAmountsInPaise)
         : null;
 
+    final bool partialActive = isPartialPaymentEnabled;
+    if (partialActive && _advancePaidInPaise > _amountInPaise) {
+      final paidFormatted = CurrencyFormatter.formatPaise(_advancePaidInPaise);
+      final totalFormatted = CurrencyFormatter.formatPaise(_amountInPaise);
+      _errorMessage = 'Advance paid ($paidFormatted) cannot exceed total bill ($totalFormatted)';
+      notifyListeners();
+      return null;
+    }
+
+    final int effectivePaidTotal = partialActive ? _advancePaidInPaise : _amountInPaise;
+
     if (effectivePaidByMap != null) {
       final totalPaidByMembers = effectivePaidByMap.values.fold(0, (sum, val) => sum + val);
-      if (totalPaidByMembers != _amountInPaise) {
+      if (totalPaidByMembers != effectivePaidTotal) {
         final paidFormatted = CurrencyFormatter.formatPaise(totalPaidByMembers);
-        final totalFormatted = CurrencyFormatter.formatPaise(_amountInPaise);
-        _errorMessage = 'Total paid by members ($paidFormatted) must strictly equal total expense amount ($totalFormatted)';
+        final totalFormatted = CurrencyFormatter.formatPaise(effectivePaidTotal);
+        _errorMessage = partialActive
+            ? 'Total paid by members ($paidFormatted) must strictly equal advance paid ($totalFormatted)'
+            : 'Total paid by members ($paidFormatted) must strictly equal total expense amount ($totalFormatted)';
         notifyListeners();
         return null;
       }
     }
+
+    final now = DateTime.now();
+    final effectivePrimaryPayerId =
+        _paidById.isNotEmpty ? _paidById : (effectivePaidByMap?.keys.first ?? '');
+    List<ExpensePartialPayment> initialPartialPayments = const [];
+    if (partialActive) {
+      if (_isEditMode && _existingPartialPayments.isNotEmpty) {
+        final recordedSum =
+            _existingPartialPayments.fold<int>(0, (s, p) => s + p.amountInPaise);
+        if (recordedSum > _amountInPaise) {
+          _errorMessage = 'Total bill cannot be less than already paid installments.';
+          notifyListeners();
+          return null;
+        }
+        initialPartialPayments = _existingPartialPayments;
+      } else if (effectivePaidTotal > 0) {
+        final expIdForPayment = _isEditMode && _editingExpenseId != null
+            ? _editingExpenseId!
+            : (_draftExpenseId ??= _uuid.v4());
+        if (effectivePaidByMap != null && effectivePaidByMap.isNotEmpty) {
+          initialPartialPayments = [
+            for (final entry in effectivePaidByMap.entries)
+              if (entry.value > 0)
+                ExpensePartialPayment(
+                  id: _uuid.v4(),
+                  expenseId: expIdForPayment,
+                  tripId: tripId,
+                  paidByMemberId: entry.key,
+                  amountInPaise: entry.value,
+                  note: 'Advance payment',
+                  paymentMethod: 'direct',
+                  paidAt: _createdAt ?? now,
+                  createdAt: now,
+                ),
+          ];
+        } else if (effectivePrimaryPayerId.isNotEmpty) {
+          initialPartialPayments = [
+            ExpensePartialPayment(
+              id: _uuid.v4(),
+              expenseId: expIdForPayment,
+              tripId: tripId,
+              paidByMemberId: effectivePrimaryPayerId,
+              amountInPaise: effectivePaidTotal,
+              note: 'Advance payment',
+              paymentMethod: 'direct',
+              paidAt: _createdAt ?? now,
+              createdAt: now,
+            ),
+          ];
+        }
+      }
+    }
+
+    final int normalizedPaid = partialActive
+        ? (_isEditMode && _existingPartialPayments.isNotEmpty
+            ? initialPartialPayments.fold<int>(0, (s, p) => s + p.amountInPaise)
+            : effectivePaidTotal)
+        : _amountInPaise;
+    final int normalizedRemaining =
+        partialActive ? (_amountInPaise - normalizedPaid).clamp(0, _amountInPaise) : 0;
+    final ExpensePaymentStatus normalizedStatus = ExpensePaymentStatus.derive(
+      amountInPaise: _amountInPaise,
+      paidAmountInPaise: normalizedPaid,
+      isPartialPaymentEnabled: partialActive,
+    );
 
     _isSaving = true;
     _errorMessage = null;
@@ -682,13 +828,18 @@ class AddExpenseViewModel extends ChangeNotifier {
           category: _category,
           location: _location.trim().isNotEmpty ? _location.trim() : null,
           receiptUrl: _receiptUrl,
-          paidById: _paidById.isNotEmpty ? _paidById : (effectivePaidByMap?.keys.first ?? ''),
+          paidById: effectivePrimaryPayerId,
           paidByMap: effectivePaidByMap,
           splits: splits,
           splitType: _splitType,
           voiceTranscript: _voiceTranscript.isNotEmpty ? _voiceTranscript : null,
-          createdAt: _createdAt ?? DateTime.now(),
-          updatedAt: DateTime.now(),
+          createdAt: _createdAt ?? now,
+          updatedAt: now,
+          isPartialPaymentEnabled: partialActive,
+          paidAmountInPaise: normalizedPaid,
+          remainingAmountInPaise: normalizedRemaining,
+          paymentStatus: normalizedStatus,
+          partialPayments: initialPartialPayments,
         );
 
         final saved = await expenseRepo.updateExpense(updatedExpense);
@@ -703,13 +854,18 @@ class AddExpenseViewModel extends ChangeNotifier {
           category: _category,
           location: _location.trim().isNotEmpty ? _location.trim() : null,
           receiptUrl: _receiptUrl,
-          paidById: _paidById.isNotEmpty ? _paidById : (effectivePaidByMap?.keys.first ?? ''),
+          paidById: effectivePrimaryPayerId,
           paidByMap: effectivePaidByMap,
           splits: splits,
           splitType: _splitType,
           voiceTranscript: _voiceTranscript.isNotEmpty ? _voiceTranscript : null,
-          createdAt: _createdAt ?? DateTime.now(),
-          updatedAt: DateTime.now(),
+          createdAt: _createdAt ?? now,
+          updatedAt: now,
+          isPartialPaymentEnabled: partialActive,
+          paidAmountInPaise: normalizedPaid,
+          remainingAmountInPaise: normalizedRemaining,
+          paymentStatus: normalizedStatus,
+          partialPayments: initialPartialPayments,
         );
 
         final saved = await expenseRepo.addExpense(expense);

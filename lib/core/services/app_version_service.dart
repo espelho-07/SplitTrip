@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
+import '../config/feature_flags.dart';
 import '../network/api_client.dart';
 import '../../data/services/local_storage_service.dart';
 import '../../data/services/sync_service.dart';
@@ -13,6 +14,7 @@ class AppVersionService {
   final ApiClient apiClient;
   final LocalStorageService storage;
   final SyncService syncService;
+  final FeatureFlags? featureFlags;
 
   DateTime? _lastCheckTimestamp;
   AppVersionCheckResult? _lastResult;
@@ -27,6 +29,7 @@ class AppVersionService {
     required this.apiClient,
     required this.storage,
     required this.syncService,
+    this.featureFlags,
   });
 
   AppVersionCheckResult? get lastResult => _lastResult;
@@ -53,11 +56,13 @@ class AppVersionService {
 
     AppVersionConfig config;
     bool isOffline = false;
+    final activeFlags =
+        featureFlags ?? (FeatureFlags.hasConfiguredInstance ? FeatureFlags.current : null);
 
     // 2. Fetch latest version config from backend with 5-second timeout
     try {
       final res = await apiClient.get(
-        '/app/version?clientVersion=${currentSemVer.raw}',
+        '/app/version?clientVersion=${currentSemVer.raw}&flavor=${AppConfig.flavorName}',
       ).timeout(const Duration(seconds: 5));
 
       if (res is Map<String, dynamic>) {
@@ -66,6 +71,16 @@ class AppVersionService {
             : res;
         config = AppVersionConfig.fromJson(data);
         await storage.saveCachedVersionConfig(config.toJson());
+        if (activeFlags != null) {
+          final flagPayload = <String, dynamic>{
+            ...config.featureFlags,
+            if (data['flavorFlags'] is Map<String, dynamic>)
+              'flavorFlags': data['flavorFlags'],
+          };
+          if (flagPayload.isNotEmpty) {
+            await activeFlags.applyRemoteOverrides(flagPayload);
+          }
+        }
       } else {
         config = _loadCachedConfigOrDefault();
       }
@@ -74,6 +89,9 @@ class AppVersionService {
       // Network failure / offline: fall back to cached config
       isOffline = true;
       config = _loadCachedConfigOrDefault();
+      if (activeFlags != null && config.featureFlags.isNotEmpty) {
+        await activeFlags.applyRemoteOverrides(config.featureFlags, persist: false);
+      }
     }
 
     // 3. Evaluate UpdateType

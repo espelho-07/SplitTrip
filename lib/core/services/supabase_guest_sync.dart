@@ -30,7 +30,7 @@ class SupabaseGuestSync {
       recoveryKey: user.recoveryKey,
       displayName: user.displayName,
       avatarUrl: user.avatarUrl,
-      
+      kithId: user.hasKithId ? user.kithId : null,
     );
   }
 
@@ -63,6 +63,8 @@ class SupabaseGuestSync {
     return {
       'id': row['id'] as String,
       'accountId': row['account_id'] as String? ?? row['id'] as String,
+      if (row['kith_id'] != null) 'kithId': row['kith_id'] as String,
+      if (row['kith_id'] != null) 'kith_id': row['kith_id'] as String,
       'displayName': row['display_name'] as String? ?? 'Traveler',
       'recoveryKey': rawRecoveryKey ?? row['recovery_key'] as String? ?? '',
       'anonymousToken': row['anonymous_token'] as String? ?? '',

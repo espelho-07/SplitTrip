@@ -224,6 +224,16 @@ router.get('/me', authMiddleware, (req, res, next) => {
   }
 });
 
+// GET /api/auth/lookup/:kithId - Canonical public lookup by Kith ID
+router.get('/lookup/:kithId', authMiddleware, (req, res, next) => {
+  try {
+    const result = authService.lookupByKithId(req.params.kithId);
+    res.status(200).json({ data: result });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // PUT & POST /api/auth/payment - Update user's receiving UPI ID and QR code
 function handleUpdatePayment(req, res, next) {
   try {

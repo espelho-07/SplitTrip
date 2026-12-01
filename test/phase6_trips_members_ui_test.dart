@@ -344,7 +344,7 @@ void main() {
       expect(find.text('Claim link for Bob Offline copied! Share with them to claim.'), findsOneWidget);
     });
 
-    testWidgets('7. TripDetailView displays participants count link and VIRTUAL indicators', (tester) async {
+    testWidgets('7. TripDetailView displays participants count link and VIRTUAL indicators in Balances tab', (tester) async {
       tester.view.physicalSize = const Size(800, 1600);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
@@ -352,20 +352,21 @@ void main() {
       await tester.pumpWidget(buildTestApp(child: const TripDetailView(tripId: 'trip_goa_001')));
       await tester.pumpAndSettle();
 
-      // Trip detail header displays members count link
+      // Hero card displays members count link
       expect(find.text('Members (4)'), findsOneWidget);
 
-      // Wrap chips show all 4 members
+      // Switch to Balances tab to inspect member list and VIRTUAL badges
+      await tester.tap(find.text('Balances'));
+      await tester.pumpAndSettle();
+
       expect(find.text('Darpan Creator (You)'), findsWidgets);
       expect(find.text('Alice Singh'), findsWidgets);
       expect(find.text('Bob Offline'), findsWidgets);
       expect(find.text('Charlie Placeholder'), findsWidgets);
-
-      // Virtual chips display 'VIRTUAL' badge
       expect(find.text('VIRTUAL'), findsWidgets);
 
       // Tapping member count navigates to TripMembersView
-      await tester.tap(find.text('Members (4)'));
+      await tester.tap(find.text('Members (4)').first);
       await tester.pumpAndSettle();
 
       // Successfully navigated to TripMembersView

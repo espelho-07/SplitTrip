@@ -17,28 +17,51 @@ class OperationSyncService {
       throw AppError.badRequest('Invalid operation payload');
     }
 
-    const opId = operation.id || operation.operationId || operation.idempotencyKey;
+    const opId = operation.clientMutationId ||
+      operation.client_mutation_id ||
+      operation.id ||
+      operation.operationId ||
+      operation.idempotencyKey;
     if (!opId || !opId.toString().trim()) {
-      throw AppError.badRequest('Operation must have a stable unique operation_id');
+      throw AppError.badRequest('Operation must have a stable unique clientMutationId / operation_id');
     }
     const cleanOpId = opId.toString().trim();
+    const cleanClientMutationId = (operation.clientMutationId || operation.client_mutation_id || cleanOpId).toString().trim();
 
+    return db.runInTransaction(() => {
     const trip = db.get('trips', tripId);
     if (!trip) throw AppError.notFound('Trip not found');
 
     const authMember = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === user.id);
     if (!authMember) throw AppError.forbidden('You are not a member of this trip');
 
-    // 1. Strict Deduplication / Idempotency Check
+    // 1. Strict Deduplication / Idempotency Check against both processed_mutations & processed_operations
+    const existingMutation = db.getProcessedMutation(cleanClientMutationId);
+    if (existingMutation && existingMutation.tripId === tripId) {
+      return {
+        status: 'ALREADY_PROCESSED',
+        operationId: cleanOpId,
+        clientMutationId: cleanClientMutationId,
+        type: existingMutation.operationType,
+        processedAt: existingMutation.processedAt,
+        serverRevision: trip.revision || 1,
+        entityId: existingMutation.entityId,
+        result: existingMutation.result || null,
+        idempotentReplay: true,
+      };
+    }
+
     const existingOp = db.get('processed_operations', cleanOpId);
     if (existingOp && existingOp.tripId === tripId) {
       return {
         status: 'ALREADY_PROCESSED',
         operationId: cleanOpId,
+        clientMutationId: cleanClientMutationId,
         type: existingOp.type,
         processedAt: existingOp.processedAt,
         serverRevision: trip.revision || 1,
         entityId: existingOp.entityId,
+        idempotentReplay: true,
       };
     }
 
@@ -56,6 +79,7 @@ class OperationSyncService {
         const expenseId = payload.id || null;
         const res = expenseService.createExpense(user, tripId, {
           id: expenseId,
+          clientMutationId: cleanClientMutationId,
           title: payload.title,
           amountInPaise: payload.amountInPaise,
           category: payload.category || 'general',
@@ -65,9 +89,14 @@ class OperationSyncService {
           splits: payload.splits || [],
           voiceTranscript: payload.voiceTranscript || null,
           receiptUrl: payload.receiptUrl || null,
+          isPartialPaymentEnabled: payload.isPartialPaymentEnabled,
+          paidAmountInPaise: payload.paidAmountInPaise,
+          remainingAmountInPaise: payload.remainingAmountInPaise,
+          paymentStatus: payload.paymentStatus,
+          partialPayments: payload.partialPayments,
         }, realtimeHub);
         entityId = res.expense.id;
-        result = { expenseId: res.expense.id };
+        result = { expenseId: res.expense.id, expense: res.expense };
         break;
       }
 
@@ -76,6 +105,7 @@ class OperationSyncService {
         const expenseId = payload.id || payload.expenseId;
         if (!expenseId) throw AppError.badRequest('Expense ID required for updateExpense');
         const res = expenseService.updateExpense(user, tripId, expenseId, {
+          clientMutationId: cleanClientMutationId,
           title: payload.title,
           amountInPaise: payload.amountInPaise,
           category: payload.category,
@@ -86,9 +116,33 @@ class OperationSyncService {
           voiceTranscript: payload.voiceTranscript,
           receiptUrl: payload.receiptUrl,
           updatedAt: payload.updatedAt,
+          baseExpense: payload.baseExpense || null,
+          isPartialPaymentEnabled: payload.isPartialPaymentEnabled,
+          paidAmountInPaise: payload.paidAmountInPaise,
+          remainingAmountInPaise: payload.remainingAmountInPaise,
+          paymentStatus: payload.paymentStatus,
+          partialPayments: payload.partialPayments,
         }, realtimeHub);
         entityId = expenseId;
-        result = { expenseId };
+        result = { expenseId, expense: res.expense };
+        break;
+      }
+
+      case 'recordExpensePartialPayment':
+      case 'EXPENSE_PARTIAL_PAYMENT_RECORDED': {
+        const expenseId = payload.expenseId || payload.expense_id;
+        if (!expenseId) throw AppError.badRequest('Expense ID required for partial payment');
+        const res = expenseService.recordPartialPayment(user, tripId, expenseId, {
+          id: payload.id,
+          clientMutationId: cleanClientMutationId,
+          paidByMemberId: payload.paidByMemberId || payload.paid_by_member_id,
+          amountInPaise: payload.amountInPaise,
+          note: payload.note,
+          paymentMethod: payload.paymentMethod || payload.payment_method,
+          paidAt: payload.paidAt || payload.paid_at,
+        }, realtimeHub);
+        entityId = res.payment.id;
+        result = { expenseId, paymentId: res.payment.id, payment: res.payment, expense: res.expense };
         break;
       }
 
@@ -96,7 +150,7 @@ class OperationSyncService {
       case 'EXPENSE_DELETED': {
         const expenseId = payload.id || payload.expenseId;
         if (!expenseId) throw AppError.badRequest('Expense ID required for deleteExpense');
-        expenseService.deleteExpense(tripId, expenseId, user, realtimeHub);
+        expenseService.deleteExpense(tripId, expenseId, user, realtimeHub, { clientMutationId: cleanClientMutationId });
         entityId = expenseId;
         result = { expenseId, deleted: true };
         break;
@@ -108,6 +162,7 @@ class OperationSyncService {
         const stlId = payload.id || payload.settlementId || null;
         const res = settlementService.recordSettlement(user, tripId, {
           id: stlId,
+          clientMutationId: cleanClientMutationId,
           fromMemberId: payload.fromMemberId,
           toMemberId: payload.toMemberId,
           amountInPaise: payload.amountInPaise,
@@ -117,7 +172,7 @@ class OperationSyncService {
           note: payload.note,
         }, realtimeHub);
         entityId = res.settlement.id;
-        result = { settlementId: res.settlement.id };
+        result = { settlementId: res.settlement.id, settlement: res.settlement };
         break;
       }
 
@@ -126,9 +181,15 @@ class OperationSyncService {
       case 'SETTLEMENT_CONFIRMED': {
         const stlId = payload.id || payload.settlementId;
         if (!stlId) throw AppError.badRequest('Settlement ID required for confirmation');
-        const res = settlementService.confirmSettlement(user, tripId, stlId, realtimeHub);
+        const res = settlementService.confirmSettlement(
+          user,
+          tripId,
+          stlId,
+          realtimeHub,
+          { clientMutationId: cleanClientMutationId }
+        );
         entityId = stlId;
-        result = { settlementId: stlId, status: 'confirmed' };
+        result = { settlementId: stlId, status: 'confirmed', settlement: res.settlement };
         break;
       }
 
@@ -137,9 +198,15 @@ class OperationSyncService {
       case 'SETTLEMENT_DISPUTED': {
         const stlId = payload.id || payload.settlementId;
         if (!stlId) throw AppError.badRequest('Settlement ID required for dispute');
-        const res = settlementService.disputeSettlement(user, tripId, stlId, { reason: payload.reason }, realtimeHub);
+        const res = settlementService.disputeSettlement(
+          user,
+          tripId,
+          stlId,
+          { reason: payload.reason, clientMutationId: cleanClientMutationId },
+          realtimeHub
+        );
         entityId = stlId;
-        result = { settlementId: stlId, status: 'disputed' };
+        result = { settlementId: stlId, status: 'disputed', settlement: res.settlement };
         break;
       }
 
@@ -152,9 +219,10 @@ class OperationSyncService {
           transactionRef: payload.transactionRef || payload.paymentReference,
           proofImageUrl: payload.proofImageUrl,
           proofNote: payload.proofNote,
+          clientMutationId: cleanClientMutationId,
         }, realtimeHub);
         entityId = stlId;
-        result = { settlementId: stlId, status: 'proof_submitted' };
+        result = { settlementId: stlId, status: 'proof_submitted', settlement: res.settlement };
         break;
       }
 
@@ -198,9 +266,10 @@ class OperationSyncService {
           displayName: payload.displayName,
           claimToken: payload.claimToken,
           isVirtual: payload.isVirtual !== false,
+          clientMutationId: cleanClientMutationId,
         }, realtimeHub);
-        entityId = tripId;
-        result = { memberAdded: true };
+        entityId = payload.id || tripId;
+        result = { memberAdded: true, memberId: entityId, trip: res };
         break;
       }
 
@@ -212,9 +281,10 @@ class OperationSyncService {
           payload.memberId,
           payload.newDisplayName || payload.displayName,
           realtimeHub,
+          { clientMutationId: cleanClientMutationId },
         );
         entityId = payload.memberId;
-        result = { memberRenamed: true };
+        result = { memberRenamed: true, memberId: entityId, trip: res };
         break;
       }
 
@@ -222,7 +292,7 @@ class OperationSyncService {
         throw AppError.badRequest(`Unsupported sync operation type: ${opType}`);
     }
 
-    // 3. Record in Authoritative Processed Operations Table
+    // 3. Record in Authoritative Processed Operations & Processed Mutations Tables
     const updatedTrip = db.get('trips', tripId) || trip;
     const processedOpRecord = {
       id: cleanOpId,
@@ -233,17 +303,31 @@ class OperationSyncService {
       processedAt: now,
       serverRevision: updatedTrip.revision || 1,
     };
-    db.insert('processed_operations', processedOpRecord);
+    if (!db.get('processed_operations', cleanOpId)) {
+      db.insert('processed_operations', processedOpRecord);
+    }
+    db.recordProcessedMutation({
+      clientMutationId: cleanClientMutationId,
+      tripId,
+      entityId: entityId || null,
+      entityType: opType,
+      operationType: opType,
+      actorUserId: user.id,
+      payloadChecksum: operation.payloadChecksum || null,
+      result,
+    });
 
     return {
       status: 'APPLIED',
       operationId: cleanOpId,
+      clientMutationId: cleanClientMutationId,
       type: opType,
       processedAt: now,
       serverRevision: updatedTrip.revision || 1,
       entityId,
       result,
     };
+    });
   }
 
   /**

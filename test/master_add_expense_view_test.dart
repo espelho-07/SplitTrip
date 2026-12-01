@@ -10,7 +10,6 @@ import 'package:kith_app/data/repositories/user_repository.dart';
 import 'package:kith_app/data/services/auth_service.dart';
 import 'package:kith_app/data/services/local_storage_service.dart';
 import 'package:kith_app/data/services/sync_service.dart';
-import 'package:kith_app/domain/enums/split_type.dart';
 import 'package:kith_app/domain/models/trip.dart';
 import 'package:kith_app/domain/models/trip_member.dart';
 import 'package:kith_app/presentation/viewmodels/add_expense_viewmodel.dart';
@@ -100,7 +99,7 @@ void main() {
   }
 
   group('Master Redesigned AddExpenseView Suite', () {
-    testWidgets('1. Renders redesigned Add Expense view with unified amount card, payer, category, and save button', (tester) async {
+    testWidgets('1. Renders redesigned Add Expense view with hero amount, scan/voice pills, payer/split pills, and save button', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -110,11 +109,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Add Expense'), findsOneWidget);
-      expect(find.text('Manual'), findsOneWidget);
-      expect(find.text('Voice AI'), findsOneWidget);
-      expect(find.text('Receipt Scan'), findsOneWidget);
-      expect(find.text('CATEGORY'), findsOneWidget);
-      expect(find.text('PAID BY'), findsOneWidget);
+      expect(find.text('Scan Receipt'), findsOneWidget);
+      expect(find.text('Voice'), findsOneWidget);
+      expect(find.text('Paid by'), findsOneWidget);
+      expect(find.text('Split'), findsOneWidget);
+      expect(find.text('Split Equally'), findsOneWidget);
       expect(find.text('Save Expense'), findsOneWidget);
     });
 
@@ -135,7 +134,7 @@ void main() {
       expect(addVm.amountInPaise, 125000);
     });
 
-    testWidgets('3. Renders Question Mark (?) button and Split Method Dropdown, opens explainer on tap', (tester) async {
+    testWidgets('3. Tapping Split pill opens Split sheet with segmented tabs & Question Mark (?) explainer', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -144,13 +143,18 @@ void main() {
       await tester.pumpWidget(createAddExpenseScreen());
       await tester.pumpAndSettle();
 
-      // Verify SPLIT METHOD header, Question Mark icon, and Dropdown
-      expect(find.text('SPLIT METHOD'), findsOneWidget);
-      expect(find.byIcon(Icons.question_mark_rounded), findsOneWidget);
-      expect(find.text('🟰 Split Equally'), findsWidgets);
-      expect(find.byType(DropdownButton<SplitType>), findsOneWidget);
+      // Tap Split pill -> opens modal bottom sheet
+      await tester.tap(find.byKey(const ValueKey('split_method_pill_btn')));
+      await tester.pumpAndSettle();
 
-      // Tap Question Mark (?) icon
+      expect(find.text('Split expense'), findsOneWidget);
+      expect(find.byIcon(Icons.question_mark_rounded), findsOneWidget);
+      expect(find.text('Equal'), findsOneWidget);
+      expect(find.text('Exact ₹'), findsOneWidget);
+      expect(find.text('Percent %'), findsOneWidget);
+      expect(find.text('Shares'), findsOneWidget);
+
+      // Tap Question Mark (?) icon inside Split sheet
       await tester.tap(find.byIcon(Icons.question_mark_rounded));
       await tester.pumpAndSettle();
 
@@ -169,13 +173,17 @@ void main() {
       expect(addVm.splitType.name, 'percentage');
     });
 
-    testWidgets('4. Verifies Unselect All / Select All toggle and absence of horizontal segmented tabs', (tester) async {
+    testWidgets('4. Verifies Unselect All / Select All toggle inside Split bottom sheet', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
       await tripDetailVm.loadTrip('trip_add_expense_orig_test', 'user_darpan');
       await tester.pumpWidget(createAddExpenseScreen());
+      await tester.pumpAndSettle();
+
+      // Open Split sheet
+      await tester.tap(find.byKey(const ValueKey('split_method_pill_btn')));
       await tester.pumpAndSettle();
 
       // Initially all members are selected, so it should say 'Unselect All'
@@ -187,7 +195,7 @@ void main() {
 
       // Verify all participants are unselected (0 selected)
       expect(addVm.selectedParticipantMemberIds.isEmpty, isTrue);
-      expect(find.textContaining('(0 / 2)'), findsOneWidget);
+      expect(find.text('0 of 2 included'), findsOneWidget);
 
       // Now should show 'Select All'
       expect(find.text('Select All'), findsOneWidget);
@@ -198,7 +206,7 @@ void main() {
 
       // Verify all participants are selected again (2 selected)
       expect(addVm.selectedParticipantMemberIds.length, 2);
-      expect(find.textContaining('(2 / 2)'), findsOneWidget);
+      expect(find.text('2 of 2 included'), findsOneWidget);
 
       // Should show 'Unselect All' again
       expect(find.text('Unselect All'), findsOneWidget);

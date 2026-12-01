@@ -1,200 +1,147 @@
 <div align="center">
 
-  <img src="assets/images/app_logo.png" alt="Kith Logo" width="128" height="128" style="border-radius: 28px;" />
+  <img src="assets/images/app_logo.png" alt="Kith Logo" width="112" height="112" style="border-radius: 26px;" />
 
   # Kith (SplitTrip)
 
-  ### High-Performance, Offline-First Group Travel & Expense Sharing Engine
+  ### Offline-First Group Travel & Expense Splitting Engine
 
-  [![Flutter](https://img.shields.io/badge/Flutter-3.24.0+-02569B?style=for-the-badge&logo=flutter&logoColor=white)](https://flutter.dev)
-  [![Dart](https://img.shields.io/badge/Dart-3.5+-0175C2?style=for-the-badge&logo=dart&logoColor=white)](https://dart.dev)
-  [![Android](https://img.shields.io/badge/Android-API_24+-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com)
-  [![Node.js](https://img.shields.io/badge/Backend-Node.js_20_LTS-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org)
-  [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=for-the-badge)](LICENSE)
-  [![CI](https://img.shields.io/badge/CI-Passing-brightgreen?style=for-the-badge&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
+  [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?style=for-the-badge&logo=flutter&logoColor=white)](https://flutter.dev)
+  [![Dart](https://img.shields.io/badge/Dart-3.x-0175C2?style=for-the-badge&logo=dart&logoColor=white)](https://dart.dev)
+  [![Node.js](https://img.shields.io/badge/Node.js-20_LTS-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org)
+  [![Supabase](https://img.shields.io/badge/PostgreSQL-Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com)
+  [![Offline P2P](https://img.shields.io/badge/Sync-4--Layer_P2P_%2B_QR-0D9488?style=for-the-badge)](ARCHITECTURE.md)
+  [![Integer Math](https://img.shields.io/badge/Math-100%25_Integer_Paise-16A34A?style=for-the-badge)](lib/domain/engine/money_engine.dart)
 
   <p align="center">
-    <b>Zero-connectivity peer-to-peer mesh sync</b> &bull;
-    <b>100% exact integer paise arithmetic</b> &bull;
-    <b>On-device 2D spatial receipt scanner</b> &bull;
-    <b>Airbnb-level design system</b>
+    <b>4-Layer Cascade Offline Sync</b> &bull;
+    <b>Zero-Drift Integer Paise Math</b> &bull;
+    <b>HMAC-SHA256 Mutual QR Convergence</b> &bull;
+    <b>Multi-Flavor Prod &amp; Beta Builds</b>
   </p>
 
 </div>
 
 ---
 
-## 📖 Overview
+## Overview
 
-**Kith (SplitTrip)** is a production-grade, offline-first mobile application built with Flutter, native Android Kotlin subsystems, and a real-time Node.js backend. Engineered specifically for real-world group travel where cellular connectivity is frequently unstable or completely unavailable (e.g. high-altitude treks, national parks, remote road trips), Kith enables groups of friends to track expenses, split bills with mathematical precision, and synchronize ledgers across devices without requiring an active internet connection.
-
----
-
-## ✨ Key Features
-
-### 🏔 Zero-Connectivity BLE & Wi-Fi Mesh Sync
-* **Native Android BLE Discovery:** Nearby trip members detect each other via Bluetooth Low Energy (BLE) using privacy-preserving 18-byte service beacons (`tripTokenHash`, `deviceIdHash`, `userIdHash`), without broadcasting personal names or financial data.
-* **Hybrid Mesh Synchronization:** Instant transition from BLE proximity detection to local hotspot/Wi-Fi HTTP transactional synchronization for high-throughput ledger replication.
-* **Self-Healing Outbox:** Robust client mutation queue that handles exponential backoff, automatically self-heals missing records upon 404 responses, and prevents outbox blocking.
-
-### 💰 Exact Integer (Paise) Financial Precision
-* **Zero Rounding Drift:** Floating-point currency arithmetic is strictly banned. All monetary calculations are performed in **integer paise** (`int amountInPaise`), where `₹1.00 = 100 paise`.
-* **Fair Penny Remainder Allocation:** Odd divisions (e.g. ₹100 split 3 ways) allocate remainders deterministically based on sorted member IDs, guaranteeing that $\sum \text{splits} \equiv \text{total}$ to the exact paise.
-* **Optimal Debt Minimization:** Graph-based settlement algorithm simplifies complex multi-member debts into the minimum possible number of direct repayment transactions.
-
-### 🧾 On-Device AI Receipt Scanner & Voice Expense Input
-* **2D Spatial Reconstruction:** Leverages Google ML Kit with 2D bounding-box spatial clustering to reconstruct multi-column grocery and restaurant bills with exact line items.
-* **Indian GST & HSN Intelligence:** Automatically recognizes CGST, SGST, IGST, service charges, discounts, and round-offs.
-* **Voice Expense Input:** Speech-to-text natural language parser extracting expense title, total amount, payer, and split categories in real time.
-
-### 📈 Indian IPO & Portfolio Intelligence
-* **Live Market Schedules:** Track upcoming, active, and recently listed Indian Initial Public Offerings (IPOs) with verified dates, price bands, lot sizes, and issue amounts.
-* **Indicative Grey Market Premium (GMP):** Integrated GMP metrics and subscription rates provided via [IPO Guru](https://ipoguru.in).
-* **Multi-Account Allotment Tracking:** Manage multiple family Demat accounts and check allotment statuses directly.
-
-### 🎨 Airbnb-Grade Interaction & Design System
-* **Fluid 60 FPS Micro-Interactions:** Smooth spring physics, staggered entry transitions, tactile haptic feedback (`HapticHelper`), and responsive typography.
-* **Dark / Light Adaptive Theme:** Built with semantic color palettes, accessible contrast ratios, and edge-to-edge Android system navigation.
+**Kith (SplitTrip)** is an offline-first group expense & travel ledger engineered for real-world trips where cellular data drops out—mountain treks, remote beaches, flights, and international road trips. Friends can add expenses, record partial/advance payments, and reconcile identical ledgers (`A = B`) completely offline, then seamlessly flush to PostgreSQL/Supabase when connectivity returns.
 
 ---
 
-## 🏛 System Architecture
+## Core Capabilities
 
-Kith follows **Clean Architecture** principles with strict modular boundaries:
+### 4-Layer Automatic-to-Manual Cascade Offline Sync
+1. **BLE GATT Discovery (`BleGattSyncLayer`)** — Privacy-preserving salted-hash beacons detect nearby trip mates automatically.
+2. **Auto LAN / Nearby (`NearbyLanAutoLayer`)** — Embedded `HttpServer` on deterministic port `42731` runs direct hotspot gateway probes + bounded `/24` parallel subnet sweeps + mDNS fallback.
+3. **Guided Mobile Hotspot (`Scan Hotspot & Sync Now`)** — One phone enables Mobile Hotspot (no mobile data required), peers connect, and a single round-trip `POST /kith-p2p/sync` converges both ledgers.
+4. **2-Way Mutual QR Reconciliation (`MutualQrReconciliationService`)** — GZIP-compressed `KITHQR1:` payloads signed with canonical trip-scoped HMAC-SHA256 and verified via deterministic `LEDGER-XXXXXX` fingerprints (`A = B`).
 
-```
-lib/
-├── core/                  # Network client, theme, haptics, error formatters
-├── domain/                # Pure Dart models, math engines, 3-way merge algorithms
-│   ├── engine/            # Exact paise calculation and debt settlement engines
-│   └── models/            # Trip, Expense, TripMember, GuestUser
-├── data/                  # Repositories, local persistence, background synchronization
-│   ├── repositories/      # TripRepository, ExpenseRepository, IpoRepository
-│   └── services/          # SyncService, P2PSyncService, BleDiscoveryService, LocalStorage
-└── presentation/          # Views, ViewModels, Airbnb-grade UI components
-    ├── views/trip/        # Dashboard, settlement sheet, nearby radar sheet
-    └── widgets/           # Reusable cards, avatars, badges, animated buttons
-```
+### Cryptographic Security & Session Continuity
+- **Canonical Trip-Scoped HMAC-SHA256 (`TripSyncSecurityGuard`)**: Deterministic key derivation from canonical `tripId` and ordered payload serialization across independent devices.
+- **Silent Kith ID Session Recovery (`AuthService`)**: Persists `kithId`, `userId`, and recovery credentials in `FlutterSecureStorage`, silently re-authenticating before outbox flush so backend restarts never trigger false expiry banners.
 
-```
-android/
-├── app/src/main/kotlin/   # Native Kotlin integration
-│   ├── KithBleManager.kt  # Native Android BLE Advertiser & Scanner
-│   └── MainActivity.kt    # MethodChannel bridges and lifecycle hooks
-server/
-├── src/services/          # Node.js backend services (Trip, Expense, Auth, Notification)
-└── test/                  # 240+ automated integration and security test suites
-```
+### Exact Integer Paise Math & Partial Payments
+- **`MoneyEngine` & `SettlementEngine`**: Strictly `int amountInPaise` (`₹1.00 = 100 paise`) with deterministic remainder distribution and greedy debt minimization.
+- **Partial / Advance Payments**: Track installment/advance repayments per expense (`expense_partial_payments`) with full SQLite & PostgreSQL parity.
+- **On-Device OCR & Voice Input**: Google ML Kit 2D spatial receipt parser + natural-language voice expense extraction.
 
-For comprehensive architectural details and sequence diagrams, see:
-* [Architecture Overview](docs/architecture/overview.md)
-* [Bluetooth Low Energy & P2P Mesh](docs/architecture/ble-p2p-mesh.md)
-* [Sync Engine & Outbox Architecture](docs/architecture/sync-architecture.md)
+### 60/120fps Motion & Adaptive Responsive UI
+- Clean Kith palette (`#F8FAFC` Pearl Canvas, `#FFFFFF` Crisp Cards, `#0F172A` Slate Ink, `#0D9488` Ocean Teal, `#16A34A` Emerald).
+- Hardware-accelerated spring physics (`lib/core/design_system/kith_motion.dart`) and responsive breakpoints (`320dp` compact phones to `600dp+` tablets/foldables in `lib/core/design_system/kith_responsive.dart`).
+
+### Multi-Flavor Releases (`main_prod` vs `main_beta`)
+- `lib/main_prod.dart` — Production flavor (`KITH_FLAVOR=prod`).
+- `lib/main_beta.dart` — Beta flavor (`KITH_FLAVOR=beta`) with feature-flagged early previews.
 
 ---
 
-## 📱 Supported Android Platforms
+## Folder Structure
 
-* **Minimum SDK:** Android 7.0 (API Level 24)
-* **Target SDK:** Android 14 / 15 (API Level 34 / 35)
-* **Architecture:** `arm64-v8a`, `armeabi-v7a`, `x86_64`
-* **Permissions Model:** Granular contextual permissions adhering to Android 12+ (`BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT` with `neverForLocation` flag).
+```text
+SplitTrip/
+├── lib/
+│   ├── main_prod.dart                 # Production entrypoint
+│   ├── main_beta.dart                 # Beta flavor entrypoint
+│   ├── app_bootstrap.dart             # App initialization & silent auth gate
+│   ├── core/                          # Motion kit, responsive layout, network, security, widgets
+│   ├── domain/                        # Pure Dart models, MoneyEngine, SettlementEngine, Reconciler
+│   ├── data/
+│   │   ├── repositories/              # Trip, Expense, User repositories
+│   │   ├── services/                  # SyncService, P2PSyncService, AuthService, SQLite
+│   │   └── sync/                      # 4-Layer Cascade, Hotspot, BLE, Mutual QR, Security Guard
+│   └── presentation/                  # Views, ViewModels, adaptive sheets & cards
+├── server/                            # Node.js REST + WebSocket API & migrations
+├── supabase/migrations/               # PostgreSQL / Supabase schema & RLS migrations
+├── android/                           # Native Kotlin BLE manager & flavor config
+├── test/                              # Unit, widget, P2P loopback & reconciliation tests
+├── ARCHITECTURE.md                    # Detailed architecture & sync protocol docs
+└── .env.example                       # Client environment variable template
+```
 
 ---
 
-## 🚀 Quick Start & Building from Source
+## Quick Start
 
 ### Prerequisites
-* **Flutter SDK:** Version `3.24.0+`
-* **Java Development Kit (JDK):** Version 17
-* **Android SDK:** Platform 34 or 35
-* **Node.js:** Version `18.x` or `20.x` LTS
+- Flutter SDK `3.24+` & Dart `3.5+`
+- JDK `17` & Android SDK `34/35`
+- Node.js `20 LTS`
 
-### 1. Clone the Repository
+### Setup & Run
 ```bash
+# 1. Clone & install dependencies
 git clone https://github.com/espelho-07/SplitTrip.git
 cd SplitTrip
-```
-
-### 2. Install Dependencies
-```bash
-# Install Flutter packages
 flutter pub get
+npm install --prefix server
 
-# Install backend dependencies
-cd server && npm install && cd ..
+# 2. Configure environment templates
+cp .env.example .env
+cp server/.env.example server/.env
+
+# 3. Start backend & run Kith (Production or Beta flavor)
+npm start --prefix server
+flutter run -t lib/main_prod.dart
+# Or beta flavor:
+flutter run -t lib/main_beta.dart
 ```
 
-### 3. Verify Code Quality & Tests
+---
+
+## Environment Variables
+
+| Variable | Scope | Description |
+| :--- | :--- | :--- |
+| `KITH_API_BASE_URL` | Client (`.env`) | Backend REST & WebSocket base URL |
+| `SUPABASE_URL` | Client (`.env`) | Supabase project URL |
+| `SUPABASE_ANON_KEY` | Client (`.env`) | Supabase public anonymous key |
+| `GOOGLE_WEB_CLIENT_ID` | Client (`.env`) | Google Sign-In OAuth client ID |
+| `KITH_FLAVOR` | Client (`.env`) | Release flavor (`prod` or `beta`) |
+| `PORT` / `NODE_ENV` | Server (`server/.env`) | Backend HTTP port & environment |
+| `FIREBASE_PROJECT_ID` | Server (`server/.env`) | Firebase project ID for FCM push |
+| `FIREBASE_CLIENT_EMAIL` | Server (`server/.env`) | Firebase Admin service account email |
+| `FIREBASE_PRIVATE_KEY` | Server (`server/.env`) | Firebase Admin RSA private key |
+
+---
+
+## Verification & Testing
+
 ```bash
-# Run client static analysis
-flutter analyze
+# Static analysis (must report 0 issues)
+flutter analyze lib/core lib/domain lib/data lib/presentation lib/main_prod.dart lib/main_beta.dart
 
-# Run Flutter unit and P2P mesh tests
+# Run offline cascade, hotspot loopback & QR reconciliation tests
+flutter test test/cascade_offline_sync_test.dart test/deterministic_ledger_reconciliation_test.dart
+
+# Run full Flutter & server test suites
 flutter test
-
-# Run backend integration tests
 npm test --prefix server
 ```
 
-### 4. Build and Run
-```bash
-# Start backend server locally
-cd server && npm start
-
-# In a new terminal, build and run on your connected Android device
-flutter run
-```
-
-To build a standalone debug APK:
-```bash
-flutter build apk --debug
-# Output: build/app/outputs/flutter-apk/app-debug.apk
-```
-
 ---
 
-## 🔒 Security & Privacy
+## Architecture & Security
 
-* **Cryptographic Session Recovery:** Guest users authenticate via cryptographic 12-word recovery keys, enabling seamless identity restoration across devices without mandatory email sign-in.
-* **Zero Financial Data Over the Air:** Bluetooth Low Energy discovery broadcasts only salted SHA-256 hashes of the trip token and device ID. No names, amounts, or financial details are ever exposed via BLE.
-* **Deterministic Access Control:** Trips and expenses are scoped by membership authorization tokens. Non-members cannot view, query, or mutate trip ledgers.
-
-For vulnerability disclosure guidelines, review [SECURITY.md](SECURITY.md).
-
----
-
-## 🤝 Contributing
-
-We welcome community contributions! Please read our [Contributing Guidelines](CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md) before submitting pull requests.
-
-### Pull Request Checklist
-1. All changes must be covered by automated tests.
-2. `flutter analyze` must report `No issues found! (0 errors, 0 warnings)`.
-3. Currency amounts must strictly use `int amountInPaise`.
-
----
-
-## 📜 Documentation Hub
-
-Visit our [Documentation Directory](docs/README.md) for full technical guides:
-* [Installation Guide](docs/getting-started/installation.md)
-* [Development Setup](docs/getting-started/development-setup.md)
-* [Building from Source](docs/getting-started/building-from-source.md)
-* [BLE & P2P Mesh Architecture](docs/architecture/ble-p2p-mesh.md)
-* [Coding & Mathematical Guidelines](docs/development/coding-guidelines.md)
-* [Play Store Release Process](docs/releases/release-process.md)
-
----
-
-## ⚖️ License
-
-Kith is released under the **GNU General Public License v3.0 (GPL-3.0)**. See the [LICENSE](LICENSE) file for complete details.
-
----
-
-## 💖 Acknowledgements & Data Attribution
-
-* **Market & Financial Data:** All Indian Initial Public Offering (IPO) schedules, GMP metrics, and issue details are provided by [IPO Guru](https://ipoguru.in).
-* **Machine Learning:** On-device OCR powered by Google ML Kit Text Recognition.
-* **Icons & Typography:** Google Fonts (Plus Jakarta Sans) and Material Symbols.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full 4-layer sync cascade diagram, hotspot HTTP protocol (`/kith-p2p/handshake`, `/kith-p2p/sync`), and HMAC-SHA256 verification model.

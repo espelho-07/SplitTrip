@@ -9,7 +9,7 @@ describe('Supabase Migrations Integrity & Foreign Key Static Audit', () => {
   it('Verifies all migration files exist in supabase/migrations/ in valid sequence', () => {
     assert.ok(fs.existsSync(migrationsDir), 'supabase/migrations directory must exist');
     const files = fs.readdirSync(migrationsDir).filter(f => f.endsWith('.sql'));
-    assert.strictEqual(files.length, 14, `Expected 14 migration files, found ${files.length}: ${files.join(', ')}`);
+    assert.strictEqual(files.length, 19, `Expected 19 migration files, found ${files.length}: ${files.join(', ')}`);
   });
 
   it('Verifies all migration files use valid 14-digit timestamp prefixes in ascending order', () => {
@@ -36,7 +36,12 @@ describe('Supabase Migrations Integrity & Foreign Key Static Audit', () => {
       '20261120000001_offline_sync_and_free_tier_optimization.sql',
       '20261120000002_allow_unclaimed_member_spot_claim.sql',
       '20261120000003_authoritative_account_deletion_and_revocation.sql',
-      '20261120000004_smart_trip_completion_and_member_consent.sql'
+      '20261120000004_smart_trip_completion_and_member_consent.sql',
+      '20261127000001_canonical_kith_id_and_feature_flags.sql',
+      '20261127000002_expense_partial_payments.sql',
+      '20261127000003_promote_partial_payments_to_main.sql',
+      '20261128000001_processed_mutations_and_offline_flags.sql',
+      '20261130000001_schema_parity_and_composite_key.sql'
     ];
 
     assert.deepStrictEqual(files, expected, 'Migration files must match exact ordered sequence');

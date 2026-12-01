@@ -1,14 +1,17 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/config/feature_flags.dart';
 import '../../core/events/app_event_bus.dart';
 import '../../core/events/app_events.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/api_exceptions.dart';
 import '../../core/network/realtime_client.dart';
+import '../../core/services/connectivity_service.dart';
 import '../../domain/enums/trip_lifecycle.dart';
 import '../../domain/models/activity_log.dart';
 import '../../domain/models/guest_user.dart';
@@ -20,6 +23,7 @@ import '../../domain/models/trip_memory.dart';
 import '../../domain/models/trip_preview.dart';
 import '../../domain/models/trip_sync_status.dart';
 import '../../domain/models/trip_completion_models.dart';
+import '../services/auth_service.dart';
 import '../services/local_storage_service.dart';
 import '../services/sync_service.dart';
 
@@ -29,6 +33,10 @@ class TripRepository {
   final ApiClient apiClient;
   final RealtimeClient? realtimeClient;
   final AppEventBus? eventBus;
+  final FeatureFlags? featureFlags;
+  final ConnectivityService? connectivityService;
+  final AuthService? authService;
+  final Future<GuestUser?> Function()? sessionEnsurer;
   final Uuid _uuid = const Uuid();
 
   TripRepository({
@@ -37,6 +45,10 @@ class TripRepository {
     required this.apiClient,
     this.realtimeClient,
     this.eventBus,
+    this.featureFlags,
+    this.connectivityService,
+    this.authService,
+    this.sessionEnsurer,
   }) {
     storage.addOnClearDataListener(clearLocalCache);
   }
@@ -456,7 +468,30 @@ class TripRepository {
     };
 
     try {
-      final res = await apiClient.post('/trips/join', body: payload);
+      dynamic res;
+      try {
+        res = await apiClient.post('/trips/join', body: payload);
+      } on ApiException catch (e) {
+        final msgLower = e.message.toLowerCase();
+        final isAuthFailure =
+            (e is UnauthorizedException || e.statusCode == 401) &&
+            !msgLower.contains('claim token');
+        final ensurer = sessionEnsurer ?? authService?.ensureValidSession;
+        if (isAuthFailure && ensurer != null) {
+          final refreshedUser = await ensurer();
+          if (refreshedUser != null) {
+            if (refreshedUser.anonymousToken.isNotEmpty) {
+              apiClient.setAuthToken(refreshedUser.anonymousToken);
+              realtimeClient?.setAuthToken(refreshedUser.anonymousToken);
+            }
+            res = await apiClient.post('/trips/join', body: payload);
+          } else {
+            rethrow;
+          }
+        } else {
+          rethrow;
+        }
+      }
       if (res is Map<String, dynamic>) {
         final serverTrip = Trip.fromJson(res);
         final currentTrips = getCachedTrips();
@@ -1103,6 +1138,7 @@ class TripRepository {
       '[TripRepository] TRIP COMPLETION REQUEST: tripId=$tripId, mode=$completionMode, isOwnerOnline=$isOwnerOnline',
     );
 
+
     if (!isOwnerOnline) {
       throw const NetworkException(
         message: "You're currently offline. Connect to the internet before completing this trip.",
@@ -1194,11 +1230,18 @@ class TripRepository {
       return trips[index];
     }
 
-    final memberId = 'mbr_${_uuid.v4().replaceAll('-', '').substring(0, 10)}';
-    final claimToken = 'clm_${_uuid.v4().replaceAll('-', '').substring(0, 10)}';
+    // Generate canonical UUID v4 + deterministic SHA-256 client_mutation_id BEFORE inserting into SQLite
+    final memberId = _uuid.v4();
+    final claimToken = _uuid.v4();
     final userId =
         'unclaimed_${_uuid.v4().replaceAll('-', '').substring(0, 8)}';
     final now = DateTime.now();
+    final clientMutationId = SyncMutation.computeClientMutationId(
+      tripId: tripId,
+      entityId: memberId,
+      operationType: MutationType.addMember.name,
+      logicalTimestampMs: now.millisecondsSinceEpoch,
+    );
 
     final newMember = TripMember(
       id: memberId,
@@ -1212,7 +1255,6 @@ class TripRepository {
       joinedAt: now,
     );
 
-    // 1. Immediate local cache update to ensure zero-latency & offline safety
     final updatedMembers = List<TripMember>.from(trips[index].members)
       ..add(newMember);
     final localTrip = trips[index].copyWith(
@@ -1220,9 +1262,23 @@ class TripRepository {
       updatedAt: now,
     );
     trips[index] = localTrip;
-    await _saveTripsAndCache(trips.map((t) => t.toJson()).toList());
+    final serializedTrips = trips.map((t) {
+      final tJson = t.toJson();
+      if (t.id == tripId && tJson['members'] is List) {
+        tJson['members'] = (tJson['members'] as List).map((m) {
+          if (m is Map && m['id']?.toString() == memberId) {
+            return {
+              ...m,
+              'clientMutationId': clientMutationId,
+              'client_mutation_id': clientMutationId,
+            };
+          }
+          return m;
+        }).toList();
+      }
+      return tJson;
+    }).toList();
 
-    // 2. Enqueue mutation so offline additions are guaranteed to sync
     final mutationPayload = {
       'tripId': tripId,
       'id': memberId,
@@ -1230,12 +1286,31 @@ class TripRepository {
       'displayName': cleanName,
       'claimToken': claimToken,
       'isVirtual': true,
+      'clientMutationId': clientMutationId,
+      'client_mutation_id': clientMutationId,
     };
-    final mutation = await syncService.enqueueMutation(
-      MutationType.addMember,
-      mutationPayload,
-      idempotencyKey: 'add_mbr_$memberId',
+    final queue = syncService.getPendingMutations();
+    final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
+        storage.getSavedUser()?['accountId'] as String?;
+    final mutation = SyncMutation(
+      id: _uuid.v4(),
+      clientMutationId: clientMutationId,
+      idempotencyKey: clientMutationId,
+      userId: effectiveUserId,
+      type: MutationType.addMember,
+      payload: mutationPayload,
+      createdAt: now,
+      syncState: SyncState.localPending,
+      outboxStatus: OutboxStatus.pending,
+      originDeviceId: storage.getDeviceId(),
     );
+    queue.add(mutation);
+
+    await storage.commitAtomicMutationBatch(
+      updatedTrips: serializedTrips,
+      updatedOutbox: queue.map((m) => m.toJson()).toList(),
+    );
+    _cachedTripsInMemory = List<Trip>.from(trips);
 
     // 3. Sync to Supabase directly
     try {
@@ -1254,8 +1329,8 @@ class TripRepository {
         body: mutationPayload,
       );
       if (res is Map<String, dynamic>) {
-        // Online success: remove the queued mutation so background sync does not double-post
-        await syncService.removeMutation(mutation.id);
+        // Online success: mark mutation ACKED so background sync never double-posts
+        await syncService.markMutationAcked(mutation);
 
         final serverTrip = Trip.fromJson(res);
         final mergeResult = localTrip.mergeWithDetailed(serverTrip);
@@ -1276,9 +1351,10 @@ class TripRepository {
         return finalTrip;
       }
     } catch (_) {
-      // Offline fallback: already saved and enqueued
+      // Offline fallback: already saved atomically and Trigger 1 background flush handles retry
     }
 
+    unawaited(syncService.flushQueue(apiClient));
     eventBus?.emit(TripUpdatedEvent(trip: localTrip));
     return localTrip;
   }
@@ -1292,6 +1368,14 @@ class TripRepository {
     final index = trips.indexWhere((t) => t.id == tripId);
     if (index == -1) throw StateError('Trip not found');
 
+    final now = DateTime.now();
+    final clientMutationId = SyncMutation.computeClientMutationId(
+      tripId: tripId,
+      entityId: memberId,
+      operationType: MutationType.renameMember.name,
+      logicalTimestampMs: now.millisecondsSinceEpoch,
+    );
+
     final updatedMembers = trips[index].members.map((m) {
       if (m.id == memberId) {
         return m.copyWith(displayName: newDisplayName.trim());
@@ -1301,21 +1385,56 @@ class TripRepository {
 
     final updatedTrip = trips[index].copyWith(
       members: updatedMembers,
-      updatedAt: DateTime.now(),
+      updatedAt: now,
     );
 
     trips[index] = updatedTrip;
-    await _saveTripsAndCache(trips.map((t) => t.toJson()).toList());
+    final serializedTrips = trips.map((t) {
+      final tJson = t.toJson();
+      if (t.id == tripId && tJson['members'] is List) {
+        tJson['members'] = (tJson['members'] as List).map((m) {
+          if (m is Map && m['id']?.toString() == memberId) {
+            return {
+              ...m,
+              'clientMutationId': clientMutationId,
+              'client_mutation_id': clientMutationId,
+            };
+          }
+          return m;
+        }).toList();
+      }
+      return tJson;
+    }).toList();
 
     final mutationPayload = {
       'tripId': tripId,
       'memberId': memberId,
       'displayName': newDisplayName.trim(),
+      'clientMutationId': clientMutationId,
+      'client_mutation_id': clientMutationId,
     };
-    await syncService.enqueueMutation(
-      MutationType.renameMember,
-      mutationPayload,
+    final queue = syncService.getPendingMutations();
+    final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
+        storage.getSavedUser()?['accountId'] as String?;
+    final mutation = SyncMutation(
+      id: _uuid.v4(),
+      clientMutationId: clientMutationId,
+      idempotencyKey: clientMutationId,
+      userId: effectiveUserId,
+      type: MutationType.renameMember,
+      payload: mutationPayload,
+      createdAt: now,
+      syncState: SyncState.localPending,
+      outboxStatus: OutboxStatus.pending,
+      originDeviceId: storage.getDeviceId(),
     );
+    queue.add(mutation);
+
+    await storage.commitAtomicMutationBatch(
+      updatedTrips: serializedTrips,
+      updatedOutbox: queue.map((m) => m.toJson()).toList(),
+    );
+    _cachedTripsInMemory = List<Trip>.from(trips);
 
     try {
       final accountId =
@@ -1329,9 +1448,14 @@ class TripRepository {
     try {
       final res = await apiClient.patch(
         '/trips/$tripId/members/$memberId',
-        body: {'displayName': newDisplayName.trim()},
+        body: {
+          'displayName': newDisplayName.trim(),
+          'clientMutationId': clientMutationId,
+          'client_mutation_id': clientMutationId,
+        },
       );
       if (res is Map<String, dynamic>) {
+        await syncService.markMutationAcked(mutation);
         final serverTrip = Trip.fromJson(res);
         final mergeResult = updatedTrip.mergeWithDetailed(serverTrip);
         final finalTrip = mergeResult.mergedTrip;
@@ -1354,6 +1478,7 @@ class TripRepository {
       // Offline fallback
     }
 
+    unawaited(syncService.flushQueue(apiClient));
     eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));
     return updatedTrip;
   }

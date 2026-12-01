@@ -326,11 +326,12 @@ void main() {
         updatedAt: DateTime.now(),
       );
 
-      // Simulate offline create (network drop during creation)
+      // Simulate offline create (network drop during creation + wait for Trigger 1 attempt to settle)
       mockHttpClient.dropNextRequest = true;
       try {
         await expenseRepo.addExpense(expense);
       } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 25));
 
       expect(syncService.pendingCount, equals(1));
 

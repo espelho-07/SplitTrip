@@ -5,6 +5,12 @@
  */
 
 class VersionService {
+  static _envBool(name, fallback) {
+    const raw = process.env[name];
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    return String(raw).trim().toLowerCase() === 'true';
+  }
+
   constructor() {
     this._config = {
       latestVersion: process.env.LATEST_APP_VERSION || '1.0.0',
@@ -18,6 +24,18 @@ class VersionService {
         new_trip_invite: true,
         new_sync_engine: true,
         offline_first_v2: true,
+      },
+      flavorFlags: {
+        main: {
+          enableOfflineMutations: VersionService._envBool('FEATURE_MAIN_OFFLINE_MUTATIONS', true),
+          enableBleMeshSync: VersionService._envBool('FEATURE_MAIN_BLE_MESH_SYNC', true),
+          enablePartialPayments: VersionService._envBool('FEATURE_MAIN_PARTIAL_PAYMENTS', true),
+        },
+        beta: {
+          enableOfflineMutations: VersionService._envBool('FEATURE_BETA_OFFLINE_MUTATIONS', true),
+          enableBleMeshSync: VersionService._envBool('FEATURE_BETA_BLE_MESH_SYNC', true),
+          enablePartialPayments: VersionService._envBool('FEATURE_BETA_PARTIAL_PAYMENTS', true),
+        },
       },
     };
   }
@@ -118,6 +136,7 @@ class VersionService {
       updatePriority: isUpdateRequired ? 'immediate' : this._config.updatePriority,
       publishedAt: this._config.publishedAt,
       featureFlags: this._config.featureFlags,
+      flavorFlags: this._config.flavorFlags,
     };
   }
 
@@ -144,6 +163,18 @@ class VersionService {
       this._config.featureFlags = {
         ...this._config.featureFlags,
         ...updates.featureFlags,
+      };
+    }
+    if (updates.flavorFlags && typeof updates.flavorFlags === 'object') {
+      this._config.flavorFlags = {
+        main: {
+          ...this._config.flavorFlags.main,
+          ...(updates.flavorFlags.main && typeof updates.flavorFlags.main === 'object' ? updates.flavorFlags.main : {}),
+        },
+        beta: {
+          ...this._config.flavorFlags.beta,
+          ...(updates.flavorFlags.beta && typeof updates.flavorFlags.beta === 'object' ? updates.flavorFlags.beta : {}),
+        },
       };
     }
     this._config.publishedAt = new Date().toISOString();

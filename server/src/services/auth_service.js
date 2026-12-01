@@ -43,6 +43,25 @@ class AuthService {
     return `KITH-${p1}-${p2}`;
   }
 
+  _normalizeKithId(raw) {
+    if (!raw || typeof raw !== 'string') return null;
+    const candidate = raw.trim().toUpperCase();
+    return /^KITH-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(candidate) ? candidate : null;
+  }
+
+  _generateUniqueKithId(excludeKey = null) {
+    return db._generateUniqueKithId(excludeKey);
+  }
+
+  _ensureUserKithId(user) {
+    if (!user) return null;
+    const latest = (user.id ? db.get('users', user.id) : null) || user;
+    const valid = this._normalizeKithId(latest.kithId);
+    if (valid) return latest;
+    const assigned = this._generateUniqueKithId(latest.recoveryKey);
+    return db.update('users', latest.id, { kithId: assigned }) || { ...latest, kithId: assigned };
+  }
+
   _createSession(userId) {
     const token = `kith_sess_${crypto.randomBytes(24).toString('hex')}`;
     const session = {
@@ -66,9 +85,11 @@ class AuthService {
     const normalizedKey = this._normalizeRecoveryKey(recoveryKey);
     const recoveryKeyHash = this._hashKey(normalizedKey);
     const userId = `usr_${crypto.randomUUID().replace(/-/g, '').substring(0, 12)}`;
+    const kithId = this._generateUniqueKithId(normalizedKey);
 
     const user = {
       id: userId,
+      kithId,
       displayName: trimmedName,
       avatarUrl: avatarUrl || null,
       recoveryKeyHash,
@@ -78,18 +99,20 @@ class AuthService {
       lastActiveAt: new Date().toISOString(),
     };
 
-    db.insert('users', user);
+    const inserted = db.insert('users', user);
     const session = this._createSession(userId);
 
     return {
       user: {
-        id: user.id,
-        displayName: user.displayName,
-        avatarUrl: user.avatarUrl,
+        id: inserted.id,
+        kithId: inserted.kithId,
+        kith_id: inserted.kithId,
+        displayName: inserted.displayName,
+        avatarUrl: inserted.avatarUrl,
         recoveryKey: normalizedKey,
         anonymousToken: session.token,
-        isGuest: user.isGuest,
-        createdAt: user.createdAt,
+        isGuest: inserted.isGuest,
+        createdAt: inserted.createdAt,
       },
       token: session.token,
     };
@@ -153,36 +176,50 @@ class AuthService {
     }
 
     const session = this._createSession(user.id);
-    db.update('users', user.id, { lastActiveAt: new Date().toISOString() });
+    const updatedUser = this._ensureUserKithId(
+      db.update('users', user.id, { lastActiveAt: new Date().toISOString() }) || user
+    );
 
     return {
       user: {
-        id: user.id,
-        displayName: user.displayName,
-        avatarUrl: user.avatarUrl,
-        recoveryKey: user.recoveryKey || normalizedKey,
+        id: updatedUser.id,
+        kithId: updatedUser.kithId,
+        kith_id: updatedUser.kithId,
+        displayName: updatedUser.displayName,
+        avatarUrl: updatedUser.avatarUrl,
+        recoveryKey: updatedUser.recoveryKey || normalizedKey,
         anonymousToken: session.token,
-        isGuest: user.isGuest,
-        email: user.email,
-        createdAt: user.createdAt,
+        isGuest: updatedUser.isGuest,
+        email: updatedUser.email,
+        createdAt: updatedUser.createdAt,
       },
       token: session.token,
     };
   }
 
-  syncGuest({ id, displayName, recoveryKey, token, avatarUrl, fcmToken, deviceId, platform = 'android' }) {
+  syncGuest({ id, kithId, kith_id, displayName, recoveryKey, token, avatarUrl, fcmToken, deviceId, platform = 'android' }) {
     if (!id || !displayName) {
       throw AppError.badRequest('User ID and display name are required');
     }
 
     const normalizedKey = recoveryKey ? this._normalizeRecoveryKey(recoveryKey) : null;
     const recoveryKeyHash = normalizedKey ? this._hashKey(normalizedKey) : null;
+    const requestedKithId = this._normalizeKithId(kithId || kith_id);
     const now = new Date().toISOString();
 
     let user = db.get('users', id);
     if (!user) {
+      const canUseRequested =
+        requestedKithId &&
+        requestedKithId !== normalizedKey &&
+        !db.indexes.users.byKithId.has(requestedKithId);
+      const assignedKithId = canUseRequested
+        ? requestedKithId
+        : this._generateUniqueKithId(normalizedKey);
+
       user = {
         id,
+        kithId: assignedKithId,
         displayName: displayName.trim(),
         avatarUrl: avatarUrl || null,
         recoveryKey: normalizedKey,
@@ -192,7 +229,7 @@ class AuthService {
         createdAt: now,
         lastActiveAt: now,
       };
-      db.insert('users', user);
+      user = db.insert('users', user);
     } else {
       const updates = {
         displayName: displayName.trim(),
@@ -203,8 +240,18 @@ class AuthService {
         updates.recoveryKey = normalizedKey;
         updates.recoveryKeyHash = recoveryKeyHash;
       }
+      if (!this._normalizeKithId(user.kithId)) {
+        const canUseRequested =
+          requestedKithId &&
+          requestedKithId !== normalizedKey &&
+          (!db.indexes.users.byKithId.has(requestedKithId) ||
+            db.indexes.users.byKithId.get(requestedKithId) === id);
+        updates.kithId = canUseRequested
+          ? requestedKithId
+          : this._generateUniqueKithId(normalizedKey);
+      }
       db.update('users', id, updates);
-      user = db.get('users', id);
+      user = this._ensureUserKithId(db.get('users', id));
     }
 
     if (token) {
@@ -247,6 +294,8 @@ class AuthService {
       success: true,
       user: {
         id: user.id,
+        kithId: user.kithId,
+        kith_id: user.kithId,
         displayName: user.displayName,
         avatarUrl: user.avatarUrl,
         recoveryKey: user.recoveryKey || normalizedKey,
@@ -345,7 +394,7 @@ class AuthService {
       }
 
       db.update('users', user.id, updates);
-      user = db.get('users', user.id);
+      user = this._ensureUserKithId(db.get('users', user.id));
 
       // If guest session was passed and is distinct from canonical user, migrate local data
       if (currentGuestUserId && currentGuestUserId !== user.id) {
@@ -368,13 +417,15 @@ class AuthService {
           isGuest: false,
           lastActiveAt: now,
         });
-        user = db.get('users', guestUser.id);
+        user = this._ensureUserKithId(db.get('users', guestUser.id));
       } else {
         // Create new permanent canonical user with stable ID and recovery key
         const newId = cleanSupabaseUserId || (cleanGoogleId ? `usr_g_${cleanGoogleId}` : `usr_nrn_${crypto.randomUUID().replace(/-/g, '').substring(0, 12)}`);
         const generatedKey = this._generateRecoveryKey();
-        user = {
+        const kithId = this._generateUniqueKithId(generatedKey);
+        user = db.insert('users', {
           id: newId,
+          kithId,
           nirniqId: canonicalNirniqId,
           displayName: displayName && displayName.trim() ? displayName.trim() : cleanEmail.split('@')[0],
           avatarUrl: photoUrl || null,
@@ -386,16 +437,18 @@ class AuthService {
           email: cleanEmail,
           createdAt: now,
           lastActiveAt: now,
-        };
-        db.insert('users', user);
+        });
       }
     }
 
+    user = this._ensureUserKithId(user);
     const session = this._createSession(user.id);
 
     return {
       user: {
         id: user.id,
+        kithId: user.kithId,
+        kith_id: user.kithId,
         nirniqId: user.nirniqId || canonicalNirniqId,
         displayName: user.displayName,
         avatarUrl: user.avatarUrl,
@@ -667,8 +720,9 @@ class AuthService {
     let user = db.findOne('users', (u) => u.email && u.email.toLowerCase() === cleanEmail);
     if (!user) {
       const generatedKey = this._generateRecoveryKey();
-      user = {
+      user = db.insert('users', {
         id: 'usr_play_reviewer_nirniq',
+        kithId: this._generateUniqueKithId(generatedKey),
         displayName: 'Google Play Reviewer',
         avatarUrl: 'https://lh3.googleusercontent.com/a/default-user',
         email: cleanEmail,
@@ -678,8 +732,7 @@ class AuthService {
         isGuest: false,
         createdAt: now,
         lastActiveAt: now,
-      };
-      db.insert('users', user);
+      });
     } else {
       db.update('users', user.id, { lastActiveAt: now, isGuest: false });
       user = db.get('users', user.id);
@@ -689,10 +742,13 @@ class AuthService {
     this._seedReviewerDataIfEmpty(user.id);
 
     const session = this._createSession(user.id);
+    user = this._ensureUserKithId(user);
 
     return {
       user: {
         id: user.id,
+        kithId: user.kithId,
+        kith_id: user.kithId,
         displayName: user.displayName,
         avatarUrl: user.avatarUrl,
         email: user.email,
@@ -879,12 +935,15 @@ class AuthService {
   }
 
   getProfile(userId) {
-    const user = db.get('users', userId);
+    let user = db.get('users', userId);
     if (!user) {
       throw AppError.notFound('User not found');
     }
+    user = this._ensureUserKithId(user);
     return {
       id: user.id,
+      kithId: user.kithId,
+      kith_id: user.kithId,
       displayName: user.displayName,
       avatarUrl: user.avatarUrl,
       isGuest: user.isGuest,
@@ -892,6 +951,25 @@ class AuthService {
       upiId: user.upiId || null,
       upiQr: user.upiQr || null,
       createdAt: user.createdAt,
+    };
+  }
+
+  lookupByKithId(rawKithId) {
+    const normalized = this._normalizeKithId(rawKithId);
+    if (!normalized) {
+      throw AppError.badRequest('Invalid Kith ID format. Expected KITH-XXXX-XXXX');
+    }
+    const userId = db.indexes.users.byKithId.get(normalized);
+    const user = userId ? db.get('users', userId) : db.findOne('users', (u) => u.kithId === normalized);
+    if (!user) {
+      throw AppError.notFound('No account found for the provided Kith ID');
+    }
+    return {
+      id: user.id,
+      kithId: user.kithId,
+      kith_id: user.kithId,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl || null,
     };
   }
 }

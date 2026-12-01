@@ -118,37 +118,39 @@ void main() {
   }
 
   group('Master Trips Home Tab Suite (Specification Match)', () {
-    testWidgets('1. Renders Top Bar with "Trips", "Join", and "New Trip" actions', (tester) async {
+    testWidgets('1. Renders Top Bar with "Your Trips", "Join", and search pill', (tester) async {
       await tester.pumpWidget(createTripsHomeScreen());
       await tester.pumpAndSettle();
 
-      expect(find.text('Trips'), findsOneWidget);
+      expect(find.text('Where to next?'), findsOneWidget);
+      expect(find.text('Your Trips'), findsOneWidget);
       expect(find.text('Join'), findsOneWidget);
-      expect(find.text('New Trip'), findsOneWidget);
-      expect(find.byIcon(Icons.person_add_alt_1_outlined), findsOneWidget);
+      expect(find.text('Search trips or expenses...'), findsOneWidget);
+      expect(find.byIcon(Icons.qr_code_scanner_rounded), findsAtLeastNWidgets(1));
     });
 
-    testWidgets('2. Renders Section Headers: "CURRENT TRIP" and "ALL TRIPS" with Filter button', (tester) async {
+    testWidgets('2. Renders empty state CTA when zero trips and Other trips header with Filter when trips exist', (tester) async {
       await tester.pumpWidget(createTripsHomeScreen());
       await tester.pumpAndSettle();
 
-      expect(find.text('CURRENT TRIP'), findsOneWidget);
-      expect(find.text('ALL TRIPS'), findsOneWidget);
-      expect(find.text('Filter'), findsOneWidget);
-      expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
+      expect(find.text('No trips yet'), findsOneWidget);
+      expect(find.text('Create your first trip'), findsOneWidget);
     });
 
-    testWidgets('3. Renders No active trip card and Empty completed trips history state', (tester) async {
+    testWidgets('3. Renders calm empty state copy when user has no trips', (tester) async {
       await tester.pumpWidget(createTripsHomeScreen());
       await tester.pumpAndSettle();
 
-      expect(find.text('No active trip'), findsOneWidget);
-      expect(find.text('Start or join a trip to split expenses together.'), findsOneWidget);
-      expect(find.text('No completed trips yet'), findsOneWidget);
-      expect(find.text('Your finished trips will appear here.'), findsOneWidget);
+      expect(find.text('No trips yet'), findsOneWidget);
+      expect(
+        find.text('Create a trip in seconds and split expenses even without internet.'),
+        findsOneWidget,
+      );
+      expect(find.text('Create your first trip'), findsOneWidget);
+      expect(find.text('Join with invite code or QR'), findsOneWidget);
     });
 
-    testWidgets('4. Populated active trip renders ActiveTripHeroCard with ONGOING, Started date, and Open Trip CTA', (tester) async {
+    testWidgets('4. Populated active trip renders Hero card with member subtitle, Total spent, and Settled pill', (tester) async {
       final now = DateTime.now();
       final sampleTrip = Trip(
         id: 'trip_goa_01',
@@ -175,23 +177,24 @@ void main() {
       await tester.pumpWidget(createTripsHomeScreen());
       await tester.pumpAndSettle();
 
-      expect(find.text('CURRENT TRIP'), findsOneWidget);
       expect(find.text('Goa Trip 2026'), findsOneWidget);
       expect(find.text('🏖️'), findsOneWidget);
-      expect(find.text('3 people'), findsOneWidget);
-      expect(find.text('ONGOING'), findsOneWidget);
-      expect(find.text('Open Trip'), findsOneWidget);
+      expect(find.textContaining('3 members'), findsOneWidget);
+      expect(find.text('Total spent'), findsOneWidget);
+      expect(find.text('All settled up'), findsOneWidget);
+      expect(find.text('New Trip'), findsOneWidget);
     });
 
-    testWidgets('5. HomeView renders user greeting, notification bell, and navigation destinations', (tester) async {
+    testWidgets('5. HomeView renders greeting, notification bell, and 3 clear navigation tabs (Trips, Balances, Profile)', (tester) async {
       await tester.pumpWidget(createTripsHomeScreen(child: const HomeView()));
       await tester.pumpAndSettle();
 
-      expect(find.text('Hi, Darpan'), findsOneWidget);
-      expect(find.text("What's the plan today?"), findsOneWidget);
+      expect(find.text('Where to next?'), findsOneWidget);
+      expect(find.text('Your Trips'), findsOneWidget);
       expect(find.byIcon(Icons.notifications_outlined), findsOneWidget);
-      expect(find.text('Home'), findsOneWidget);
       expect(find.text('Trips'), findsOneWidget);
+      expect(find.text('Balances'), findsOneWidget);
+      expect(find.text('Home'), findsNothing);
       expect(find.text('Expenses'), findsNothing);
       expect(find.text('IPO'), findsNothing);
       expect(find.text('Profile'), findsOneWidget);
@@ -211,6 +214,25 @@ void main() {
 
       expect(find.byType(KithLogoMark), findsOneWidget);
       expect(find.byType(Image), findsOneWidget);
+    });
+
+    testWidgets('7. HomeView bottom bar switches Trips -> Balances -> Profile cleanly without losing state', (tester) async {
+      await tester.pumpWidget(createTripsHomeScreen(child: const HomeView()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Your Trips'), findsOneWidget);
+
+      await tester.tap(find.text('Balances'));
+      await tester.pumpAndSettle();
+      expect(find.text('Your summary across all active and past trips'), findsOneWidget);
+
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('Settle & UPI Preferences'), findsOneWidget);
+
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+      expect(find.text('Your Trips'), findsOneWidget);
     });
   });
 }

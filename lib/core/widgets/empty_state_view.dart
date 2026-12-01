@@ -6,6 +6,7 @@ import 'app_button.dart';
 
 class EmptyStateView extends StatelessWidget {
   final String emoji;
+  final Widget? illustration;
   final String title;
   final String subtitle;
   final String? buttonText;
@@ -15,6 +16,7 @@ class EmptyStateView extends StatelessWidget {
   const EmptyStateView({
     super.key,
     this.emoji = '🏖️',
+    this.illustration,
     required this.title,
     required this.subtitle,
     this.buttonText,
@@ -33,19 +35,27 @@ class EmptyStateView extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Container(
-              width: 72,
-              height: 72,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                emoji,
-                style: const TextStyle(fontSize: 32),
-              ),
-            ),
+            illustration ??
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isDark
+                        ? AppColors.darkSurfaceSubtle
+                        : AppColors.rauschSoftTint,
+                    border: Border.all(
+                      color: isDark
+                          ? AppColors.darkBorderSubtle
+                          : AppColors.borderSubtle,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    emoji,
+                    style: const TextStyle(fontSize: 32),
+                  ),
+                ),
             const SizedBox(height: AppSpacing.xl),
             Text(
               title,

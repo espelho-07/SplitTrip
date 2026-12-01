@@ -11,6 +11,7 @@ import '../../core/services/recovery_key_service.dart';
 import '../../core/services/secure_id_service.dart';
 import '../../core/services/supabase_cloud_sync.dart';
 import '../../core/services/supabase_guest_sync.dart';
+import '../../core/utils/kith_id_generator.dart';
 import '../../domain/models/guest_user.dart';
 import '../../domain/models/trip.dart';
 import 'local_storage_service.dart';
@@ -29,9 +30,20 @@ class AuthService {
   final SupabaseCloudSync _cloudSync;
   final Uuid _uuid = const Uuid();
   StreamSubscription? _realtimeSub;
+  Completer<bool>? _inFlightRefresh;
+  bool _isRecoveringSession = false;
   final StreamController<String> _accountDeletedController = StreamController<String>.broadcast();
+  final StreamController<GuestUser> _sessionRestoredController =
+      StreamController<GuestUser>.broadcast();
 
   Stream<String> get accountDeletedEvents => _accountDeletedController.stream;
+  Stream<GuestUser> get sessionRestoredStream => _sessionRestoredController.stream;
+
+  void _notifySessionRestored(GuestUser user) {
+    if (!_sessionRestoredController.isClosed) {
+      _sessionRestoredController.add(user);
+    }
+  }
 
   AuthService({
     required this.storage,
@@ -46,6 +58,12 @@ class AuthService {
     // 1. Authoritative global account deletion listener from HTTP layer (401/403 ACCOUNT_DELETED)
     apiClient.onAccountDeleted = (reason) {
       unawaited(handleAccountDeletedGlobally(reason: reason));
+    };
+
+    // 1b. Silent session recovery hook when any non-auth HTTP call encounters 401 Unauthorized
+    apiClient.onSessionRevoked = () {
+      if (_isRecoveringSession || _inFlightRefresh != null) return;
+      unawaited(ensureValidSession());
     };
 
     // 2. Authoritative global account deletion listener from WebSocket layer
@@ -64,14 +82,51 @@ class AuthService {
     if (user != null && user.anonymousToken.isNotEmpty) {
       apiClient.setAuthToken(user.anonymousToken);
       realtimeClient?.setAuthToken(user.anonymousToken);
+      unawaited(_secureId.persistSessionToken(user.id, user.anonymousToken));
       syncLocalGuestSession(user);
     }
   }
 
+  /// Backfills and persists an immutable canonical `KITH-XXXX-XXXX` ID if missing.
+  Future<GuestUser?> ensureCanonicalKithId() async {
+    final current = getCurrentUser();
+    if (current == null) return null;
+    final ensured = await _ensureUserHasKithId(current);
+    if (!current.hasKithId && ensured.hasKithId) {
+      unawaited(syncLocalGuestSession(ensured));
+    }
+    return ensured;
+  }
+
+  Future<GuestUser> _ensureUserHasKithId(GuestUser user) async {
+    if (user.hasKithId) {
+      try {
+        final persisted = await _secureId.getPersistedKithId();
+        if (persisted == null || persisted.isEmpty) {
+          unawaited(_secureId.persistKithId(user.kithId));
+        }
+      } catch (_) {}
+      return user;
+    }
+
+    String? persisted;
+    try {
+      persisted = await _secureId.getPersistedKithId();
+    } catch (_) {}
+
+    final backfilled = user.ensureKithId(candidateKithId: persisted);
+    await storage.saveUser(backfilled.toJson());
+    try {
+      await _secureId.persistKithId(backfilled.kithId);
+    } catch (_) {}
+    return backfilled;
+  }
+
   /// Syncs local guest user registration, recovery key, and FCM token to server and Supabase.
   Future<void> syncLocalGuestSession([GuestUser? targetUser]) async {
-    final user = targetUser ?? getCurrentUser();
-    if (user == null) return;
+    final rawUser = targetUser ?? getCurrentUser();
+    if (rawUser == null) return;
+    final user = await _ensureUserHasKithId(rawUser);
     try {
       if (user.anonymousToken.isNotEmpty) {
         apiClient.setAuthToken(user.anonymousToken);
@@ -80,6 +135,8 @@ class AuthService {
 
       await apiClient.post('/auth/sync-guest', body: {
         'id': user.id,
+        'kithId': user.kithId,
+        'kith_id': user.kithId,
         'displayName': user.displayName,
         'recoveryKey': user.recoveryKey,
         'token': user.anonymousToken,
@@ -127,6 +184,9 @@ class AuthService {
     // Layer 1: Anchor identity in Android Keystore
     try {
       await _secureId.persistGuestIdentity(user.id, user.recoveryKey);
+      if (user.hasKithId) {
+        await _secureId.persistKithId(user.kithId);
+      }
     } catch (_) {}
   }
 
@@ -139,9 +199,20 @@ class AuthService {
 
   /// Detects reinstall scenario and restores guest session from secure/Supabase storage.
   Future<GuestUser?> restoreGuestIfNeeded() async {
-    // Fast path: SharedPreferences has a valid user — no reinstall detected
+    // Fast path: SharedPreferences has a valid user — ensure canonical Kith ID backfill if missing
     final cached = getCurrentUser();
-    if (cached != null) return cached;
+    if (cached != null) {
+      if (!cached.hasKithId) {
+        final backfilled = await _ensureUserHasKithId(cached);
+        unawaited(syncLocalGuestSession(backfilled));
+        return backfilled;
+      }
+      final persistedKithId = await _secureId.getPersistedKithId();
+      if (persistedKithId == null || persistedKithId.isEmpty) {
+        unawaited(_secureId.persistKithId(cached.kithId));
+      }
+      return cached;
+    }
 
     // Slow path: SharedPreferences is empty — check if Keystore has an anchor
     final secureId = await _secureId.getPersistedGuestId();
@@ -156,13 +227,16 @@ class AuthService {
     if (supabaseRow != null) {
       final persistedKey = await _secureId.getPersistedRecoveryKey() ?? '';
       final userJson = SupabaseGuestSync.rowToUserJson(supabaseRow, persistedKey);
-      final user = GuestUser.fromJson(userJson);
+      final user = await _ensureUserHasKithId(GuestUser.fromJson(userJson));
       // Restore to SharedPreferences (and recovery vault)
       await storage.saveUser(user.toJson());
       apiClient.setAuthToken(user.anonymousToken);
       realtimeClient?.setAuthToken(user.anonymousToken);
-      // Re-anchor the recovery key in Keystore
+      // Re-anchor the recovery key & Kith ID in Keystore
       await _secureId.persistGuestIdentity(user.id, user.recoveryKey);
+      if (user.hasKithId) {
+        await _secureId.persistKithId(user.kithId);
+      }
 
       // Restore full cloud datasets for this account
       unawaited(_restoreAccountDataFromCloud(user.effectiveAccountId));
@@ -175,9 +249,11 @@ class AuthService {
     if (persistedKey != null && persistedKey.isNotEmpty) {
       final vaultUserJson = storage.getUserByRecoveryKey(persistedKey);
       final vaultName = vaultUserJson != null ? (vaultUserJson['displayName'] ?? vaultUserJson['display_name']) as String? : null;
+      final persistedKithId = await _secureId.getPersistedKithId();
 
       final user = GuestUser(
         id: secureId,
+        kithId: persistedKithId ?? KithIdGenerator.generate(notEqualTo: persistedKey),
         displayName: (vaultName != null && vaultName.trim().isNotEmpty && vaultName != 'Traveler') ? vaultName.trim() : (vaultName ?? 'Traveler'),
         recoveryKey: persistedKey,
         anonymousToken: 'kith_sess_${secureId.replaceAll('usr_', '')}',
@@ -185,6 +261,7 @@ class AuthService {
         isLinkedToAccount: false,
       );
       await storage.saveUser(user.toJson());
+      await _secureId.persistKithId(user.kithId);
       apiClient.setAuthToken(user.anonymousToken);
       realtimeClient?.setAuthToken(user.anonymousToken);
       syncLocalGuestSession(user);
@@ -313,11 +390,14 @@ class AuthService {
             userData['anonymousToken'] = token;
           }
 
-          final user = GuestUser.fromJson(userData);
+          final user = await _ensureUserHasKithId(GuestUser.fromJson(userData));
           apiClient.setAuthToken(token);
           realtimeClient?.setAuthToken(token);
           await storage.saveUser(user.toJson());
+          await _secureId.persistGuestIdentity(user.id, user.recoveryKey);
+          await _secureId.persistKithId(user.kithId);
           await syncLocalGuestSession(user);
+          _notifySessionRestored(user);
           return user;
         }
       }
@@ -327,11 +407,13 @@ class AuthService {
 
     final id = 'usr_${_uuid.v4().replaceAll('-', '').substring(0, 12)}';
     final recoveryKey = RecoveryKeyService.generateKey();
+    final kithId = KithIdGenerator.generate(notEqualTo: recoveryKey);
     final token = 'kith_sess_${_uuid.v4().replaceAll('-', '')}';
 
     final user = GuestUser(
       id: id,
       accountId: id,
+      kithId: kithId,
       displayName: trimmedName,
       avatarUrl: avatarUrl,
       recoveryKey: recoveryKey,
@@ -359,7 +441,9 @@ class AuthService {
 
     // Anchor in Android Keystore
     unawaited(_secureId.persistGuestIdentity(user.id, recoveryKey));
+    unawaited(_secureId.persistKithId(user.kithId));
     await syncLocalGuestSession(user);
+    _notifySessionRestored(user);
 
     return user;
   }
@@ -387,9 +471,36 @@ class AuthService {
 
     final deviceId = storage.getDeviceId();
 
-    // 1. Check active local match
+    // 1. Check active local match (refresh backend token via /auth/recover when reachable)
     final existing = getCurrentUser();
     if (existing != null && RecoveryKeyService.normalizeKey(existing.recoveryKey) == cleanKey) {
+      try {
+        final backendRes = await apiClient.post('/auth/recover', body: {'recoveryKey': cleanKey});
+        final refreshed = await _applyAuthResponseUser(backendRes, fallbackUser: existing);
+        if (refreshed != null) {
+          await syncLocalGuestSession(refreshed);
+          _notifySessionRestored(refreshed);
+          return refreshed;
+        }
+      } on AccountDeletedException {
+        await storage.markRecoveryKeyDeleted(cleanKey);
+        await storage.removeUserFromRecoveryVault(cleanKey);
+        rethrow;
+      } on ApiException catch (e) {
+        if (e.code == 'ACCOUNT_DELETED' ||
+            e.statusCode == 403 ||
+            e.message.toLowerCase().contains('permanently deleted')) {
+          await storage.markRecoveryKeyDeleted(cleanKey);
+          await storage.removeUserFromRecoveryVault(cleanKey);
+          throw AccountDeletedException(
+            message: e.message.isNotEmpty ? e.message : 'This account has been permanently deleted.',
+          );
+        }
+        debugPrint('[AuthService] Active user server refresh notice (${e.statusCode}): ${e.message}');
+      } catch (e) {
+        debugPrint('[AuthService] Offline/fallback active user recovery: $e');
+      }
+      _notifySessionRestored(existing);
       return existing;
     }
 
@@ -448,6 +559,7 @@ class AuthService {
         debugPrint('[AuthService] Restore account data notice: $e');
       }
 
+      _notifySessionRestored(user);
       return user;
     }
 
@@ -460,13 +572,15 @@ class AuthService {
       if (data != null) {
         final userMap = data['user'] as Map<String, dynamic>?;
         if (userMap != null) {
-          final user = GuestUser.fromJson(userMap);
+          final user = await _ensureUserHasKithId(GuestUser.fromJson(userMap));
           apiClient.setAuthToken(user.anonymousToken);
           realtimeClient?.setAuthToken(user.anonymousToken);
           await storage.saveUser(user.toJson());
           await storage.saveUserToRecoveryVault(user.toJson());
           await _secureId.persistGuestIdentity(user.id, user.recoveryKey);
+          await _secureId.persistKithId(user.kithId);
           await syncLocalGuestSession(user);
+          _notifySessionRestored(user);
           return user;
         }
       }
@@ -492,12 +606,14 @@ class AuthService {
     if (!storage.isRecoveryKeyDeleted(cleanKey)) {
       final vaultUserJson = storage.getUserByRecoveryKey(cleanKey);
       if (vaultUserJson != null) {
-        final user = GuestUser.fromJson(vaultUserJson);
+        final user = await _ensureUserHasKithId(GuestUser.fromJson(vaultUserJson));
         apiClient.setAuthToken(user.anonymousToken);
         realtimeClient?.setAuthToken(user.anonymousToken);
         await storage.saveUser(user.toJson());
         unawaited(_secureId.persistGuestIdentity(user.id, user.recoveryKey));
+        unawaited(_secureId.persistKithId(user.kithId));
         syncLocalGuestSession(user);
+        _notifySessionRestored(user);
         return user;
       }
     } else {
@@ -549,6 +665,7 @@ class AuthService {
     await storage.saveUser(user.toJson());
     apiClient.setAuthToken(user.anonymousToken);
     realtimeClient?.setAuthToken(user.anonymousToken);
+    _notifySessionRestored(user);
     return user;
   }
 
@@ -581,6 +698,7 @@ class AuthService {
     apiClient.setAuthToken(updatedUser.anonymousToken);
     realtimeClient?.setAuthToken(updatedUser.anonymousToken);
     syncLocalGuestSession(updatedUser);
+    _notifySessionRestored(updatedUser);
     return updatedUser;
   }
 
@@ -618,9 +736,10 @@ class AuthService {
       if (data.containsKey('user')) {
         final userData = data['user'] as Map<String, dynamic>;
         final token = data['token'] as String? ?? userData['anonymousToken'] as String? ?? '';
-        final user = GuestUser.fromJson(userData);
+        final user = await _ensureUserHasKithId(GuestUser.fromJson(userData));
 
         await storage.saveUser(user.toJson());
+        await _secureId.persistKithId(user.kithId);
         apiClient.setAuthToken(token);
         realtimeClient?.setAuthToken(token);
 
@@ -629,6 +748,7 @@ class AuthService {
         }
 
         syncLocalGuestSession(user);
+        _notifySessionRestored(user);
         return user;
       }
     } catch (_) {
@@ -638,15 +758,17 @@ class AuthService {
     final deterministicId = supabaseUserId ??
         (googleId != null && googleId.isNotEmpty ? 'usr_g_$googleId' : 'usr_nrn_${cleanEmail.hashCode.abs()}');
 
+    final fallbackRecovery = RecoveryKeyService.generateKey();
     final updatedUser = (currentGuest ?? GuestUser(
       id: deterministicId,
+      kithId: KithIdGenerator.generate(notEqualTo: fallbackRecovery),
       displayName: cleanDisplayName,
       avatarUrl: photoUrl,
-      recoveryKey: RecoveryKeyService.generateKey(),
+      recoveryKey: fallbackRecovery,
       anonymousToken: 'kith_sess_${cleanEmail.hashCode.abs()}',
       createdAt: DateTime.now(),
       isLinkedToAccount: true,
-    )).copyWith(
+    )).ensureKithId().copyWith(
       id: currentGuest != null ? currentGuest.id : deterministicId,
       isLinkedToAccount: true,
       email: cleanEmail,
@@ -657,12 +779,14 @@ class AuthService {
     );
 
     await storage.saveUser(updatedUser.toJson());
+    await _secureId.persistKithId(updatedUser.kithId);
     apiClient.setAuthToken(updatedUser.anonymousToken);
     realtimeClient?.setAuthToken(updatedUser.anonymousToken);
     if (currentGuest != null && currentGuest.id != updatedUser.id) {
       await _reTagLocalGuestData(currentGuest.id, updatedUser.id);
     }
     syncLocalGuestSession(updatedUser);
+    _notifySessionRestored(updatedUser);
     return updatedUser;
   }
 
@@ -773,6 +897,265 @@ class AuthService {
   }
 
   Future<GuestUser?> restoreSupabaseSession() => restoreNirniqSession();
+
+  /// Ensures an active, backend-valid [GuestUser] session exists before
+  /// sensitive operations (e.g. joining a trip after an app update/reinstall).
+  ///
+  /// 1. If a cached user exists, attempts a silent backend refresh using the
+  ///    active provider session or cryptographic recovery key.
+  /// 2. If no cached user exists (e.g. reinstall), restores from Keystore /
+  ///    Supabase via [restoreGuestIfNeeded] or [restoreNirniqSession] and refreshes.
+  /// Returns the refreshed [GuestUser], or `null` if no credentials can auto-refresh.
+  Future<GuestUser?> ensureValidSession() async {
+    if (_isRecoveringSession && _inFlightRefresh != null) {
+      final ok = await _inFlightRefresh!.future;
+      return ok ? getCurrentUser() : null;
+    }
+    _isRecoveringSession = true;
+    try {
+      var user = getCurrentUser();
+      if (user == null) {
+        user = await restoreGuestIfNeeded();
+        user ??= await restoreNirniqSession();
+      }
+
+      final refreshed = await refreshSession();
+      if (refreshed) {
+        return getCurrentUser() ?? user;
+      }
+
+      // Final fallback: silent re-auth directly from FlutterSecureStorage credentials
+      final recovered = await recoverSessionWithStoredCredentials();
+      if (recovered != null) {
+        return recovered;
+      }
+      return null;
+    } finally {
+      _isRecoveringSession = false;
+    }
+  }
+
+  /// Silently re-authenticates with the backend using stored `kithId`, `userId`,
+  /// and cryptographic `recoveryKey` from local storage or `FlutterSecureStorage`.
+  Future<GuestUser?> recoverSessionWithStoredCredentials() async {
+    final current = getCurrentUser();
+    final storedKey = (current?.recoveryKey.isNotEmpty == true)
+        ? current!.recoveryKey
+        : await _secureId.getPersistedRecoveryKey();
+    final cleanKey = storedKey != null && storedKey.isNotEmpty
+        ? RecoveryKeyService.normalizeKey(storedKey)
+        : '';
+    if (cleanKey.isEmpty || storage.isRecoveryKeyDeleted(cleanKey)) {
+      return null;
+    }
+
+    final storedKithId = (current?.hasKithId == true)
+        ? current!.kithId
+        : await _secureId.getPersistedKithId();
+    final storedUserId = (current?.id.isNotEmpty == true)
+        ? current!.id
+        : await _secureId.getPersistedGuestId();
+
+    try {
+      final backendRes = await apiClient.post(
+        '/auth/recover',
+        body: {
+          'recoveryKey': cleanKey,
+          if (storedKithId != null && storedKithId.isNotEmpty)
+            'kithId': storedKithId,
+          if (storedUserId != null && storedUserId.isNotEmpty)
+            'userId': storedUserId,
+        },
+      );
+      final fallbackUser = current ??
+          GuestUser(
+            id: storedUserId ?? '',
+            displayName: 'Guest',
+            recoveryKey: cleanKey,
+            anonymousToken: '',
+            kithId: storedKithId ?? '',
+            createdAt: DateTime.now(),
+          );
+      final refreshed = await _applyAuthResponseUser(
+        backendRes,
+        fallbackUser: fallbackUser,
+      );
+      if (refreshed != null) {
+        _notifySessionRestored(refreshed);
+      }
+      return refreshed;
+    } on AccountDeletedException catch (e) {
+      await handleAccountDeletedGlobally(reason: e.message);
+      return null;
+    } on ApiException catch (e) {
+      if (e.code == 'ACCOUNT_DELETED' ||
+          e.statusCode == 403 ||
+          e.message.toLowerCase().contains('permanently deleted')) {
+        await handleAccountDeletedGlobally(reason: e.message);
+      }
+      debugPrint('[AuthService] Stored credential recovery rejected (${e.statusCode}): ${e.message}');
+      return null;
+    } catch (e) {
+      debugPrint('[AuthService] Stored credential recovery error: $e');
+      return null;
+    }
+  }
+
+  /// Attempts one silent backend session refresh using the active provider session
+  /// or local cryptographic recovery key without triggering UI loops.
+  Future<bool> refreshSession() async {
+    if (_inFlightRefresh != null) {
+      return _inFlightRefresh!.future;
+    }
+
+    final completer = Completer<bool>();
+    _inFlightRefresh = completer;
+
+    try {
+      final current = getCurrentUser();
+      final storedKey = (current?.recoveryKey.isNotEmpty == true)
+          ? current!.recoveryKey
+          : await _secureId.getPersistedRecoveryKey();
+      final cleanKey = storedKey != null && storedKey.isNotEmpty
+          ? RecoveryKeyService.normalizeKey(storedKey)
+          : '';
+      if (cleanKey.isNotEmpty && storage.isRecoveryKeyDeleted(cleanKey)) {
+        completer.complete(false);
+        return false;
+      }
+
+      // 1. Try active Google/Supabase provider re-exchange if available
+      final session = GoogleAuthService.currentSession;
+      if (session != null && current != null) {
+        final supabaseUser = session.user;
+        final email = supabaseUser.email?.trim().toLowerCase();
+        if (email != null && email.isNotEmpty) {
+          try {
+            final res = await apiClient.post('/auth/google', body: {
+              'email': email,
+              'displayName': supabaseUser.userMetadata?['full_name'] ??
+                  supabaseUser.userMetadata?['name'] ??
+                  current.displayName,
+              'photoUrl': supabaseUser.userMetadata?['avatar_url'] ?? current.avatarUrl,
+              'googleId': supabaseUser.userMetadata?['sub'] ?? supabaseUser.id,
+              'supabaseUserId': supabaseUser.id,
+              'nirniqId': current.nirniqId ?? supabaseUser.id,
+              'currentGuestId': current.id,
+            });
+            final refreshed = await _applyAuthResponseUser(res, fallbackUser: current);
+            if (refreshed != null) {
+              _notifySessionRestored(refreshed);
+              completer.complete(true);
+              return true;
+            }
+          } on AccountDeletedException catch (e) {
+            await handleAccountDeletedGlobally(reason: e.message);
+            completer.complete(false);
+            return false;
+          } catch (e) {
+            debugPrint('[AuthService] Google provider refresh notice: $e');
+          }
+        }
+      }
+
+      // 2. Try cryptographic Kith ID / recovery key handshake (/auth/recover)
+      if (cleanKey.isNotEmpty) {
+        final storedKithId = (current?.hasKithId == true)
+            ? current!.kithId
+            : await _secureId.getPersistedKithId();
+        final storedUserId = (current?.id.isNotEmpty == true)
+            ? current!.id
+            : await _secureId.getPersistedGuestId();
+        final fallbackUser = current ??
+            GuestUser(
+              id: storedUserId ?? '',
+              displayName: 'Guest',
+              recoveryKey: cleanKey,
+              anonymousToken: '',
+              kithId: storedKithId ?? '',
+              createdAt: DateTime.now(),
+            );
+        try {
+          final backendRes = await apiClient.post(
+            '/auth/recover',
+            body: {
+              'recoveryKey': cleanKey,
+              if (storedKithId != null && storedKithId.isNotEmpty)
+                'kithId': storedKithId,
+              if (storedUserId != null && storedUserId.isNotEmpty)
+                'userId': storedUserId,
+            },
+          );
+          final refreshed = await _applyAuthResponseUser(
+            backendRes,
+            fallbackUser: fallbackUser,
+          );
+          if (refreshed != null) {
+            _notifySessionRestored(refreshed);
+            completer.complete(true);
+            return true;
+          }
+        } on AccountDeletedException catch (e) {
+          await handleAccountDeletedGlobally(reason: e.message);
+          completer.complete(false);
+          return false;
+        } on ApiException catch (e) {
+          if (e.code == 'ACCOUNT_DELETED' ||
+              e.statusCode == 403 ||
+              e.message.toLowerCase().contains('permanently deleted')) {
+            await handleAccountDeletedGlobally(reason: e.message);
+          }
+          debugPrint('[AuthService] Silent session refresh rejected (${e.statusCode}): ${e.message}');
+          completer.complete(false);
+          return false;
+        } catch (e) {
+          debugPrint('[AuthService] Silent session refresh error: $e');
+        }
+      }
+
+      completer.complete(false);
+      return false;
+    } finally {
+      _inFlightRefresh = null;
+    }
+  }
+
+  Future<GuestUser?> _applyAuthResponseUser(
+    dynamic res, {
+    required GuestUser fallbackUser,
+  }) async {
+    if (res is! Map<String, dynamic>) return null;
+    final data = res.containsKey('data') && res['data'] is Map<String, dynamic>
+        ? res['data'] as Map<String, dynamic>
+        : res;
+    final userMap = data['user'] is Map
+        ? Map<String, dynamic>.from(data['user'] as Map)
+        : null;
+    final token = (data['token'] as String? ??
+            userMap?['anonymousToken'] as String? ??
+            '')
+        .trim();
+    if (token.isEmpty) return null;
+
+    final updated = userMap != null
+        ? await _ensureUserHasKithId(
+            GuestUser.fromJson({...userMap, 'anonymousToken': token}),
+          )
+        : fallbackUser.copyWith(anonymousToken: token);
+
+    apiClient.setAuthToken(token);
+    realtimeClient?.setAuthToken(token);
+    await storage.saveUser(updated.toJson());
+    await storage.saveUserToRecoveryVault(updated.toJson());
+    unawaited(_secureId.persistSessionToken(updated.id, token));
+    if (updated.recoveryKey.isNotEmpty) {
+      unawaited(_secureId.persistGuestIdentity(updated.id, updated.recoveryKey));
+    }
+    if (updated.hasKithId) {
+      unawaited(_secureId.persistKithId(updated.kithId));
+    }
+    return updated;
+  }
 
   Future<void> logout({bool isAccountDeletion = false, String? purgeUserId}) async {
     final current = getCurrentUser();
@@ -959,5 +1342,6 @@ class AuthService {
   void dispose() {
     _realtimeSub?.cancel();
     _accountDeletedController.close();
+    _sessionRestoredController.close();
   }
 }

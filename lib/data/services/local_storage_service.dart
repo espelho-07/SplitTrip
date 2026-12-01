@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../domain/engine/deterministic_ledger_reconciler.dart';
 import 'local_database_service.dart';
 
 /// Local offline persistence service.
@@ -314,10 +315,24 @@ class LocalStorageService {
 
   // --- Expenses for Trip ---
 
+  final Map<String, int> _expensesRevisionByTrip = <String, int>{};
+
+  /// Monotonic per-trip revision bumped on every expenses write so repository
+  /// in-memory caches never stay stale after P2P, BLE, LAN, or QR merges.
+  int getExpensesRevision(String tripId) =>
+      _expensesRevisionByTrip[tripId] ?? 0;
+
+  void _bumpExpensesRevision(String tripId) {
+    _expensesRevisionByTrip[tripId] =
+        (_expensesRevisionByTrip[tripId] ?? 0) + 1;
+  }
+
   List<Map<String, dynamic>> getSavedExpenses(String tripId) {
     if (databaseService != null &&
         databaseService!.isMigratedFromSharedPreferences()) {
-      return databaseService!.getSavedExpenses(tripId);
+      return DeterministicLedgerReconciler.sortExpenseMaps(
+        databaseService!.getSavedExpenses(tripId),
+      );
     }
 
     final raw = _prefs.getString('$_expensesPrefix$tripId');
@@ -327,7 +342,9 @@ class LocalStorageService {
     try {
       final list = jsonDecode(raw) as List<dynamic>;
 
-      return list.cast<Map<String, dynamic>>();
+      return DeterministicLedgerReconciler.sortExpenseMaps(
+        list.cast<Map<String, dynamic>>(),
+      );
     } catch (_) {
       return [];
     }
@@ -337,15 +354,19 @@ class LocalStorageService {
     String tripId,
     List<Map<String, dynamic>> expensesJson,
   ) async {
+    final canonical = DeterministicLedgerReconciler.sortExpenseMaps(
+      expensesJson,
+    );
     if (databaseService != null) {
       databaseService!.commitAtomicMutationBatch(
-        updatedExpensesByTrip: {tripId: expensesJson},
+        updatedExpensesByTrip: {tripId: canonical},
       );
     }
 
+    _bumpExpensesRevision(tripId);
     return _prefs.setString(
       '$_expensesPrefix$tripId',
-      jsonEncode(expensesJson),
+      jsonEncode(canonical),
     );
   }
 
@@ -376,6 +397,24 @@ class LocalStorageService {
     final tombstones = getDeletedExpenseTombstones(tripId);
 
     return tombstones.containsKey(expenseId);
+  }
+
+  Map<String, Map<String, String>> getAllExpenseTombstones() {
+    if (databaseService != null &&
+        databaseService!.isMigratedFromSharedPreferences()) {
+      return databaseService!.getAllExpenseTombstones();
+    }
+    final result = <String, Map<String, String>>{};
+    for (final t in getSavedTrips()) {
+      final tId = t['id']?.toString();
+      if (tId != null && tId.isNotEmpty) {
+        final tombstones = getDeletedExpenseTombstones(tId);
+        if (tombstones.isNotEmpty) {
+          result[tId] = tombstones;
+        }
+      }
+    }
+    return result;
   }
 
   Future<void> markExpenseTombstoned(
@@ -475,6 +514,165 @@ class LocalStorageService {
 
   bool isP2POperationProcessed(String opId) {
     return getProcessedP2POperationIds().contains(opId);
+  }
+
+  // --- Processed Client Mutations (Zero-Duplication Outbox Idempotency) ---
+
+  static const String _processedClientMutationsKey = 'kith_processed_client_mutations';
+
+  bool isClientMutationProcessed(String clientMutationId) {
+    final cleanId = clientMutationId.trim();
+    if (cleanId.isEmpty) return false;
+    if (databaseService != null && databaseService!.isClientMutationProcessed(cleanId)) {
+      return true;
+    }
+    final raw = _prefs.getString(_processedClientMutationsKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final list = (jsonDecode(raw) as List<dynamic>).map((e) => e.toString());
+        if (list.contains(cleanId)) return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  Future<void> markClientMutationProcessed(
+    String clientMutationId, {
+    String? entityId,
+    String? tripId,
+    String? operationType,
+    String? payloadChecksum,
+    String source = 'cloud',
+  }) async {
+    final cleanId = clientMutationId.trim();
+    if (cleanId.isEmpty) return;
+
+    if (databaseService != null) {
+      databaseService!.recordClientMutationProcessed(
+        clientMutationId: cleanId,
+        entityId: entityId,
+        tripId: tripId,
+        operationType: operationType,
+        payloadChecksum: payloadChecksum,
+        source: source,
+      );
+    }
+
+    final raw = _prefs.getString(_processedClientMutationsKey);
+    final list = <String>[];
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        for (final item in (jsonDecode(raw) as List<dynamic>)) {
+          list.add(item.toString());
+        }
+      } catch (_) {}
+    }
+    if (!list.contains(cleanId)) {
+      list.add(cleanId);
+      if (list.length > 2000) {
+        list.removeRange(0, list.length - 2000);
+      }
+      await _prefs.setString(_processedClientMutationsKey, jsonEncode(list));
+    }
+
+    await recordProcessedOperation(
+      ProcessedOperationRecord(
+        operationId: cleanId,
+        payloadChecksum: payloadChecksum ?? '',
+        processedAt: DateTime.now(),
+        source: source,
+      ),
+    );
+  }
+
+  Future<void> tagEntityNeedsCloudUpload({
+    required String tripId,
+    String? expenseId,
+    String? partialPaymentId,
+    String? settlementId,
+    String? memberId,
+    bool needsUpload = true,
+  }) async {
+    if (databaseService != null) {
+      databaseService!.tagEntityNeedsCloudUpload(
+        tripId: tripId,
+        expenseId: expenseId,
+        partialPaymentId: partialPaymentId,
+        settlementId: settlementId,
+        memberId: memberId,
+        needsUpload: needsUpload,
+      );
+    }
+    if (expenseId != null && expenseId.isNotEmpty) {
+      final expenses = getSavedExpenses(tripId);
+      final idx = expenses.indexWhere((e) => e['id'] == expenseId);
+      if (idx != -1) {
+        final next = {
+          ...expenses[idx],
+          'needsCloudUpload': needsUpload,
+          'needs_cloud_upload': needsUpload,
+        };
+        if (partialPaymentId != null &&
+            partialPaymentId.isNotEmpty &&
+            next['partialPayments'] is List) {
+          next['partialPayments'] = (next['partialPayments'] as List).map((p) {
+            if (p is Map && p['id']?.toString() == partialPaymentId) {
+              return {
+                ...p,
+                'needsCloudUpload': needsUpload,
+                'needs_cloud_upload': needsUpload,
+              };
+            }
+            return p;
+          }).toList();
+        }
+        expenses[idx] = next;
+        await saveExpenses(tripId, expenses);
+      }
+    }
+    if (settlementId != null && settlementId.isNotEmpty) {
+      final settlements = getSavedTripSettlements(tripId);
+      final idx = settlements.indexWhere((s) => s['id'] == settlementId);
+      if (idx != -1) {
+        settlements[idx] = {
+          ...settlements[idx],
+          'needsCloudUpload': needsUpload,
+          'needs_cloud_upload': needsUpload,
+        };
+        await saveTripSettlements(tripId, settlements);
+      }
+    }
+    if (memberId != null && memberId.isNotEmpty) {
+      final trips = getSavedTrips();
+      final tIdx = trips.indexWhere((t) => t['id'] == tripId);
+      if (tIdx != -1 && trips[tIdx]['members'] is List) {
+        final nextMembers = (trips[tIdx]['members'] as List).map((m) {
+          if (m is Map && m['id']?.toString() == memberId) {
+            return {
+              ...m,
+              'needsCloudUpload': needsUpload,
+              'needs_cloud_upload': needsUpload,
+            };
+          }
+          return m;
+        }).toList();
+        trips[tIdx] = {...trips[tIdx], 'members': nextMembers};
+        await saveTrips(trips);
+      }
+    }
+  }
+
+  bool hasEntitiesNeedingCloudUpload({String? tripId}) {
+    if (databaseService != null) {
+      final pending = databaseService!.getEntitiesNeedingCloudUpload(tripId: tripId);
+      if (pending.expenseIds.isNotEmpty ||
+          pending.partialPaymentIds.isNotEmpty ||
+          pending.settlementIds.isNotEmpty ||
+          pending.memberIds.isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // --- Authoritative Processed Operations Ledger & Idempotency ---
@@ -610,7 +808,11 @@ class LocalStorageService {
 
     if (updatedExpensesByTrip != null) {
       for (final entry in updatedExpensesByTrip.entries) {
-        updates['$_expensesPrefix${entry.key}'] = jsonEncode(entry.value);
+        final sorted = DeterministicLedgerReconciler.sortExpenseMaps(
+          entry.value,
+        );
+        updates['$_expensesPrefix${entry.key}'] = jsonEncode(sorted);
+        _bumpExpensesRevision(entry.key);
       }
     }
 
@@ -1049,13 +1251,17 @@ class LocalStorageService {
   List<Map<String, dynamic>> getSavedTripSettlements(String tripId) {
     if (databaseService != null &&
         databaseService!.isMigratedFromSharedPreferences()) {
-      return databaseService!.getSavedSettlements(tripId);
+      return DeterministicLedgerReconciler.sortSettlementMaps(
+        databaseService!.getSavedSettlements(tripId),
+      );
     }
     final raw = _prefs.getString('$_tripSettlementsPrefix$tripId');
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw) as List<dynamic>;
-      return list.cast<Map<String, dynamic>>();
+      return DeterministicLedgerReconciler.sortSettlementMaps(
+        list.cast<Map<String, dynamic>>(),
+      );
     } catch (_) {
       return [];
     }
@@ -1065,14 +1271,17 @@ class LocalStorageService {
     String tripId,
     List<Map<String, dynamic>> settlementsJson,
   ) async {
+    final canonical = DeterministicLedgerReconciler.sortSettlementMaps(
+      settlementsJson,
+    );
     if (databaseService != null) {
       databaseService!.commitAtomicMutationBatch(
-        updatedSettlementsByTrip: {tripId: settlementsJson},
+        updatedSettlementsByTrip: {tripId: canonical},
       );
     }
     return _prefs.setString(
       '$_tripSettlementsPrefix$tripId',
-      jsonEncode(settlementsJson),
+      jsonEncode(canonical),
     );
   }
 
@@ -1533,8 +1742,25 @@ class LocalStorageService {
 
   Future<void> addPaymentVerification(Map<String, dynamic> req) async {
     final current = getSavedPaymentVerifications();
+    final reqId = req['id']?.toString() ?? '';
+    final reqSettlementId = req['settlementId']?.toString() ?? '';
 
-    current.removeWhere((item) => item['id'] == req['id']);
+    final existingIdx = current.indexWhere(
+      (item) =>
+          (reqId.isNotEmpty && item['id'] == reqId) ||
+          (reqSettlementId.isNotEmpty && item['settlementId'] == reqSettlementId),
+    );
+    if (existingIdx != -1) {
+      final existingStatus =
+          current[existingIdx]['status']?.toString().toLowerCase() ?? '';
+      final incomingStatus = req['status']?.toString().toLowerCase() ?? '';
+      const terminal = {'confirmed', 'settled', 'paid'};
+      if (terminal.contains(existingStatus) && !terminal.contains(incomingStatus)) {
+        // Never downgrade a confirmed/paid verification back to pending.
+        return;
+      }
+      current.removeAt(existingIdx);
+    }
 
     current.insert(0, req);
 
@@ -1667,6 +1893,8 @@ class LocalStorageService {
 
   static const String _versionConfigCacheKey = 'kith_version_config_cache';
 
+  static const String _featureFlagsCachePrefix = 'kith_cached_feature_flags_';
+
   static const String _versionLastDismissedKey = 'kith_version_last_dismissed';
 
   static const String _versionDismissedAtKey = 'kith_version_dismissed_at';
@@ -1689,6 +1917,26 @@ class LocalStorageService {
 
   Future<void> saveCachedVersionConfig(Map<String, dynamic> configJson) async {
     await _prefs.setString(_versionConfigCacheKey, jsonEncode(configJson));
+  }
+
+  /// Returns cached remote feature flag overrides for the given [flavorName].
+  Map<String, dynamic>? getCachedFeatureFlags(String flavorName) {
+    final raw = _prefs.getString('$_featureFlagsCachePrefix$flavorName');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Persists remote feature flag overrides locally per flavor for offline resilience.
+  Future<void> saveCachedFeatureFlags(
+    String flavorName,
+    Map<String, dynamic> flagsJson,
+  ) async {
+    await _prefs.setString('$_featureFlagsCachePrefix$flavorName', jsonEncode(flagsJson));
   }
 
   String? getLastDismissedVersion() =>
@@ -1926,7 +2174,7 @@ class LocalStorageService {
     };
     final allKeys = _prefs.getKeys().toList();
     for (final k in allKeys) {
-      if (!preservedKeys.contains(k)) {
+      if (!preservedKeys.contains(k) && !k.startsWith(_featureFlagsCachePrefix)) {
         await _prefs.remove(k);
       }
     }

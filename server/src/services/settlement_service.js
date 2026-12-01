@@ -85,6 +85,7 @@ class SettlementService {
    */
   recordSettlement(user, tripId, {
     id = null,
+    clientMutationId = null,
     fromMemberId,
     toMemberId,
     amountInPaise,
@@ -93,10 +94,35 @@ class SettlementService {
     status = 'paid',
     note = null,
   }, realtimeHub = null) {
+    return db.runInTransaction(() => {
+    const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
+    if (cleanMutationId) {
+      const processed = db.getProcessedMutation(cleanMutationId);
+      if (processed) {
+        const canonical = processed.entityId
+          ? db.get('settlements', processed.entityId)
+          : (id ? db.get('settlements', id) : null);
+        if (canonical) {
+          return { settlement: canonical, settlements: this.getSettlementsForTrip(tripId), idempotentReplay: true };
+        }
+      }
+    }
+
     if (id) {
       const existing = db.get('settlements', id);
       if (existing) {
-        return { settlement: existing, settlements: this.getSettlementsForTrip(tripId) };
+        if (cleanMutationId) {
+          db.recordProcessedMutation({
+            clientMutationId: cleanMutationId,
+            tripId,
+            entityId: existing.id,
+            entityType: 'settlement',
+            operationType: 'recordSettlement',
+            actorUserId: user.id,
+            result: { settlementId: existing.id },
+          });
+        }
+        return { settlement: existing, settlements: this.getSettlementsForTrip(tripId), idempotentReplay: true };
       }
     }
 
@@ -135,22 +161,47 @@ class SettlementService {
     }
 
     // Financial Validation: Ensure debtor actually owes money and amount doesn't exceed debt
-    const expenses = db.find('expenses', (e) => e.tripId === tripId && !e.isDeleted);
-    const prevSettlements = this.getSettlementsForTrip(tripId);
-
-    let debtorPaid = 0;
-    let debtorOwed = 0;
-    for (const exp of expenses) {
-      if (exp.paidById === fromMember.id) debtorPaid += exp.amountInPaise;
-      for (const s of exp.splits) {
-        if (s.memberId === fromMember.id) debtorOwed += s.amountInPaise;
-      }
-    }
-    let debtorNetDebt = debtorOwed - debtorPaid;
-    for (const stl of prevSettlements) {
-      if (stl.fromMemberId === fromMember.id) debtorNetDebt -= stl.amountInPaise;
-      if (stl.toMemberId === fromMember.id) debtorNetDebt += stl.amountInPaise;
-    }
+    const expenseService = require('./expense_service');
+    const summary = expenseService.getBalanceSummary(tripId, user.id);
+    const debtorAdjustedBalance = summary.adjustedBalancesInPaise
+      ? (summary.adjustedBalancesInPaise[fromMember.id] || 0)
+      : (() => {
+          const expenses = db.find('expenses', (e) => e.tripId === tripId && !e.isDeleted);
+          const prevSettlements = this.getSettlementsForTrip(tripId);
+          let debtorPaid = 0;
+          let debtorOwed = 0;
+          for (const exp of expenses) {
+            const isPartial = Boolean(exp.isPartialPaymentEnabled);
+            const effPaid = isPartial ? (exp.paidAmountInPaise ?? exp.amountInPaise) : exp.amountInPaise;
+            if (effPaid <= 0) continue;
+            const ledger = isPartial ? db.find('expense_partial_payments', (p) => p.expenseId === exp.id) : [];
+            const ledgerSum = ledger.reduce((s, p) => s + (Number(p.amountInPaise) || 0), 0);
+            if (isPartial && ledger.length > 0 && ledgerSum === effPaid) {
+              for (const inst of ledger) {
+                if (inst.paidByMemberId === fromMember.id) debtorPaid += inst.amountInPaise;
+              }
+            } else if (exp.paidByMap && exp.paidByMap[fromMember.id] !== undefined) {
+              debtorPaid += Number(exp.paidByMap[fromMember.id]);
+            } else if (exp.paidById === fromMember.id) {
+              debtorPaid += effPaid;
+            }
+            const effSplits = isPartial && effPaid < exp.amountInPaise
+              ? expenseService.prorateSplitsForPaidAmount(exp.amountInPaise, effPaid, exp.splits, exp.paidById)
+              : exp.splits;
+            for (const s of effSplits) {
+              if (s.memberId === fromMember.id) debtorOwed += s.amountInPaise;
+            }
+          }
+          let net = debtorPaid - debtorOwed;
+          for (const stl of prevSettlements) {
+            if (stl.isSettled) {
+              if (stl.fromMemberId === fromMember.id) net += stl.amountInPaise;
+              if (stl.toMemberId === fromMember.id) net -= stl.amountInPaise;
+            }
+          }
+          return net;
+        })();
+    const debtorNetDebt = -debtorAdjustedBalance;
 
     if (debtorNetDebt <= 0) {
       throw AppError.badRequest(`${fromMember.displayName} does not have any pending debt to settle in this trip.`);
@@ -167,6 +218,7 @@ class SettlementService {
     const settlement = {
       id: id || `stl_${crypto.randomUUID().replace(/-/g, '').substring(0, 12)}`,
       tripId,
+      clientMutationId: cleanMutationId || null,
       fromMemberId: fromMember.id,
       toMemberId: toMember.id,
       amountInPaise,
@@ -286,14 +338,39 @@ class SettlementService {
       });
     }
 
+    if (cleanMutationId) {
+      db.recordProcessedMutation({
+        clientMutationId: cleanMutationId,
+        tripId,
+        entityId: settlement.id,
+        entityType: 'settlement',
+        operationType: 'recordSettlement',
+        actorUserId: user.id,
+        result: { settlementId: settlement.id },
+      });
+    }
+
     return { settlement, settlements: allSettlements };
+    });
   }
 
   /**
    * Confirms a settlement payment by the recipient or trip creator.
    * Transitions settlement status to 'confirmed' and sets isSettled to true.
    */
-  confirmSettlement(user, tripId, settlementId, realtimeHub = null) {
+  confirmSettlement(user, tripId, settlementId, realtimeHub = null, { clientMutationId = null } = {}) {
+    return db.runInTransaction(() => {
+    const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
+    if (cleanMutationId) {
+      const processed = db.getProcessedMutation(cleanMutationId);
+      if (processed) {
+        const canonical = db.get('settlements', processed.entityId || settlementId);
+        if (canonical) {
+          return { settlement: canonical, settlements: this.getSettlementsForTrip(tripId), idempotentReplay: true };
+        }
+      }
+    }
+
     const settlement = db.get('settlements', settlementId);
     if (!settlement || settlement.tripId !== tripId) {
       throw AppError.notFound('Settlement not found');
@@ -404,14 +481,39 @@ class SettlementService {
       });
     }
 
+    if (cleanMutationId) {
+      db.recordProcessedMutation({
+        clientMutationId: cleanMutationId,
+        tripId,
+        entityId: settlementId,
+        entityType: 'settlement',
+        operationType: 'confirmSettlement',
+        actorUserId: user.id,
+        result: { settlementId, status: 'confirmed' },
+      });
+    }
+
     return { settlement: updatedSettlement, settlements: allSettlements };
+    });
   }
 
   /**
    * Disputes a settlement payment by the recipient when money was not received.
    * Transitions settlement status to 'disputed' and keeps isSettled false.
    */
-  disputeSettlement(user, tripId, settlementId, { reason = null } = {}, realtimeHub = null) {
+  disputeSettlement(user, tripId, settlementId, { reason = null, clientMutationId = null } = {}, realtimeHub = null) {
+    return db.runInTransaction(() => {
+    const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
+    if (cleanMutationId) {
+      const processed = db.getProcessedMutation(cleanMutationId);
+      if (processed) {
+        const canonical = db.get('settlements', processed.entityId || settlementId);
+        if (canonical) {
+          return { settlement: canonical, settlements: this.getSettlementsForTrip(tripId), idempotentReplay: true };
+        }
+      }
+    }
+
     const settlement = db.get('settlements', settlementId);
     if (!settlement || settlement.tripId !== tripId) {
       throw AppError.notFound('Settlement not found');
@@ -523,14 +625,39 @@ class SettlementService {
       });
     }
 
+    if (cleanMutationId) {
+      db.recordProcessedMutation({
+        clientMutationId: cleanMutationId,
+        tripId,
+        entityId: settlementId,
+        entityType: 'settlement',
+        operationType: 'disputeSettlement',
+        actorUserId: user.id,
+        result: { settlementId, status: 'disputed' },
+      });
+    }
+
     return { settlement: updatedSettlement, settlements: allSettlements };
+    });
   }
 
   /**
    * Submits payment proof (UTR / transaction reference / screenshot / note) by the payer.
    * Transitions settlement status to 'proof_submitted'.
    */
-  submitPaymentProof(user, tripId, settlementId, { transactionRef = null, proofImageUrl = null, proofNote = null } = {}, realtimeHub = null) {
+  submitPaymentProof(user, tripId, settlementId, { transactionRef = null, proofImageUrl = null, proofNote = null, clientMutationId = null } = {}, realtimeHub = null) {
+    return db.runInTransaction(() => {
+    const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
+    if (cleanMutationId) {
+      const processed = db.getProcessedMutation(cleanMutationId);
+      if (processed) {
+        const canonical = db.get('settlements', processed.entityId || settlementId);
+        if (canonical) {
+          return { settlement: canonical, settlements: this.getSettlementsForTrip(tripId), idempotentReplay: true };
+        }
+      }
+    }
+
     const settlement = db.get('settlements', settlementId);
     if (!settlement || settlement.tripId !== tripId) {
       throw AppError.notFound('Settlement not found');
@@ -624,7 +751,20 @@ class SettlementService {
       });
     }
 
+    if (cleanMutationId) {
+      db.recordProcessedMutation({
+        clientMutationId: cleanMutationId,
+        tripId,
+        entityId: settlementId,
+        entityType: 'settlement',
+        operationType: 'submitPaymentProof',
+        actorUserId: user.id,
+        result: { settlementId, status: 'proof_submitted' },
+      });
+    }
+
     return { settlement: updatedSettlement, settlements: allSettlements };
+    });
   }
 
   /**

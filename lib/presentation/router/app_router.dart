@@ -1,5 +1,13 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import '../../core/config/app_config.dart';
+import '../../core/design_system/kith_motion.dart';
+import '../../core/widgets/morphing_accordion_sheet.dart';
+import '../../domain/enums/expense_category.dart';
+import '../../domain/models/trip.dart';
+import '../viewmodels/home_viewmodel.dart';
 import '../views/add_expense/add_expense_view.dart';
 import '../views/cloud/cloud_settings_view.dart';
 import '../views/guide/setup_guide_view.dart';
@@ -27,6 +35,260 @@ import '../views/version/update_required_view.dart';
 import '../views/admin/admin_shell_view.dart';
 import '../viewmodels/admin/admin_dashboard_viewmodel.dart';
 
+class KithPredictiveSlidePage<T> extends Page<T> {
+  final Widget child;
+  final bool isModal;
+
+  const KithPredictiveSlidePage({
+    required this.child,
+    this.isModal = false,
+    super.key,
+    super.name,
+    super.arguments,
+    super.restorationId,
+  });
+
+  /// Creates an imperative [PageRoute] with the same horizontal slide and
+  /// left-edge predictive swipe-back transition used by declarative GoRouter routes.
+  static Route<T> route<T>({
+    required WidgetBuilder builder,
+    bool isModal = false,
+  }) {
+    return _KithPredictiveSlidePageRoute<T>(
+      page: KithPredictiveSlidePage<T>(
+        child: Builder(builder: builder),
+        isModal: isModal,
+      ),
+    );
+  }
+
+  @override
+  Route<T> createRoute(BuildContext context) =>
+      _KithPredictiveSlidePageRoute<T>(page: this);
+}
+
+class _KithPredictiveSlidePageRoute<T> extends PageRoute<T> {
+  bool _isDraggingBack = false;
+
+  _KithPredictiveSlidePageRoute({required KithPredictiveSlidePage<T> page})
+      : super(settings: page);
+
+  KithPredictiveSlidePage<T> get _kithPage =>
+      settings as KithPredictiveSlidePage<T>;
+
+  @override
+  Duration get transitionDuration => KithMotionDurations.routeTransition;
+
+  @override
+  Duration get reverseTransitionDuration => KithMotionDurations.routeTransition;
+
+  @override
+  bool get maintainState => true;
+
+  @override
+  bool get opaque => !_kithPage.isModal;
+
+  @override
+  Color? get barrierColor => _kithPage.isModal ? const Color(0x3D000000) : null;
+
+  @override
+  String? get barrierLabel => null;
+
+  @override
+  bool get fullscreenDialog => _kithPage.isModal;
+
+  bool get _popGestureEnabled {
+    if (_kithPage.isModal || isFirst) return false;
+    final nav = navigator;
+    if (nav == null || !nav.canPop()) return false;
+    if (nav.userGestureInProgress && !_isDraggingBack) return false;
+    return true;
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    return Semantics(
+      scopesRoute: true,
+      explicitChildNodes: true,
+      child: _kithPage.child,
+    );
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (MediaQuery.maybeOf(context)?.disableAnimations == true) {
+      return child;
+    }
+
+    const flagshipCurve = kithEaseOut;
+    final primary = _isDraggingBack
+        ? animation
+        : animation.drive(CurveTween(curve: flagshipCurve));
+    final secondary = secondaryAnimation.drive(CurveTween(curve: flagshipCurve));
+
+    // Underlying screen shifts left (-0.20) with subtle 12% black scrim
+    final Widget coveredChild = AnimatedBuilder(
+      animation: secondary,
+      builder: (_, inner) {
+        final progress = secondary.value;
+        return Stack(
+          fit: StackFit.passthrough,
+          children: [
+            FractionalTranslation(
+              translation: Offset(-0.20 * progress, 0.0),
+              child: inner,
+            ),
+            if (progress > 0.0)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: 0.12 * progress),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+      child: RepaintBoundary(child: child),
+    );
+
+    if (_kithPage.isModal) {
+      return SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0.0, 0.12),
+          end: Offset.zero,
+        ).animate(primary),
+        child: FadeTransition(
+          opacity: animation.drive(
+            CurveTween(curve: const Interval(0.0, 0.72, curve: Curves.easeOut)),
+          ),
+          child: coveredChild,
+        ),
+      );
+    }
+
+    // Incoming screen slides from Offset(1.0, 0.0) -> Offset.zero with left drop shadow
+    final Widget incoming = SlideTransition(
+      position: Tween<Offset>(
+        begin: const Offset(1.0, 0.0),
+        end: Offset.zero,
+      ).animate(primary),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          boxShadow: [
+            BoxShadow(
+              color: Color(0x1E000000),
+              blurRadius: 24,
+              offset: Offset(-8, 0),
+            ),
+          ],
+        ),
+        child: coveredChild,
+      ),
+    );
+
+    if (!_popGestureEnabled) {
+      return incoming;
+    }
+
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        incoming,
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: 28,
+          child: _PredictiveBackEdgeDetector(
+            onDragStart: () {
+              _isDraggingBack = true;
+              navigator?.didStartUserGesture();
+            },
+            onDragUpdate: (delta, width) {
+              if (width <= 0 || controller == null) return;
+              controller!.value =
+                  (controller!.value - (delta / width)).clamp(0.0, 1.0);
+            },
+            onDragEnd: (velocity, width) {
+              final ctrl = controller;
+              final normalizedVel = width > 0 ? velocity / width : 0.0;
+              if (ctrl != null &&
+                  (normalizedVel > 1.0 ||
+                      (normalizedVel.abs() < 1.0 && ctrl.value < 0.5))) {
+                navigator?.pop();
+              } else {
+                ctrl?.animateTo(
+                  1.0,
+                  duration: const Duration(milliseconds: 300),
+                  curve: flagshipCurve,
+                );
+              }
+              _isDraggingBack = false;
+              navigator?.didStopUserGesture();
+            },
+            onDragCancel: () {
+              controller?.animateTo(
+                1.0,
+                duration: const Duration(milliseconds: 300),
+                curve: flagshipCurve,
+              );
+              _isDraggingBack = false;
+              navigator?.didStopUserGesture();
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PredictiveBackEdgeDetector extends StatelessWidget {
+  final VoidCallback onDragStart;
+  final void Function(double delta, double width) onDragUpdate;
+  final void Function(double velocity, double width) onDragEnd;
+  final VoidCallback onDragCancel;
+
+  const _PredictiveBackEdgeDetector({
+    required this.onDragStart,
+    required this.onDragUpdate,
+    required this.onDragEnd,
+    required this.onDragCancel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    return RawGestureDetector(
+      behavior: HitTestBehavior.translucent,
+      gestures: <Type, GestureRecognizerFactory>{
+        HorizontalDragGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<HorizontalDragGestureRecognizer>(
+          () => HorizontalDragGestureRecognizer(debugOwner: this),
+          (instance) {
+            instance.onStart = (_) => onDragStart();
+            instance.onUpdate = (details) =>
+                onDragUpdate(details.primaryDelta ?? 0.0, screenWidth);
+            instance.onEnd = (details) =>
+                onDragEnd(details.primaryVelocity ?? 0.0, screenWidth);
+            instance.onCancel = onDragCancel;
+          },
+        ),
+      },
+      child: const SizedBox.expand(),
+    );
+  }
+}
+
 class AppRouter {
   AppRouter._();
 
@@ -37,70 +299,10 @@ class AppRouter {
     required Widget child,
     bool isModal = false,
   }) {
-    return CustomTransitionPage<void>(
+    return KithPredictiveSlidePage<void>(
       key: state.pageKey,
       child: child,
-      transitionDuration: const Duration(milliseconds: 240),
-      reverseTransitionDuration: const Duration(milliseconds: 200),
-      transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        if (MediaQuery.maybeOf(context)?.disableAnimations == true) {
-          return child;
-        }
-
-        final primaryCurved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-
-        final secondaryCurved = CurvedAnimation(
-          parent: secondaryAnimation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-
-        // Subtly push back and dim outgoing screen when a new screen is layered on top
-        Widget transitionChild = child;
-        if (!isModal) {
-          transitionChild = ScaleTransition(
-            scale: Tween<double>(begin: 1.0, end: 0.97).animate(secondaryCurved),
-            child: FadeTransition(
-              opacity: Tween<double>(begin: 1.0, end: 0.88).animate(secondaryCurved),
-              child: child,
-            ),
-          );
-        }
-
-        if (isModal) {
-          return SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0.0, 0.08),
-              end: Offset.zero,
-            ).animate(primaryCurved),
-            child: FadeTransition(
-              opacity: CurvedAnimation(
-                parent: animation,
-                curve: const Interval(0.0, 0.8, curve: Curves.easeOut),
-              ),
-              child: transitionChild,
-            ),
-          );
-        }
-
-        return SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0.04, 0.0),
-            end: Offset.zero,
-          ).animate(primaryCurved),
-          child: FadeTransition(
-            opacity: CurvedAnimation(
-              parent: animation,
-              curve: const Interval(0.0, 0.8, curve: Curves.easeOut),
-            ),
-            child: transitionChild,
-          ),
-        );
-      },
+      isModal: isModal,
     );
   }
 
@@ -118,6 +320,17 @@ class AppRouter {
       // Handle 'kith://' custom scheme deep links sent directly to GoRouter by platform
       if (uri.scheme == 'kith' || uriString.startsWith('kith://')) {
         return parseDeepLinkToRoute(uriString);
+      }
+
+      // Lock AppFlavor.main strictly to Trip & Expense routes — never allow /ipo paths
+      if (!AppConfig.enableIpoModule) {
+        final lowerPath = uri.path.toLowerCase();
+        if (lowerPath == '/ipo' ||
+            lowerPath.startsWith('/ipo/') ||
+            lowerPath == '/ipos' ||
+            lowerPath.startsWith('/ipos/')) {
+          return '/home';
+        }
       }
 
       return null;
@@ -181,6 +394,55 @@ class AppRouter {
           state: state,
           child: const NotificationsView(),
         ),
+      ),
+      GoRoute(
+        path: '/search-accordion',
+        pageBuilder: (context, state) {
+          final mode = MorphingFlowMode.fromString(
+            state.uri.queryParameters['mode'],
+          );
+          final heroTag = state.uri.queryParameters['heroTag'] ?? 'kith_search_pill_hero';
+          final homeVm = Provider.of<HomeViewModel?>(context, listen: false);
+          final trips = homeVm?.trips ?? const <Trip>[];
+          return _smoothPage(
+            state: state,
+            child: MorphingAccordionSheet(
+              initialMode: mode,
+              heroTag: heroTag,
+              trips: trips,
+              tripBalances: homeVm?.tripBalances ?? const {},
+              onSubmitted: (result) async {
+                final targetTrip = result.selectedTrip ??
+                    (trips.isNotEmpty ? trips.first : null);
+                if (result.mode == MorphingFlowMode.expenses) {
+                  if (targetTrip != null) {
+                    final query = <String, String>{};
+                    if (result.query.isNotEmpty) query['title'] = result.query;
+                    if (result.category != null) {
+                      query['category'] = result.category!.name;
+                    }
+                    if (result.startDate != null) {
+                      query['date'] = result.startDate!.toIso8601String();
+                    }
+                    final qStr = query.isNotEmpty
+                        ? '?${Uri(queryParameters: query).query}'
+                        : '';
+                    context.pushReplacement('/trip/${targetTrip.id}/add-expense$qStr');
+                  } else {
+                    context.pushReplacement('/create-trip');
+                  }
+                  return;
+                }
+                if (targetTrip != null) {
+                  context.pushReplacement('/trip/${targetTrip.id}');
+                  return;
+                }
+                context.pushReplacement('/create-trip');
+              },
+            ),
+            isModal: true,
+          );
+        },
       ),
       GoRoute(
         path: '/qr-scanner',
@@ -340,6 +602,12 @@ class AppRouter {
               final title = state.uri.queryParameters['title'];
               final amountStr = state.uri.queryParameters['amount'];
               final amountInPaise = amountStr != null ? int.tryParse(amountStr) : null;
+              final catStr = state.uri.queryParameters['category'];
+              final initialCategory = catStr != null
+                  ? ExpenseCategory.values.where((c) => c.name == catStr).firstOrNull
+                  : null;
+              final dateStr = state.uri.queryParameters['date'];
+              final initialDate = dateStr != null ? DateTime.tryParse(dateStr) : null;
               return _smoothPage(
                 state: state,
                 child: AddExpenseView(
@@ -349,6 +617,8 @@ class AppRouter {
                   initialMemberId: memberId,
                   initialTitle: title,
                   initialAmountInPaise: amountInPaise,
+                  initialCategory: initialCategory,
+                  initialDate: initialDate,
                 ),
                 isModal: true,
               );
@@ -455,7 +725,14 @@ class AppRouter {
 
       // Direct relative routes (e.g. /trip/trip_123?expenseId=exp_456)
       if (cleanUri.startsWith('/') && !cleanUri.startsWith('//')) {
-        if (cleanUri.startsWith('/person-ledger') || cleanUri.startsWith('/personal/debts') || cleanUri.startsWith('/balances')) {
+        if (cleanUri.startsWith('/person-ledger') ||
+            cleanUri.startsWith('/personal/debts') ||
+            cleanUri.startsWith('/balances') ||
+            (!AppConfig.enableIpoModule &&
+                (cleanUri == '/ipo' ||
+                    cleanUri.startsWith('/ipo/') ||
+                    cleanUri == '/ipos' ||
+                    cleanUri.startsWith('/ipos/')))) {
           return '/home';
         }
         return cleanUri;
@@ -545,6 +822,7 @@ class AppRouter {
       if (firstSegment == 'qr-scanner') return '/qr-scanner';
       if (firstSegment == 'trip-preview') return '/trip-preview$query';
       if (firstSegment == 'home') return '/home';
+      if (firstSegment == 'ipo' || firstSegment == 'ipos') return '/home';
 
       return '/home';
     } catch (e) {

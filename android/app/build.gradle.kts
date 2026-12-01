@@ -43,6 +43,37 @@ android {
         versionName = flutterVersionName
     }
 
+    buildFeatures {
+        resValues = true
+    }
+
+    androidResources {
+        localeFilters += listOf("en", "hi")
+    }
+
+    splits {
+        abi {
+            isEnable = project.findProperty("split-per-abi")?.toString()?.toBoolean() == true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
+    }
+
+    flavorDimensions += "default"
+    productFlavors {
+        create("prod") {
+            dimension = "default"
+            applicationId = "com.nirniq.kith"
+            resValue("string", "app_name", "Kith")
+        }
+        create("beta") {
+            dimension = "default"
+            applicationId = "com.nirniq.kith.beta"
+            resValue("string", "app_name", "Kith Beta")
+        }
+    }
+
     signingConfigs {
         create("release") {
             val storeFilePath = keystoreProperties.getProperty("storeFile")
@@ -83,7 +114,12 @@ android {
 
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += listOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/*.kotlin_module",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+            )
         }
         jniLibs {
             excludes += "/META-INF/**"

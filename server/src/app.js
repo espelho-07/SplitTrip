@@ -7,7 +7,6 @@ const personalRoutes = require('./routes/personal_routes');
 const notificationRoutes = require('./routes/notification_routes');
 const versionRoutes = require('./routes/version_routes');
 const webRoutes = require('./routes/web_routes');
-const ipoRoutes = require('./routes/ipo_routes');
 const { errorHandler } = require('./middleware/error_handler');
 const { authLimiter, mutationLimiter, syncLimiter, readLimiter } = require('./middleware/rate_limiter');
 const { dbManager } = require('./db/db_manager');
@@ -48,8 +47,8 @@ const corsOptions = {
   origin: env.NODE_ENV === 'production'
     ? (process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : false)
     : '*',
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'X-Test-Rate-Limit'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'X-Test-Rate-Limit', 'X-Idempotency-Key'],
 };
 
 app.use(cors(corsOptions));
@@ -119,7 +118,11 @@ app.use('/api/trips', mutationLimiter, tripRoutes);
 app.use('/api/trips/:tripId/expenses', mutationLimiter, expenseRoutes);
 app.use('/api/personal', mutationLimiter, personalRoutes);
 app.use('/api/notifications', readLimiter, notificationRoutes);
-app.use('/api/ipos', readLimiter, ipoRoutes);
+if (process.env.ENABLE_IPO_MODULE === 'true') {
+  const ipoRoutes = require('./routes/ipo_routes');
+  app.use('/api/ipos', readLimiter, ipoRoutes);
+  app.use('/api/ipo', readLimiter, ipoRoutes);
+}
 app.use('/api/app/version', versionRoutes);
 app.use('/api/version', versionRoutes);
 

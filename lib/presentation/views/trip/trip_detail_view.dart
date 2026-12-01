@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../../core/design_system/components/liquid_glass_card.dart';
+import '../../../core/design_system/kith_motion.dart';
+import '../../../core/design_system/kith_responsive.dart';
+import '../../../core/design_system/tokens/glass_tokens.dart';
 import '../../../core/services/permission_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
@@ -16,7 +20,7 @@ import '../../../core/widgets/currency_display.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/kith_components.dart';
 import '../../../core/widgets/member_avatar.dart';
-import '../../../core/widgets/shimmer_skeleton.dart';
+import '../../../core/widgets/offline_mode_notice_dialog.dart';
 import '../../../core/widgets/surface_card.dart';
 import '../../../domain/enums/trip_lifecycle.dart';
 import '../../../domain/models/balance_summary.dart';
@@ -32,8 +36,13 @@ import '../../viewmodels/trip_detail_viewmodel.dart';
 import '../../../data/repositories/trip_repository.dart';
 import '../../../data/repositories/expense_repository.dart';
 import '../../../data/services/local_storage_service.dart';
+import '../../../data/services/ble_discovery_service.dart';
 import '../../../data/services/p2p_sync_service.dart';
 import '../../../data/services/sync_service.dart';
+import '../../../data/sync/ble_gatt_sync_layer.dart';
+import '../../../data/sync/nearby_lan_auto_layer.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/services/connectivity_service.dart';
 import 'dart:async';
 import '../../../core/localization/app_localizations.dart';
 import '../add_expense/add_expense_view.dart';
@@ -43,15 +52,20 @@ import 'trip_members_view.dart';
 import 'widgets/activity_log_sheet.dart';
 import 'widgets/add_journey_moment_sheet.dart';
 import 'widgets/add_journey_stop_sheet.dart';
+import 'widgets/cloud_backup_status_pill.dart';
 import 'widgets/expense_detail_sheet.dart';
+import 'widgets/inline_nearby_sync_card.dart';
 import 'widgets/member_spend_breakdown_sheet.dart';
 import 'widgets/nearby_sync_badge.dart';
 import 'widgets/nearby_trip_friends_radar_sheet.dart';
+import 'widgets/offline_qr_sync_sheet.dart';
 import 'widgets/trip_sync_sheet.dart';
 import 'widgets/settlement_sheet.dart';
 import 'widgets/trip_completion_verification_sheet.dart';
 import 'widgets/trip_reopen_sheet.dart';
 import 'widgets/trip_qr_sheet.dart';
+import '../../../data/sync/cascade_offline_sync_orchestrator.dart';
+import '../../../data/sync/sync_cascade_stage.dart';
 
 class TripDetailView extends StatefulWidget {
   final String tripId;
@@ -79,7 +93,19 @@ class _TripDetailViewState extends State<TripDetailView> {
   String _deepLinkStatus = '';
   String? _activePresentedExpenseId;
   bool _isPresentedSheetOpen = false;
+  int? _lastObservedRealMembersCount;
   StreamSubscription<Map<String, dynamic>>? _notifSubscription;
+
+  static const List<Map<String, String?>> _categories = [
+    {'label': 'All', 'value': null, 'emoji': '✨'},
+    {'label': 'Food', 'value': 'food', 'emoji': '🍕'},
+    {'label': 'Transport', 'value': 'transport', 'emoji': '🚗'},
+    {'label': 'Stay', 'value': 'stay', 'emoji': '🏨'},
+    {'label': 'Fuel', 'value': 'fuel', 'emoji': '⛽'},
+    {'label': 'Activity', 'value': 'activity', 'emoji': '🎟️'},
+    {'label': 'Shopping', 'value': 'shopping', 'emoji': '🛍️'},
+    {'label': 'Other', 'value': 'general', 'emoji': '📦'},
+  ];
 
   @override
   void initState() {
@@ -151,6 +177,27 @@ class _TripDetailViewState extends State<TripDetailView> {
       if (mounted) {
         expenseRepo.getSettlements(widget.tripId);
       }
+
+      // 4. Start participant-aware cascade offline sync pipeline
+      if (mounted) {
+        try {
+          final orchestrator = context.read<CascadeOfflineSyncOrchestrator>();
+          final storage = context.read<LocalStorageService>();
+          ApiClient? apiClient;
+          try {
+            apiClient = context.read<ApiClient>();
+          } catch (_) {}
+          final deviceId = storage.getDeviceId();
+          unawaited(orchestrator.start(
+            tripId: widget.tripId,
+            deviceId: deviceId,
+            userId: effectiveUserId,
+            apiClient: apiClient,
+          ));
+        } catch (_) {
+          // Optional in isolated widget tests without full app MultiProvider.
+        }
+      }
     });
   }
 
@@ -161,7 +208,201 @@ class _TripDetailViewState extends State<TripDetailView> {
     try {
       context.read<TripDetailViewModel>().unsubscribeCurrentTrip();
     } catch (_) {}
+    try {
+      context.read<CascadeOfflineSyncOrchestrator>().stop();
+    } catch (_) {}
     super.dispose();
+  }
+
+  /// Builds the participant-aware sync banner / card:
+  /// - Solo / Virtual-Only trips (`hasOtherRealDevices == false`): shows only
+  ///   [CloudBackupStatusPill] (bypassing P2P/BLE/Hotspot prompts).
+  /// - Multi-device trips (`hasOtherRealDevices == true`): shows Layer 3
+  ///   [InlineNearbySyncCard] only when offline and Layer 1+2 need guidance.
+  Widget _buildParticipantAwareSyncSection(
+    BuildContext context,
+    Trip trip,
+    String? userId,
+    bool isDark,
+  ) {
+    final realCount = trip.realJoinedMembersCount;
+    if (_lastObservedRealMembersCount != realCount) {
+      final hadPrevious = _lastObservedRealMembersCount != null;
+      _lastObservedRealMembersCount = realCount;
+      if (hadPrevious) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          try {
+            unawaited(
+              context.read<CascadeOfflineSyncOrchestrator>().refreshParticipants(
+                    updatedTripJson: trip.toJson(),
+                  ),
+            );
+          } on ProviderNotFoundException {
+            // Optional in isolated widget tests without CascadeOfflineSyncOrchestrator.
+          }
+        });
+      }
+    }
+
+    CascadeOfflineSyncOrchestrator? orchestrator;
+    try {
+      orchestrator = context.watch<CascadeOfflineSyncOrchestrator>();
+    } on ProviderNotFoundException {
+      orchestrator = null;
+    }
+
+    final hasOtherReal = (orchestrator != null && orchestrator.isActive)
+        ? (orchestrator.hasOtherRealDevices || trip.hasOtherRealDevices(userId))
+        : trip.hasOtherRealDevices(userId);
+
+    if (!hasOtherReal) {
+      bool isOnline = true;
+      try {
+        isOnline = context.watch<ConnectivityService>().isOnline;
+      } on ProviderNotFoundException {
+        if (ConnectivityService.hasConfiguredInstance) {
+          isOnline = ConnectivityService.current.isOnline;
+        }
+      }
+      return Column(
+        children: [
+          CloudBackupStatusPill(isOnline: isOnline, isDark: isDark),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+      );
+    }
+
+    if (orchestrator == null) {
+      return const SizedBox.shrink();
+    }
+
+    final activeOrchestrator = orchestrator;
+    return Selector<
+      CascadeOfflineSyncOrchestrator,
+      ({SyncCascadeStage stage, String? fingerprint, String? method})
+    >(
+      selector: (_, o) => (
+        stage: o.stage,
+        fingerprint: o.lastLedgerFingerprint,
+        method: o.lastSyncMethod,
+      ),
+      builder: (context, syncState, _) {
+        try {
+          final syncService = context.read<SyncService>();
+          bool isOffline = false;
+          try {
+            isOffline = context.watch<ConnectivityService>().isOnline == false;
+          } on ProviderNotFoundException {
+            if (ConnectivityService.hasConfiguredInstance) {
+              isOffline = ConnectivityService.current.isOnline == false;
+            }
+          }
+          final showHotspotCard =
+              syncState.stage == SyncCascadeStage.needsLocalNetworkAction &&
+              isOffline &&
+              syncService.pendingCount > 0;
+          final showLedgerBadge =
+              !showHotspotCard &&
+              syncState.fingerprint != null &&
+              (syncState.method != null ||
+                  syncState.stage == SyncCascadeStage.synced);
+
+          if (!showHotspotCard && !showLedgerBadge) {
+            return const SizedBox.shrink();
+          }
+
+          if (showHotspotCard) {
+            return Column(
+              children: [
+                InlineNearbySyncCard(tripId: trip.id),
+                const SizedBox(height: AppSpacing.sm),
+              ],
+            );
+          }
+
+          final accent =
+              isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary;
+          final cardBg =
+              isDark ? AppColors.darkSurfaceCard : AppColors.lightSurfaceCard;
+          final methodPrefix =
+              (syncState.method != null && syncState.method!.isNotEmpty)
+              ? 'Synced via ${syncState.method} • '
+              : '';
+
+          return Column(
+            children: [
+              InkWell(
+                key: const Key('trip_ledger_verification_badge'),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                onTap: () {
+                  HapticHelper.selection();
+                  OfflineQrSyncSheet.show(
+                    context,
+                    tripId: trip.id,
+                    orchestrator: activeOrchestrator,
+                  );
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.xs + 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cardBg,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    border: Border.all(
+                      color: AppColors.emeraldPrimary.withValues(alpha: 0.28),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.verified_rounded, size: 17, color: accent),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: Text(
+                          '${methodPrefix}Code: ${syncState.fingerprint}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.bodySmall(isDark: isDark).copyWith(
+                            color: isDark
+                                ? AppColors.darkTextPrimary
+                                : AppColors.lightTextPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.emeraldPrimary.withValues(
+                            alpha: 0.12,
+                          ),
+                          borderRadius: BorderRadius.circular(AppRadius.sm),
+                        ),
+                        child: Text(
+                          'A = B ✓',
+                          style: AppTypography.badgeText(color: accent).copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+            ],
+          );
+        } on ProviderNotFoundException {
+          return const SizedBox.shrink();
+        }
+      },
+    );
   }
 
   void _showAddFriendDialog() {
@@ -483,7 +724,11 @@ class _TripDetailViewState extends State<TripDetailView> {
               : req;
 
           if (effectiveReq.tripId == widget.tripId) {
-            await PaymentVerificationView.show(context, request: effectiveReq);
+            await PaymentVerificationView.show(
+              context,
+              request: effectiveReq,
+              allowReadOnlyIfResolved: true,
+            );
           } else {
             debugPrint('[TripDetailView] Settlement verification ${widget.settlementId} trip mismatch: expected ${widget.tripId}, found ${effectiveReq.tripId}');
             await PaymentVerificationManager.checkAndPrompt(context);
@@ -525,9 +770,6 @@ class _TripDetailViewState extends State<TripDetailView> {
           if (updated == true && mounted) {
             await tripDetailVm.refresh(currentUserId);
             if (mounted) {
-              try {
-                context.read<HomeViewModel>().loadTrips(currentUserId);
-              } catch (_) {}
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text('Updated "${expense.title}"')),
               );
@@ -537,13 +779,33 @@ class _TripDetailViewState extends State<TripDetailView> {
         onDelete: () async {
           await tripDetailVm.deleteExpense(expense.id, currentUserId);
           if (mounted) {
-            try {
-              context.read<HomeViewModel>().loadTrips(currentUserId);
-            } catch (_) {}
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(content: Text('Deleted "${expense.title}"')),
             );
           }
+        },
+        onRecordPartialPayment: ({
+          required String paidByMemberId,
+          required int amountInPaise,
+          String? note,
+          String paymentMethod = 'direct',
+        }) async {
+          final updated = await tripDetailVm.recordPartialPayment(
+            expenseId: expense.id,
+            paidByMemberId: paidByMemberId,
+            amountInPaise: amountInPaise,
+            note: note,
+            paymentMethod: paymentMethod,
+            currentUserId: currentUserId,
+          );
+          if (mounted &&
+              (tripDetailVm.errorMessage == null ||
+                  tripDetailVm.errorMessage!.isEmpty)) {
+            await OfflineModeNoticeDialog.showOncePerOfflineSessionIfNeeded(
+              context,
+            );
+          }
+          return updated;
         },
       ),
     ).whenComplete(() {
@@ -647,6 +909,47 @@ class _TripDetailViewState extends State<TripDetailView> {
     );
   }
 
+  Future<void> _openDirectQrSyncSheet(
+    BuildContext context,
+    Trip trip,
+    String? userId,
+    TripDetailViewModel tripDetailVm,
+  ) async {
+    CascadeOfflineSyncOrchestrator? orchestrator;
+    CascadeOfflineSyncOrchestrator? ephemeralOrchestrator;
+    try {
+      orchestrator = context.read<CascadeOfflineSyncOrchestrator>();
+    } catch (_) {
+      ephemeralOrchestrator = CascadeOfflineSyncOrchestrator(
+        bleLayer: BleGattSyncLayer(
+          bleService: BleDiscoveryService(),
+          syncService: context.read<SyncService>(),
+          storage: context.read<LocalStorageService>(),
+        ),
+        lanLayer: NearbyLanAutoLayer(
+          p2pService: context.read<P2PSyncService>(),
+          syncService: context.read<SyncService>(),
+          storage: context.read<LocalStorageService>(),
+        ),
+        syncService: context.read<SyncService>(),
+        connectivity: context.read<ConnectivityService>(),
+        storage: context.read<LocalStorageService>(),
+      );
+      orchestrator = ephemeralOrchestrator;
+    }
+
+    orchestrator.triggerQrSync();
+    await OfflineQrSyncSheet.show(
+      context,
+      tripId: trip.id,
+      orchestrator: orchestrator,
+    );
+    ephemeralOrchestrator?.dispose();
+    if (mounted && userId != null) {
+      await tripDetailVm.loadTrip(trip.id, userId);
+    }
+  }
+
   void _showInviteShareDialog(Trip trip) {
     showModalBottomSheet(
       context: context,
@@ -689,11 +992,11 @@ class _TripDetailViewState extends State<TripDetailView> {
                   _buildDeepLinkLoadingBanner(isDark),
                   const SizedBox(height: 16),
                 ],
-                const ShimmerSkeleton(height: 180),
+                const KithSkeletonLoader(height: 180, borderRadius: BorderRadius.all(Radius.circular(24))),
                 const SizedBox(height: 20),
-                const ShimmerSkeleton(height: 80),
+                const KithSkeletonLoader(height: 80, borderRadius: BorderRadius.all(Radius.circular(18))),
                 const SizedBox(height: 16),
-                const ShimmerSkeleton(height: 80),
+                const KithSkeletonLoader(height: 80, borderRadius: BorderRadius.all(Radius.circular(18))),
               ],
             ),
           ),
@@ -783,6 +1086,15 @@ class _TripDetailViewState extends State<TripDetailView> {
         ),
         actions: [
           IconButton(
+            key: const Key('trip_detail_qr_sync_button'),
+            icon: const Icon(Icons.qr_code_scanner_rounded, size: 22),
+            tooltip: 'QR Offline Sync',
+            onPressed: () {
+              HapticHelper.selection();
+              _openDirectQrSyncSheet(context, trip, user?.id, tripDetailVm);
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.qr_code_2_rounded, size: 22),
             tooltip: 'Share Trip & QR',
             onPressed: () => _showInviteShareDialog(trip),
@@ -825,16 +1137,17 @@ class _TripDetailViewState extends State<TripDetailView> {
               }
             },
             itemBuilder: (ctx) => [
-              const PopupMenuItem(
-                value: 'nearby_radar',
-                child: Row(
-                  children: [
-                    Icon(Icons.radar_rounded, size: 18, color: AppColors.emeraldPrimary),
-                    SizedBox(width: 10),
-                    Text('Nearby Trip Friends', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  ],
+              if (trip.hasOtherRealDevices(user?.id))
+                const PopupMenuItem(
+                  value: 'nearby_radar',
+                  child: Row(
+                    children: [
+                      Icon(Icons.radar_rounded, size: 18, color: AppColors.emeraldPrimary),
+                      SizedBox(width: 10),
+                      Text('Nearby Trip Friends', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    ],
+                  ),
                 ),
-              ),
               const PopupMenuItem(
                 value: 'sync_trip',
                 child: Row(
@@ -888,10 +1201,14 @@ class _TripDetailViewState extends State<TripDetailView> {
                 await tripDetailVm.refresh(user.id);
               }
             },
-            child: SingleChildScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
-              child: Column(
+            child: KithResponsiveShell(
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.symmetric(
+                  horizontal: context.kithHorizontalPadding,
+                  vertical: 8.0,
+                ),
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // Hero Trip Financial Overview Card
@@ -908,29 +1225,43 @@ class _TripDetailViewState extends State<TripDetailView> {
 
                   const SizedBox(height: AppSpacing.md),
 
+                  // Participant-aware sync status: CloudBackupStatusPill (solo/virtual)
+                  // or Layer 3 InlineNearbySyncCard (multi-device offline fallback)
+                  _buildParticipantAwareSyncSection(context, trip, user?.id, isDark),
+
                   // Contextual Lifecycle Action Bar
                   _buildLifecycleActionBar(trip, isCreator, isDark, l10n),
 
                   const SizedBox(height: AppSpacing.lg),
 
                   // Top-Level Segmented Navigation [ 🏝️ Overview ] [ 💳 Spending ] [ 🗺️ Journey (if enabled) ]
-                  _buildTopTabSwitcher(trip, isDark, l10n),
+                  KithSafeTextScale(
+                    child: _buildTopTabSwitcher(trip, isDark, l10n),
+                  ),
 
                   const SizedBox(height: AppSpacing.lg),
 
-                  // Active Tab Content
-                  if (_topLevelTab == 0)
-                    _buildOverviewSection(tripDetailVm, trip, balanceSummary, isDark, user?.id ?? '', l10n)
-                  else if (_topLevelTab == 1)
-                    _buildSpendingSection(tripDetailVm, trip, balanceSummary, isDark, user?.id ?? '', l10n)
-                  else if (trip.isJourneyEnabled)
-                    _buildJourneySection(tripDetailVm, trip, isDark, user?.id ?? '')
-                  else
-                    _buildOverviewSection(tripDetailVm, trip, balanceSummary, isDark, user?.id ?? '', l10n),
+                  // Active Tab Content with smooth cross-fade
+                  AnimatedSwitcher(
+                    duration: KithMotionDurations.segmentSwitch,
+                    switchInCurve: kithEaseOut,
+                    switchOutCurve: Curves.easeInCubic,
+                    child: KeyedSubtree(
+                      key: ValueKey<int>(_topLevelTab),
+                      child: _topLevelTab == 0
+                          ? _buildOverviewSection(tripDetailVm, trip, balanceSummary, isDark, user?.id ?? '', l10n)
+                          : _topLevelTab == 1
+                              ? _buildSpendingSection(tripDetailVm, trip, balanceSummary, isDark, user?.id ?? '', l10n)
+                              : trip.isJourneyEnabled
+                                  ? _buildJourneySection(tripDetailVm, trip, isDark, user?.id ?? '')
+                                  : _buildOverviewSection(tripDetailVm, trip, balanceSummary, isDark, user?.id ?? '', l10n),
+                    ),
+                  ),
 
                   const SizedBox(height: 90),
                 ],
               ),
+            ),
             ),
           ),
           if (_isOpeningDeepLink)
@@ -1198,9 +1529,10 @@ class _TripDetailViewState extends State<TripDetailView> {
               const SizedBox(height: 20),
 
               // 4. Action Buttons (Tactile KithButton)
-              Row(
-                children: [
-                  Expanded(
+              KithSafeTextScale(
+                child: Row(
+                  children: [
+                    Expanded(
                     child: KithButton(
                       label: balanceSummary.simplifiedSettlements.isNotEmpty
                           ? '${l10n.tripDetailBtnSettleUp} (${balanceSummary.simplifiedSettlements.length})'
@@ -1222,6 +1554,7 @@ class _TripDetailViewState extends State<TripDetailView> {
                     ),
                   ],
                 ],
+              ),
               ),
             ],
           ),
@@ -1466,15 +1799,16 @@ class _TripDetailViewState extends State<TripDetailView> {
 
       children: [
         // Trip Crew Card (Clean, focused, no duplicate trip name)
-        KithCard(
+        LiquidGlassCard(
           padding: const EdgeInsets.all(18),
-          borderRadius: AppRadius.cardBorder,
+          borderRadius: GlassRadii.lgBorder,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
+              KithSafeTextScale(
+                child: Row(
+                  children: [
+                    Expanded(
                     child: InkWell(
                       onTap: () {
                         HapticHelper.light();
@@ -1515,62 +1849,69 @@ class _TripDetailViewState extends State<TripDetailView> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  if (isCreator) ...[
-                    InkWell(
-                      onTap: () async {
-                        HapticHelper.light();
-                        await context.push('/trip/${trip.id}/members/manage');
-                        if (mounted) {
-                          vm.hydrateLocally(trip.id, currentUserId);
-                          vm.refresh(currentUserId);
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.manage_accounts_rounded, size: 13, color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary),
-                            const SizedBox(width: 3),
-                            Text(
-                              'Manage',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  InkWell(
-                    onTap: _showAddFriendDialog,
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.person_add_alt_1_rounded, size: 13, color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary),
-                          const SizedBox(width: 3),
-                          Text(
-                            '+ Add',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                          if (isCreator) ...[
+                            InkWell(
+                              onTap: () {
+                                HapticHelper.light();
+                                context.push('/trip/${trip.id}/members/manage');
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.manage_accounts_rounded, size: 13, color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      'Manage',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          InkWell(
+                            onTap: _showAddFriendDialog,
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.person_add_alt_1_rounded, size: 13, color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '+ Add',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ],
@@ -1578,6 +1919,7 @@ class _TripDetailViewState extends State<TripDetailView> {
                     ),
                   ),
                 ],
+              ),
               ),
               const SizedBox(height: 8),
               Wrap(
@@ -1608,14 +1950,18 @@ class _TripDetailViewState extends State<TripDetailView> {
                         children: [
                           MemberAvatar(name: m.displayName, size: 16),
                           const SizedBox(width: 6),
-                          Text(
-                            isSelf ? '${m.displayName} ${l10n.tripDetailYouSuffix}' : m.displayName,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: isSelf ? FontWeight.w700 : FontWeight.w500,
-                              color: isVirtual
-                                  ? Colors.amber.shade700
-                                  : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
+                          Flexible(
+                            child: Text(
+                              isSelf ? '${m.displayName} ${l10n.tripDetailYouSuffix}' : m.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isSelf ? FontWeight.w700 : FontWeight.w500,
+                                color: isVirtual
+                                    ? Colors.amber.shade700
+                                    : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
+                              ),
                             ),
                           ),
                           if (isVirtual) ...[
@@ -1649,18 +1995,34 @@ class _TripDetailViewState extends State<TripDetailView> {
         const SizedBox(height: AppSpacing.lg),
 
         // Recent Spending Activity Section
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(l10n.tripDetailRecentSpending, style: AppTypography.titleSmall(isDark: isDark)),
-            TextButton(
-              onPressed: () {
-                HapticHelper.selection();
-                setState(() => _topLevelTab = 1);
-              },
-              child: Text(l10n.tripDetailViewAllSpending),
-            ),
-          ],
+        KithSafeTextScale(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  l10n.tripDetailRecentSpending,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleSmall(isDark: isDark),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: TextButton(
+                  onPressed: () {
+                    HapticHelper.selection();
+                    setState(() => _topLevelTab = 1);
+                  },
+                  child: Text(
+                    l10n.tripDetailViewAllSpending,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
         if (recentExpenses.isEmpty) ...[
           EmptyStateView(
@@ -1819,6 +2181,8 @@ class _TripDetailViewState extends State<TripDetailView> {
               children: [
                 Text(
                   expense.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 14,
@@ -1828,6 +2192,8 @@ class _TripDetailViewState extends State<TripDetailView> {
                 const SizedBox(height: 2),
                 Text(
                   '$payerDisplayName paid · ${DateFormatter.formatRelative(expense.createdAt)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12,
                     color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
@@ -1837,27 +2203,36 @@ class _TripDetailViewState extends State<TripDetailView> {
             ),
           ),
           const SizedBox(width: 10),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                '₹${(expense.amountInPaise / 100).toStringAsFixed(0)}',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
-                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: context.isCompactPhone ? 104 : 140,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '₹${(expense.amountInPaise / 100).toStringAsFixed(0)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '${l10n.tripDetailYourShare}: ₹${(userSharePaise / 100).toStringAsFixed(0)}',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                const SizedBox(height: 2),
+                Text(
+                  '${l10n.tripDetailYourShare}: ₹${(userSharePaise / 100).toStringAsFixed(0)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
@@ -2472,17 +2847,6 @@ class _TripDetailViewState extends State<TripDetailView> {
     }
   }
 
-  List<KithCategoryItem> _getCategoryItems(AppLocalizations l10n) => [
-    KithCategoryItem(id: null, label: _getCategoryLabel(null, l10n), emoji: '✨'),
-    KithCategoryItem(id: 'food', label: _getCategoryLabel('food', l10n), emoji: '🍕'),
-    KithCategoryItem(id: 'transport', label: _getCategoryLabel('transport', l10n), emoji: '🚗'),
-    KithCategoryItem(id: 'stay', label: _getCategoryLabel('stay', l10n), emoji: '🏨'),
-    KithCategoryItem(id: 'fuel', label: _getCategoryLabel('fuel', l10n), emoji: '⛽'),
-    KithCategoryItem(id: 'activity', label: _getCategoryLabel('activity', l10n), emoji: '🎟️'),
-    KithCategoryItem(id: 'shopping', label: _getCategoryLabel('shopping', l10n), emoji: '🛍️'),
-    KithCategoryItem(id: 'general', label: _getCategoryLabel('general', l10n), emoji: '📦'),
-  ];
-
   Widget _buildExpensesTab(TripDetailViewModel vm, Trip trip, bool isDark, String currentUserId, AppLocalizations l10n) {
     if (vm.expenses.isEmpty) {
       return EmptyStateView(
@@ -2493,34 +2857,105 @@ class _TripDetailViewState extends State<TripDetailView> {
     }
 
     final filtered = vm.filteredExpenses;
-    final syncService = Provider.of<SyncService?>(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Airbnb-grade Search Bar Pill
-        KithSearchBar(
-          controller: _searchController,
-          onChanged: vm.setSearchQuery,
-          onClear: () {
-            _searchController.clear();
-            vm.setSearchQuery('');
-          },
-          isInteractive: true,
-          title: l10n.tripDetailSearchExpenses,
-          subtitle: 'Search by title, note, or amount',
+        // Search Input Field
+        Container(
+          height: 42,
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
+            borderRadius: AppRadius.mdBorder,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              Icon(
+                Icons.search_rounded,
+                size: 18,
+                color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _searchController,
+                  onChanged: vm.setSearchQuery,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                  ),
+                  decoration: KithInputDecoration.borderless(
+                    hintText: l10n.tripDetailSearchExpenses,
+                    hintStyle: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                    ),
+                  ),
+                ),
+              ),
+              if (vm.searchQuery.isNotEmpty)
+                GestureDetector(
+                  onTap: () {
+                    _searchController.clear();
+                    vm.setSearchQuery('');
+                  },
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 16,
+                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                  ),
+                ),
+            ],
+          ),
         ),
 
-        const SizedBox(height: AppSpacing.md),
+        const SizedBox(height: AppSpacing.sm),
 
-        // Airbnb-grade Horizontal Category Scroller with Active Underline
-        KithCategoryScroller(
-          categories: _getCategoryItems(l10n),
-          selectedId: vm.selectedCategory,
-          onSelected: (catId) {
-            vm.setSelectedCategory(catId);
-          },
-          padding: EdgeInsets.zero,
+        // Horizontal Category Filter Pills
+        SizedBox(
+          height: 34,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: _categories.length,
+            separatorBuilder: (context, index) => const SizedBox(width: 6),
+            itemBuilder: (context, index) {
+              final cat = _categories[index];
+              final isSelected = vm.selectedCategory == cat['value'];
+              return GestureDetector(
+                onTap: () {
+                  HapticHelper.selection();
+                  vm.setSelectedCategory(cat['value']);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary)
+                        : (isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle),
+                    borderRadius: AppRadius.fullBorder,
+                  ),
+                  alignment: Alignment.center,
+                  child: Row(
+                    children: [
+                      Text(cat['emoji']!, style: const TextStyle(fontSize: 12)),
+                      const SizedBox(width: 4),
+                      Text(
+                        _getCategoryLabel(cat['value'], l10n),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                          color: isSelected
+                              ? (isDark ? Colors.black : Colors.white)
+                              : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
         ),
 
         const SizedBox(height: AppSpacing.md),
@@ -2639,28 +3074,9 @@ class _TripDetailViewState extends State<TripDetailView> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           const SizedBox(height: 2),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '${isPayerCurrentUser ? l10n.tripDetailYou : (payer?.displayName ?? 'Someone')} paid • ${DateFormatter.formatRelative(expense.createdAt)}',
-                                  style: AppTypography.bodySmall(isDark: isDark),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              if (syncService?.isExpensePendingSync(expense.id, tripId: trip.id) ?? false) ...[
-                                const SizedBox(width: 4),
-                                Tooltip(
-                                  message: 'Saved locally • Pending cloud sync',
-                                  child: Icon(
-                                    Icons.cloud_upload_outlined,
-                                    size: 13,
-                                    color: isDark ? AppColors.rauschGradientEnd : AppColors.rauschPrimary,
-                                  ),
-                                ),
-                              ],
-                            ],
+                          Text(
+                            '${isPayerCurrentUser ? l10n.tripDetailYou : (payer?.displayName ?? 'Someone')} paid • ${DateFormatter.formatRelative(expense.createdAt)}',
+                            style: AppTypography.bodySmall(isDark: isDark),
                           ),
                           if (expense.splits.length < trip.members.length) ...[
                             const SizedBox(height: 2),
@@ -2856,11 +3272,6 @@ class _TripDetailViewState extends State<TripDetailView> {
   void _showMemberOptions(BuildContext context, TripMember member, Trip trip) {
     HapticHelper.light();
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final tripDetailVm = context.read<TripDetailViewModel>();
-    final homeVm = context.read<HomeViewModel>();
-    final authVm = context.read<AuthViewModel>();
-    final currentUserId = authVm.currentUser?.id ?? '';
-    final expenses = tripDetailVm.expenses;
 
     showModalBottomSheet(
       context: context,
@@ -2923,20 +3334,14 @@ class _TripDetailViewState extends State<TripDetailView> {
                       color: (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Icon(Icons.pie_chart_outline_rounded, color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary, size: 20),
+                    child: Icon(Icons.chat_bubble_outline_rounded, color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary, size: 20),
                   ),
-                  title: const Text('View Member Spending Breakdown', style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('See all expense shares & balance for ${member.displayName}', style: const TextStyle(fontSize: 12)),
+                  title: const Text('View Person Ledger & Chat', style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text('See all lends, borrows & splits with ${member.displayName}', style: const TextStyle(fontSize: 12)),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   onTap: () {
                     Navigator.pop(ctx);
-                    MemberSpendBreakdownSheet.show(
-                      context,
-                      trip: trip,
-                      member: member,
-                      expenses: expenses,
-                      currentUserId: currentUserId,
-                    );
+                    context.push('/person-ledger?name=${Uri.encodeComponent(member.displayName)}&userId=${member.userId}');
                   },
                 ),
                 const SizedBox(height: 8),
@@ -2952,16 +3357,9 @@ class _TripDetailViewState extends State<TripDetailView> {
                   title: Text('Add Expense with ${member.displayName}', style: TextStyle(fontWeight: FontWeight.w700)),
                   subtitle: const Text('Pre-selects 1-on-1 split on this trip', style: TextStyle(fontSize: 12)),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  onTap: () async {
+                  onTap: () {
                     Navigator.pop(ctx);
-                    final result = await context.push('/trip/${trip.id}/add-expense?memberId=${member.id}&person=${Uri.encodeComponent(member.displayName)}');
-                    if (result == true && mounted) {
-                      tripDetailVm.hydrateLocally(trip.id, currentUserId);
-                      tripDetailVm.refresh(currentUserId);
-                      try {
-                        homeVm.loadTrips(currentUserId);
-                      } catch (_) {}
-                    }
+                    context.push('/trip/${trip.id}/add-expense?memberId=${member.id}&person=${Uri.encodeComponent(member.displayName)}');
                   },
                 ),
               ],
