@@ -94,11 +94,19 @@ android {
     buildTypes {
         release {
             val releaseSigning = signingConfigs.getByName("release")
-            signingConfig = if (releaseSigning.storeFile != null && releaseSigning.storeFile!!.exists()) {
-                releaseSigning
+            val isReleaseTask = gradle.startParameter.taskNames.any {
+                it.contains("Release", ignoreCase = true)
+            }
+            if (releaseSigning.storeFile != null && releaseSigning.storeFile!!.exists()) {
+                signingConfig = releaseSigning
+            } else if (isReleaseTask) {
+                throw GradleException(
+                    "Release signing keystore missing! Provision android/key.properties and your .jks keystore " +
+                        "(or KEYSTORE_PATH/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD env vars) before building a release APK/AAB " +
+                        "so in-place Android updates never break."
+                )
             } else {
-                // Fallback to debug signing when keystore is not provisioned on workstation/CI
-                signingConfigs.getByName("debug")
+                signingConfig = signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
             isShrinkResources = true

@@ -45,6 +45,8 @@ class MigrationResult {
 ///    checksum verification before switching authority.
 /// 5. 30+ day read-only retention of original SharedPreferences data as safety backup.
 class LocalDatabaseService {
+  static const int currentSchemaVersion = 3;
+
   final Database _db;
   final bool isInMemory;
   static LocalDatabaseService? _instance;
@@ -54,6 +56,20 @@ class LocalDatabaseService {
 
   Database get rawDb => _db;
   bool get isDisposed => _isDisposed;
+  int get schemaVersion =>
+      (_db.select('PRAGMA user_version;').first['user_version'] as int?) ?? 0;
+
+  @visibleForTesting
+  void configureAndUpgradeForTesting() => _configureAndCreateTables();
+
+  /// Idempotently adds [column] to [table] only if missing from `PRAGMA table_info`.
+  void _addColumnIfMissing(String table, String column, String columnDef) {
+    final cols = _db.select('PRAGMA table_info($table);');
+    final exists = cols.any((row) => row['name']?.toString() == column);
+    if (!exists) {
+      _db.execute('ALTER TABLE $table ADD COLUMN $column $columnDef;');
+    }
+  }
 
   /// Resets the static cached instance (for test isolation).
   @visibleForTesting
@@ -103,6 +119,11 @@ class LocalDatabaseService {
     _db.execute('PRAGMA foreign_keys = ON;');
     _db.execute('PRAGMA busy_timeout = 5000;');
 
+    // Run zero-data-loss schema creation & idempotent onUpgrade migrations
+    // inside a single ACID transaction (never DROP TABLE on user tables).
+    _db.execute('BEGIN IMMEDIATE;');
+    try {
+
     _db.execute('''
       CREATE TABLE IF NOT EXISTS trips (
         id TEXT PRIMARY KEY,
@@ -148,13 +169,12 @@ class LocalDatabaseService {
         FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
       );
     ''');
-    try {
-      _db.execute(
-          'ALTER TABLE trip_members ADD COLUMN needs_cloud_upload INTEGER NOT NULL DEFAULT 0;');
-    } catch (_) {}
-    try {
-      _db.execute('ALTER TABLE trip_members ADD COLUMN client_mutation_id TEXT;');
-    } catch (_) {}
+    _addColumnIfMissing(
+      'trip_members',
+      'needs_cloud_upload',
+      'INTEGER NOT NULL DEFAULT 0',
+    );
+    _addColumnIfMissing('trip_members', 'client_mutation_id', 'TEXT');
 
     _db.execute('''
       CREATE TABLE IF NOT EXISTS expenses (
@@ -183,32 +203,29 @@ class LocalDatabaseService {
     ''');
 
     // Self-healing migrations for partial & advance expense tracking and offline sync metadata
-    try {
-      _db.execute(
-          'ALTER TABLE expenses ADD COLUMN needs_cloud_upload INTEGER NOT NULL DEFAULT 0;');
-    } catch (_) {}
-    try {
-      _db.execute('ALTER TABLE expenses ADD COLUMN client_mutation_id TEXT;');
-    } catch (_) {}
-    try {
-      _db.execute(
-          'ALTER TABLE expenses ADD COLUMN expense_composite_key TEXT;');
-    } catch (_) {}
-    try {
-      _db.execute(
-          'ALTER TABLE expenses ADD COLUMN is_partial_payment_enabled INTEGER NOT NULL DEFAULT 0;');
-    } catch (_) {}
-    try {
-      _db.execute('ALTER TABLE expenses ADD COLUMN paid_amount_in_paise INTEGER;');
-    } catch (_) {}
-    try {
-      _db.execute(
-          'ALTER TABLE expenses ADD COLUMN remaining_amount_in_paise INTEGER NOT NULL DEFAULT 0;');
-    } catch (_) {}
-    try {
-      _db.execute(
-          "ALTER TABLE expenses ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'paid_full';");
-    } catch (_) {}
+    _addColumnIfMissing(
+      'expenses',
+      'needs_cloud_upload',
+      'INTEGER NOT NULL DEFAULT 0',
+    );
+    _addColumnIfMissing('expenses', 'client_mutation_id', 'TEXT');
+    _addColumnIfMissing('expenses', 'expense_composite_key', 'TEXT');
+    _addColumnIfMissing(
+      'expenses',
+      'is_partial_payment_enabled',
+      'INTEGER NOT NULL DEFAULT 0',
+    );
+    _addColumnIfMissing('expenses', 'paid_amount_in_paise', 'INTEGER');
+    _addColumnIfMissing(
+      'expenses',
+      'remaining_amount_in_paise',
+      'INTEGER NOT NULL DEFAULT 0',
+    );
+    _addColumnIfMissing(
+      'expenses',
+      'payment_status',
+      "TEXT NOT NULL DEFAULT 'paid_full'",
+    );
     try {
       _db.execute('''
         UPDATE expenses
@@ -235,14 +252,12 @@ class LocalDatabaseService {
         raw_json TEXT NOT NULL
       );
     ''');
-    try {
-      _db.execute(
-          'ALTER TABLE expense_partial_payments ADD COLUMN needs_cloud_upload INTEGER NOT NULL DEFAULT 0;');
-    } catch (_) {}
-    try {
-      _db.execute(
-          'ALTER TABLE expense_partial_payments ADD COLUMN client_mutation_id TEXT;');
-    } catch (_) {}
+    _addColumnIfMissing(
+      'expense_partial_payments',
+      'needs_cloud_upload',
+      'INTEGER NOT NULL DEFAULT 0',
+    );
+    _addColumnIfMissing('expense_partial_payments', 'client_mutation_id', 'TEXT');
 
     _db.execute('''
       CREATE TABLE IF NOT EXISTS settlements (
@@ -260,13 +275,12 @@ class LocalDatabaseService {
         raw_json TEXT NOT NULL
       );
     ''');
-    try {
-      _db.execute(
-          'ALTER TABLE settlements ADD COLUMN needs_cloud_upload INTEGER NOT NULL DEFAULT 0;');
-    } catch (_) {}
-    try {
-      _db.execute('ALTER TABLE settlements ADD COLUMN client_mutation_id TEXT;');
-    } catch (_) {}
+    _addColumnIfMissing(
+      'settlements',
+      'needs_cloud_upload',
+      'INTEGER NOT NULL DEFAULT 0',
+    );
+    _addColumnIfMissing('settlements', 'client_mutation_id', 'TEXT');
 
     _db.execute('''
       CREATE TABLE IF NOT EXISTS personal_expenses (
@@ -312,24 +326,12 @@ class LocalDatabaseService {
     ''');
 
     // Self-healing migrations for existing database files
-    try {
-      _db.execute('ALTER TABLE mutation_outbox ADD COLUMN user_id TEXT;');
-    } catch (_) {}
-    try {
-      _db.execute('ALTER TABLE mutation_outbox ADD COLUMN entity_id TEXT;');
-    } catch (_) {}
-    try {
-      _db.execute('ALTER TABLE mutation_outbox ADD COLUMN idempotency_key TEXT;');
-    } catch (_) {}
-    try {
-      _db.execute('ALTER TABLE mutation_outbox ADD COLUMN client_mutation_id TEXT;');
-    } catch (_) {}
-    try {
-      _db.execute('ALTER TABLE mutation_outbox ADD COLUMN updated_at TEXT;');
-    } catch (_) {}
-    try {
-      _db.execute('ALTER TABLE mutation_outbox ADD COLUMN last_attempt_at TEXT;');
-    } catch (_) {}
+    _addColumnIfMissing('mutation_outbox', 'user_id', 'TEXT');
+    _addColumnIfMissing('mutation_outbox', 'entity_id', 'TEXT');
+    _addColumnIfMissing('mutation_outbox', 'idempotency_key', 'TEXT');
+    _addColumnIfMissing('mutation_outbox', 'client_mutation_id', 'TEXT');
+    _addColumnIfMissing('mutation_outbox', 'updated_at', 'TEXT');
+    _addColumnIfMissing('mutation_outbox', 'last_attempt_at', 'TEXT');
 
     // Crash recovery: reset any interrupted IN_FLIGHT outbox rows back to PENDING on startup
     try {
@@ -449,10 +451,18 @@ class LocalDatabaseService {
       'CREATE INDEX IF NOT EXISTS idx_trip_members_client_mut_id ON trip_members(client_mutation_id);',
     );
 
-    if (isInMemory) {
-      _db.execute(
-        "INSERT OR REPLACE INTO migration_metadata (key, value, updated_at) VALUES ('shared_prefs_migrated_v1', 'completed', datetime('now'));",
-      );
+      if (isInMemory) {
+        _db.execute(
+          "INSERT OR REPLACE INTO migration_metadata (key, value, updated_at) VALUES ('shared_prefs_migrated_v1', 'completed', datetime('now'));",
+        );
+      }
+      _db.execute('PRAGMA user_version = $currentSchemaVersion;');
+      _db.execute('COMMIT;');
+    } catch (_) {
+      try {
+        _db.execute('ROLLBACK;');
+      } catch (_) {}
+      rethrow;
     }
   }
 

@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import 'package:kith_app/core/config/app_config.dart';
 import 'package:kith_app/core/config/feature_flags.dart';
@@ -1783,6 +1784,212 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         connectivity.dispose();
         syncService.dispose();
+        db.dispose();
+      },
+    );
+
+    test(
+      '9. Zero-Data-Loss SQLite onUpgrade Migration: Older schema v1 with trips, virtual members, expenses, pending outbox & Kith ID upgrades cleanly with 0 rows lost',
+      () async {
+        // 1. Seed legacy v1 SQLite database missing newer sync/partial columns
+        final rawDb = sqlite.sqlite3.openInMemory();
+        rawDb.execute('PRAGMA user_version = 1;');
+        rawDb.execute('''
+          CREATE TABLE trips (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT,
+            emoji TEXT NOT NULL DEFAULT '✈️',
+            cover_gradient_index INTEGER NOT NULL DEFAULT 0,
+            currency_code TEXT NOT NULL DEFAULT 'INR',
+            creator_id TEXT NOT NULL,
+            lifecycle_state TEXT NOT NULL DEFAULT 'active',
+            invite_code TEXT NOT NULL,
+            p2p_trip_secret TEXT,
+            trip_mode TEXT NOT NULL DEFAULT 'split_only',
+            revision INTEGER NOT NULL DEFAULT 1,
+            completion_mode TEXT,
+            started_at TEXT NOT NULL,
+            completed_at TEXT,
+            completed_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            raw_json TEXT NOT NULL
+          );
+        ''');
+        rawDb.execute('''
+          CREATE TABLE trip_members (
+            id TEXT PRIMARY KEY,
+            trip_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            avatar_url TEXT,
+            role TEXT NOT NULL DEFAULT 'member',
+            upi_id TEXT,
+            is_claimed INTEGER NOT NULL DEFAULT 1,
+            is_virtual INTEGER NOT NULL DEFAULT 0,
+            status TEXT,
+            claim_token TEXT,
+            merged_into_member_id TEXT,
+            joined_at TEXT NOT NULL,
+            raw_json TEXT NOT NULL
+          );
+        ''');
+        rawDb.execute('''
+          CREATE TABLE expenses (
+            id TEXT PRIMARY KEY,
+            trip_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            amount REAL NOT NULL,
+            currency TEXT NOT NULL DEFAULT 'INR',
+            category TEXT NOT NULL DEFAULT 'general',
+            paid_by_member_id TEXT NOT NULL,
+            split_type TEXT NOT NULL DEFAULT 'equal',
+            split_mode TEXT NOT NULL DEFAULT 'default',
+            receipt_url TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            revision INTEGER NOT NULL DEFAULT 1,
+            raw_json TEXT NOT NULL
+          );
+        ''');
+        rawDb.execute('''
+          CREATE TABLE mutation_outbox (
+            id TEXT PRIMARY KEY,
+            trip_id TEXT,
+            type TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'PENDING',
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            raw_json TEXT NOT NULL
+          );
+        ''');
+
+        final nowIso = '2026-12-01T10:00:00.000Z';
+        rawDb.execute(
+          '''
+          INSERT INTO trips (id, name, creator_id, invite_code, started_at, created_at, updated_at, raw_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+          ''',
+          [
+            'trip_v1_mig',
+            'Ladakh Ride',
+            'usr_host',
+            'LADAKH',
+            nowIso,
+            nowIso,
+            nowIso,
+            jsonEncode({
+              'id': 'trip_v1_mig',
+              'name': 'Ladakh Ride',
+              'creatorId': 'usr_host',
+              'inviteCode': 'LADAKH',
+            }),
+          ],
+        );
+        rawDb.execute(
+          '''
+          INSERT INTO trip_members (id, trip_id, user_id, display_name, is_claimed, is_virtual, joined_at, raw_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+          ''',
+          [
+            'mbr_virt_1',
+            'trip_v1_mig',
+            'unclaimed_virt_1',
+            'Virtual Kabir',
+            0,
+            1,
+            nowIso,
+            jsonEncode({
+              'id': 'mbr_virt_1',
+              'tripId': 'trip_v1_mig',
+              'userId': 'unclaimed_virt_1',
+              'displayName': 'Virtual Kabir',
+              'isVirtual': true,
+            }),
+          ],
+        );
+        rawDb.execute(
+          '''
+          INSERT INTO expenses (id, trip_id, title, amount, paid_by_member_id, created_at, updated_at, raw_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+          ''',
+          [
+            'exp_v1_1',
+            'trip_v1_mig',
+            'Leh Fuel',
+            2400.0,
+            'mbr_virt_1',
+            nowIso,
+            nowIso,
+            jsonEncode({
+              'id': 'exp_v1_1',
+              'tripId': 'trip_v1_mig',
+              'title': 'Leh Fuel',
+              'amountInPaise': 240000,
+              'paidById': 'mbr_virt_1',
+              'createdAt': nowIso,
+            }),
+          ],
+        );
+        rawDb.execute(
+          '''
+          INSERT INTO mutation_outbox (id, trip_id, type, status, created_at, raw_json)
+          VALUES (?, ?, ?, ?, ?, ?);
+          ''',
+          [
+            'mut_v1_1',
+            'trip_v1_mig',
+            'addExpense',
+            'PENDING',
+            nowIso,
+            jsonEncode({
+              'id': 'mut_v1_1',
+              'tripId': 'trip_v1_mig',
+              'type': 'addExpense',
+              'status': 'PENDING',
+            }),
+          ],
+        );
+
+        // Preserve Kith ID credentials in local storage across app update
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final db = LocalDatabaseService(rawDb, isInMemory: true);
+        final storage = LocalStorageService(prefs, databaseService: db);
+        await storage.saveUser({
+          'id': 'usr_host',
+          'displayName': 'Aarav',
+          'kithId': 'KITH-9988-ABCD',
+        });
+
+        // 2. Run transactional onUpgrade migration to latest schema version
+        db.configureAndUpgradeForTesting();
+
+        expect(db.schemaVersion, LocalDatabaseService.currentSchemaVersion);
+        expect(rawDb.select('SELECT COUNT(*) AS c FROM trips;').first['c'], 1);
+        expect(
+          rawDb.select('SELECT COUNT(*) AS c FROM trip_members WHERE is_virtual = 1;').first['c'],
+          1,
+        );
+        expect(
+          rawDb.select('SELECT COUNT(*) AS c FROM expenses;').first['c'],
+          1,
+        );
+        expect(
+          rawDb.select('SELECT paid_amount_in_paise, payment_status FROM expenses WHERE id = ?;', ['exp_v1_1']).first['paid_amount_in_paise'],
+          240000,
+        );
+        expect(
+          rawDb.select('SELECT COUNT(*) AS c FROM mutation_outbox WHERE status = ?;', ['PENDING']).first['c'],
+          1,
+        );
+        expect(storage.getSavedUser()?['kithId'], 'KITH-9988-ABCD');
+
+        // Re-running upgrade is 100% idempotent
+        db.configureAndUpgradeForTesting();
+        expect(rawDb.select('SELECT COUNT(*) AS c FROM expenses;').first['c'], 1);
+
         db.dispose();
       },
     );

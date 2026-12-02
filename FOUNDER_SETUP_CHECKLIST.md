@@ -147,3 +147,27 @@ By default, `AppConfig.baseUrl` points to `https://splittrip-4es6.onrender.com/a
 - [ ] *(Upcoming)* **Android Release Signing Keystore:** Configure `android/key.properties` and upload keystore before Play Store `.aab` release.
 - [ ] *(Upcoming)* **Custom Domain & Deep-Link AssetLinks:** Host `.well-known/assetlinks.json` for verified `https://` trip invite links.
 - [ ] *(Upcoming)* **UPI Deep-Link Live Verification:** Test real `upi://pay` handoff on a physical Indian banking device (GPay / PhonePe / Paytm).
+
+---
+
+## 6. Android In-Place Update & Release Signing Workflow (Original Kith App)
+
+To guarantee **100% seamless in-place Android updates** (zero uninstall prompts, zero SQLite/Kith ID data loss):
+
+1. **Immutable Application IDs (`android/app/build.gradle.kts`):**
+   - `prod`: `com.nirniq.kith`
+   - `beta`: `com.nirniq.kith.beta`
+   Never change these IDs once distributed.
+2. **Consistent Release Keystore (`android/key.properties`):**
+   - Release builds require `android/key.properties` + your `.jks` keystore (or `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` env vars). `buildTypes.release` fails fast if missing so a release build can never be signed with an ephemeral debug key.
+3. **Increment `version` in `pubspec.yaml`:**
+   - Bump `version: X.Y.Z+BUILD_NUMBER` (currently `2.0.26+4029`) so `versionCode` is strictly greater than previously installed builds.
+4. **Build & Install Update:**
+   ```powershell
+   # Direct APK update (sideload / ADB)
+   C:\flutter\bin\flutter.bat build apk --release --flavor prod -t lib/main_prod.dart
+   adb install -r build\app\outputs\flutter-apk\app-prod-release.apk
+
+   # Play Store App Bundle (.aab)
+   C:\flutter\bin\flutter.bat build appbundle --release --flavor prod -t lib/main_prod.dart
+   ```
