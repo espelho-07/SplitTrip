@@ -729,6 +729,117 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     KithSuccessToast.show(context, 'Receipt details applied! Choose split & save. ✓');
   }
 
+  Widget _buildFeatureWorkingOnItCard({
+    required bool isDark,
+    required AddExpenseViewModel addVm,
+    required IconData icon,
+    required String featureTitle,
+  }) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF141A21) : Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isDark ? const Color(0xFF222B35) : const Color(0xFFE2E8F0),
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0A0F172A),
+                blurRadius: 16,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  icon,
+                  size: 34,
+                  color: const Color(0xFF0D9488),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(100),
+                ),
+                child: const Text(
+                  'COMING SOON',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                    color: Color(0xFF0D9488),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                '$featureTitle — We are working on it',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.2,
+                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'We\'re upgrading $featureTitle for higher accuracy. In the meantime, please use Manual Entry to add your expenses.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.45,
+                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                ),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    HapticHelper.selection();
+                    addVm.setTab(2);
+                  },
+                  icon: const Icon(Icons.edit_rounded, size: 18),
+                  label: const Text(
+                    'Switch to Manual Entry',
+                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildReceiptScannerTab(
     BuildContext context,
     bool isDark,
@@ -736,6 +847,13 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     Trip trip,
     AppLocalizations l10n,
   ) {
+    return _buildFeatureWorkingOnItCard(
+      isDark: isDark,
+      addVm: addVm,
+      icon: Icons.document_scanner_rounded,
+      featureTitle: 'Receipt Scan',
+    );
+    // ignore: dead_code
     if (_isProcessingReceipt) {
       return Center(
         child: Column(
@@ -1160,6 +1278,13 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     Trip trip,
     AppLocalizations l10n,
   ) {
+    return _buildFeatureWorkingOnItCard(
+      isDark: isDark,
+      addVm: addVm,
+      icon: Icons.mic_rounded,
+      featureTitle: 'Voice AI',
+    );
+    // ignore: dead_code
     if (_isProcessingVoice) {
       return Center(
         child: Column(
