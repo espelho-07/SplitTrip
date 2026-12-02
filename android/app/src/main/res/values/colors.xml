@@ -23,4 +23,13 @@
 
     <!-- Progress Colors -->
     <color name="widget_progress_bg">#E4E4E7</color>
+
+    <!-- Kith v3 Editorial Travel Palette -->
+    <color name="v3_porcelain">#FFFFFC</color>
+    <color name="v3_khaki_beige">#BEB7A4</color>
+    <color name="v3_stormy_teal">#3C6E71</color>
+    <color name="v3_stormy_teal_soft">#E6F0F0</color>
+    <color name="v3_hunter_green">#415D43</color>
+    <color name="v3_hunter_green_soft">#E8EFE9</color>
+    <color name="v3_black">#000000</color>
 </resources>

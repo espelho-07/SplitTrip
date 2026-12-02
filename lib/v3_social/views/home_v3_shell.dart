@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../services/v3_widget_deep_link_handler.dart';
 import '../state/v3_social_controller.dart';
 import '../theme/v3_palette.dart';
 import '../widgets/v3_morphing_bottom_bar.dart';
@@ -22,6 +23,67 @@ class HomeV3Shell extends StatefulWidget {
 
 class _HomeV3ShellState extends State<HomeV3Shell> {
   int _tabIndex = 0;
+  int _footprintFocusTrigger = 0;
+  String? _pendingColdStartDeepLink;
+
+  @override
+  void initState() {
+    super.initState();
+    V3WidgetDeepLinkHandler.attachWarmListener(_handleIncomingDeepLink);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _initColdStartDeepLink());
+  }
+
+  @override
+  void dispose() {
+    V3WidgetDeepLinkHandler.detachWarmListener();
+    super.dispose();
+  }
+
+  Future<void> _initColdStartDeepLink() async {
+    final initial = await V3WidgetDeepLinkHandler.consumeInitialDeepLink();
+    if (!mounted || initial == null || initial.isEmpty) return;
+    _handleIncomingDeepLink(initial);
+  }
+
+  void _handleIncomingDeepLink(String rawUri) {
+    if (!mounted) return;
+    final controller = context.read<V3SocialController>();
+    if (controller.isLoading) {
+      _pendingColdStartDeepLink = rawUri;
+      controller.addListener(_onControllerReadyForDeepLink);
+      return;
+    }
+    _dispatchDeepLink(rawUri);
+  }
+
+  void _onControllerReadyForDeepLink() {
+    if (!mounted) return;
+    final controller = context.read<V3SocialController>();
+    if (!controller.isLoading && _pendingColdStartDeepLink != null) {
+      final uri = _pendingColdStartDeepLink!;
+      _pendingColdStartDeepLink = null;
+      controller.removeListener(_onControllerReadyForDeepLink);
+      _dispatchDeepLink(uri);
+    }
+  }
+
+  void _dispatchDeepLink(String rawUri) {
+    V3WidgetDeepLinkHandler.dispatchUri(
+      context,
+      rawUri,
+      onSelectTripsTab: () {
+        if (mounted) setState(() => _tabIndex = 2);
+      },
+      onSelectProfileFootprint: () {
+        if (mounted) {
+          setState(() {
+            _tabIndex = 3;
+            _footprintFocusTrigger++;
+          });
+        }
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -60,7 +122,7 @@ class _HomeV3ShellState extends State<HomeV3Shell> {
             ),
             const CommunitiesV3View(),
             const TripsHubV3View(),
-            const ProfileV3View(),
+            ProfileV3View(footprintFocusTrigger: _footprintFocusTrigger),
           ],
         ),
       ),

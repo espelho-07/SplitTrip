@@ -8,6 +8,7 @@ import '../../state/v3_social_controller.dart';
 import '../../theme/v3_palette.dart';
 import '../home_v3_shell.dart';
 import '../intro/kith_v3_hero_intro.dart';
+import 'widgets_gallery_v3_view.dart';
 
 /// Full-Screen Editorial Settings Page for Kith v3.
 class SettingsV3View extends StatefulWidget {
@@ -328,7 +329,73 @@ class _SettingsV3ViewState extends State<SettingsV3View> {
           ),
           const SizedBox(height: 16),
 
-          // 4. Currency & Preferences
+          // 4. Home Screen Widgets
+          Material(
+            color: V3Palette.card,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: const BorderSide(color: V3Palette.khakiBeige, width: 1),
+            ),
+            child: InkWell(
+              key: const ValueKey('settings_home_screen_widgets_row'),
+              borderRadius: BorderRadius.circular(20),
+              onTap: () {
+                final controller = context.read<V3SocialController>();
+                Navigator.push(
+                  context,
+                  CupertinoPageRoute<void>(
+                    builder: (_) => ChangeNotifierProvider.value(
+                      value: controller,
+                      child: const WidgetsGalleryV3View(),
+                    ),
+                  ),
+                );
+              },
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.widgets_outlined,
+                      size: 20,
+                      color: V3Palette.stormyTeal,
+                    ),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Home Screen Widgets',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: V3Palette.black,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            '3 travel widgets for trips, moments & passport',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: V3Palette.mutedInk,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: V3Palette.mutedInk,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // 5. Currency & Preferences
           _SettingsSectionCard(
             title: 'Currency & Preferences',
             child: Column(

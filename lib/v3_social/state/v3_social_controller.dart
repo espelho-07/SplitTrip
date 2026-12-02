@@ -20,6 +20,7 @@ import '../engine/on_device_face_clusterer.dart';
 import '../engine/recap_curator_engine.dart';
 import '../engine/smart_gallery_scanner.dart';
 import '../models/v3_models.dart';
+import '../services/v3_widget_sync_service.dart';
 
 /// Isolated Kith v3 State Controller.
 /// Connects read-only to [TripRepository], [MoneyEngine], and [SettlementEngine],
@@ -120,8 +121,18 @@ class V3SocialController extends ChangeNotifier {
     }
   }
 
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+    unawaited(V3WidgetSyncService.syncFromController(this));
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     _connectivitySub?.cancel();
     super.dispose();
   }

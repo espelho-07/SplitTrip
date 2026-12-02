@@ -65,12 +65,13 @@
                 <data android:scheme="https" android:host="kith.app" android:pathPrefix="/join" />
             </intent-filter>
 
-            <!-- Custom Scheme Deep Links for App & Widgets (kith://...) -->
+            <!-- Custom Scheme Deep Links for App & Widgets (kith:// and kithv3://) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="kith" />
+                <data android:scheme="kithv3" />
             </intent-filter>
         </activity>
 

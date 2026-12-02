@@ -16,10 +16,21 @@ object KithWidgetHelper {
 
     private const val PREFS_NAME = "FlutterSharedPreferences"
     private const val KEY_SNAPSHOT = "flutter.kith_widget_snapshot"
+    private const val KEY_V3_SNAPSHOT = "flutter.kith_v3_widget_snapshot"
 
     fun getSnapshot(context: Context): JSONObject? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val jsonStr = prefs.getString(KEY_SNAPSHOT, null) ?: return null
+        return try {
+            JSONObject(jsonStr)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun getV3Snapshot(context: Context): JSONObject? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val jsonStr = prefs.getString(KEY_V3_SNAPSHOT, null) ?: return null
         return try {
             JSONObject(jsonStr)
         } catch (e: Exception) {
@@ -96,62 +107,21 @@ object KithWidgetHelper {
     fun updateSnapshotWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
         try {
             val views = RemoteViews(context.packageName, R.layout.widget_kith_snapshot)
-            val data = getSnapshot(context)
-            val isSignedOut = data?.optBoolean("isSignedOut", false) ?: false
+            val v3 = getV3Snapshot(context)
+            val citiesCount = v3?.optInt("visitedCitiesCount", 4) ?: 4
+            val tripName = v3?.optString("activeTripName", "Goa Trip") ?: "Goa Trip"
+            val lastSpot = v3?.optString("lastPinnedSpot", "Anjuna Cliff") ?: "Anjuna Cliff"
 
-            if (data == null || isSignedOut) {
-                views.setViewVisibility(R.id.layout_snapshot_content, View.GONE)
-                views.setViewVisibility(R.id.layout_snapshot_signed_out, View.VISIBLE)
-                views.setOnClickPendingIntent(
-                    R.id.btn_snapshot_signin,
-                    createDeepLinkPendingIntent(context, "kith://auth", 101)
-                )
-                views.setOnClickPendingIntent(
-                    R.id.widget_snapshot_root,
-                    createDeepLinkPendingIntent(context, "kith://home", 100)
-                )
-            } else {
-                views.setViewVisibility(R.id.layout_snapshot_content, View.VISIBLE)
-                views.setViewVisibility(R.id.layout_snapshot_signed_out, View.GONE)
-
-                val isPrivacy = data.optBoolean("isPrivacyMode", false)
-                val spentPaise = data.optLong("spentPaise", 0L)
-                val budgetPaise = data.optLong("budgetPaise", 0L)
-                val remainingPaise = data.optLong("remainingPaise", 0L)
-                val comparisonText = data.optString("comparisonText", "Spent this month")
-
-                views.setTextViewText(R.id.txt_snapshot_amount, formatCurrency(spentPaise, isPrivacy))
-                views.setTextViewText(R.id.txt_snapshot_subtitle, comparisonText)
-
-                if (budgetPaise > 0) {
-                    val percent = Math.min(100, Math.max(0, ((spentPaise.toDouble() / budgetPaise) * 100).toInt()))
-                    views.setProgressBar(R.id.progress_snapshot_budget, 100, percent, false)
-                    views.setTextViewText(R.id.txt_snapshot_budget_info, "Budget: ${formatCurrency(budgetPaise, isPrivacy)}")
-                    val remainingStr = if (remainingPaise >= 0) {
-                        "${formatCurrency(remainingPaise, isPrivacy)} left"
-                    } else {
-                        "${formatCurrency(Math.abs(remainingPaise), isPrivacy)} over"
-                    }
-                    views.setTextViewText(R.id.txt_snapshot_remaining, remainingStr)
-                    views.setViewVisibility(R.id.progress_snapshot_budget, View.VISIBLE)
-                    views.setViewVisibility(R.id.txt_snapshot_budget_info, View.VISIBLE)
-                    views.setViewVisibility(R.id.txt_snapshot_remaining, View.VISIBLE)
-                } else {
-                    views.setViewVisibility(R.id.progress_snapshot_budget, View.GONE)
-                    views.setTextViewText(R.id.txt_snapshot_budget_info, "No monthly budget set")
-                    views.setTextViewText(R.id.txt_snapshot_remaining, "Set budget")
-                }
-
-                views.setOnClickPendingIntent(
-                    R.id.widget_snapshot_root,
-                    createDeepLinkPendingIntent(context, "kith://home", 102)
-                )
-                views.setOnClickPendingIntent(
-                    R.id.btn_snapshot_quick_add_icon,
-                    createDeepLinkPendingIntent(context, "kith://expense/add", 103)
-                )
-            }
-
+            views.setTextViewText(R.id.txt_snapshot_amount, "$citiesCount Cities Explored")
+            views.setTextViewText(R.id.txt_snapshot_subtitle, "$tripName • Last pinned: $lastSpot")
+            views.setOnClickPendingIntent(
+                R.id.widget_snapshot_root,
+                createDeepLinkPendingIntent(context, "kithv3://profile/footprint", 100)
+            )
+            views.setOnClickPendingIntent(
+                R.id.btn_snapshot_quick_add_icon,
+                createDeepLinkPendingIntent(context, "kithv3://profile/footprint", 101)
+            )
             appWidgetManager.updateAppWidget(appWidgetId, views)
         } catch (e: Exception) {
             e.printStackTrace()
@@ -161,24 +131,17 @@ object KithWidgetHelper {
     fun updateQuickAddWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
         try {
             val views = RemoteViews(context.packageName, R.layout.widget_quick_add)
-
+            val v3 = getV3Snapshot(context)
+            val tripName = v3?.optString("activeTripName", "Goa") ?: "Goa"
+            views.setTextViewText(R.id.txt_quick_add_label, "Drop Moment • $tripName")
             views.setOnClickPendingIntent(
                 R.id.btn_quick_add_main,
-                createDeepLinkPendingIntent(context, "kith://expense/add", 201)
-            )
-            views.setOnClickPendingIntent(
-                R.id.btn_quick_add_voice,
-                createDeepLinkPendingIntent(context, "kith://expense/voice", 202)
-            )
-            views.setOnClickPendingIntent(
-                R.id.btn_quick_add_receipt,
-                createDeepLinkPendingIntent(context, "kith://expense/receipt", 203)
+                createDeepLinkPendingIntent(context, "kithv3://trip/active/add-moment", 201)
             )
             views.setOnClickPendingIntent(
                 R.id.widget_quick_add_root,
-                createDeepLinkPendingIntent(context, "kith://expense/add", 200)
+                createDeepLinkPendingIntent(context, "kithv3://trip/active/add-moment", 200)
             )
-
             appWidgetManager.updateAppWidget(appWidgetId, views)
         } catch (e: Exception) {
             e.printStackTrace()
@@ -308,45 +271,35 @@ object KithWidgetHelper {
     fun updateTripWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
         try {
             val views = RemoteViews(context.packageName, R.layout.widget_trip)
-            val data = getSnapshot(context)
-            val isPrivacy = data?.optBoolean("isPrivacyMode", false) ?: false
-            val activeTripId = data?.optString("activeTripId", "") ?: ""
-            val activeTripTitle = data?.optString("activeTripTitle", "") ?: ""
-            val activeTripEmoji = data?.optString("activeTripEmoji", "✈️") ?: "✈️"
-            val activeTripSpent = data?.optLong("activeTripSpentPaise", 0L) ?: 0L
-            val activeTripBalance = data?.optLong("activeTripUserBalancePaise", 0L) ?: 0L
-            val activeTripMembers = data?.optInt("activeTripMemberCount", 0) ?: 0
+            val v3 = getV3Snapshot(context)
+            val tripName = v3?.optString("activeTripName", "Goa Trip") ?: "Goa Trip"
+            val tripEmoji = v3?.optString("activeTripEmoji", "🏖️") ?: "🏖️"
+            val tripDates = v3?.optString("activeTripDates", "12–15 Dec") ?: "12–15 Dec"
+            val netPaise = v3?.optLong("netBalanceInPaise", 185000L) ?: 185000L
 
-            if (activeTripId.isNotEmpty() && activeTripTitle.isNotEmpty()) {
-                views.setViewVisibility(R.id.layout_trip_content, View.VISIBLE)
-                views.setViewVisibility(R.id.layout_trip_empty, View.GONE)
+            views.setViewVisibility(R.id.layout_trip_content, View.VISIBLE)
+            views.setViewVisibility(R.id.layout_trip_empty, View.GONE)
+            views.setTextViewText(R.id.txt_trip_title, "$tripEmoji $tripName • $tripDates")
 
-                views.setTextViewText(R.id.txt_trip_title, "$activeTripEmoji ${activeTripTitle.uppercase()}")
-                views.setTextViewText(R.id.txt_trip_members, "$activeTripMembers members")
-                views.setTextViewText(R.id.txt_trip_spent, "${formatCurrency(activeTripSpent, isPrivacy)} spent total")
-
-                val balancePrefix = if (activeTripBalance > 0) "+" else ""
-                views.setTextViewText(
-                    R.id.txt_trip_balance_amount,
-                    "$balancePrefix${formatCurrency(activeTripBalance, isPrivacy)}"
-                )
-
-                views.setOnClickPendingIntent(
-                    R.id.widget_trip_root,
-                    createDeepLinkPendingIntent(context, "kith://trip/$activeTripId", 501)
-                )
+            val balanceText = if (netPaise >= 0L) {
+                "You're owed ${formatCurrency(netPaise, false)}"
             } else {
-                views.setViewVisibility(R.id.layout_trip_content, View.GONE)
-                views.setViewVisibility(R.id.layout_trip_empty, View.VISIBLE)
-                views.setOnClickPendingIntent(
-                    R.id.btn_trip_create,
-                    createDeepLinkPendingIntent(context, "kith://create-trip", 502)
-                )
-                views.setOnClickPendingIntent(
-                    R.id.widget_trip_root,
-                    createDeepLinkPendingIntent(context, "kith://trips", 500)
-                )
+                "You owe ${formatCurrency(Math.abs(netPaise), false)}"
             }
+            views.setTextViewText(R.id.txt_trip_balance_amount, balanceText)
+
+            views.setOnClickPendingIntent(
+                R.id.widget_trip_root,
+                createDeepLinkPendingIntent(context, "kithv3://trip/active", 501)
+            )
+            views.setOnClickPendingIntent(
+                R.id.btn_trip_add_expense,
+                createDeepLinkPendingIntent(context, "kithv3://trip/active/add-expense", 503)
+            )
+            views.setOnClickPendingIntent(
+                R.id.btn_trip_add_moment,
+                createDeepLinkPendingIntent(context, "kithv3://trip/active/add-moment", 504)
+            )
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
         } catch (e: Exception) {

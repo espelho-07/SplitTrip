@@ -12,7 +12,14 @@ import '../widgets/smart_gallery_import_widgets.dart';
 import '../widgets/v3_photo_widgets.dart';
 
 class ProfileV3View extends StatefulWidget {
-  const ProfileV3View({super.key});
+  final bool expandFootprintOnOpen;
+  final int footprintFocusTrigger;
+
+  const ProfileV3View({
+    super.key,
+    this.expandFootprintOnOpen = false,
+    this.footprintFocusTrigger = 0,
+  });
 
   @override
   State<ProfileV3View> createState() => _ProfileV3ViewState();
@@ -20,6 +27,47 @@ class ProfileV3View extends StatefulWidget {
 
 class _ProfileV3ViewState extends State<ProfileV3View> {
   bool _showPrivateVault = false;
+  final GlobalKey _footprintKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.expandFootprintOnOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _focusFootprint(openFullScreen: true));
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfileV3View oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.footprintFocusTrigger != oldWidget.footprintFocusTrigger &&
+        widget.footprintFocusTrigger > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _focusFootprint(openFullScreen: true));
+    }
+  }
+
+  void _focusFootprint({bool openFullScreen = false}) {
+    if (!mounted) return;
+    final ctx = _footprintKey.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
+    if (openFullScreen) {
+      final controller = context.read<V3SocialController>();
+      Navigator.push(
+        context,
+        CupertinoPageRoute<void>(
+          builder: (_) => TravelFootprintFullScreenView(
+            pins: controller.footprintPins,
+          ),
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -259,6 +307,7 @@ class _ProfileV3ViewState extends State<ProfileV3View> {
         const SizedBox(height: 16),
 
         TravelFootprintMapCard(
+          key: _footprintKey,
           pins: controller.footprintPins,
           onExpandFullScreen: () {
             Navigator.push(
