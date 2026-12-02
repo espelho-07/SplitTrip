@@ -10,6 +10,21 @@ class ExpenseService {
   }
 
   /**
+   * Reopens a completed/settled trip back to active when a financial mutation occurs.
+   */
+  _reopenIfCompleted(trip, now) {
+    if (
+      trip.lifecycleState === 'completed' ||
+      trip.lifecycleState === 'completed_with_pending_changes' ||
+      trip.lifecycleState === 'settled'
+    ) {
+      db.update('trips', trip.id, { lifecycleState: 'active', updatedAt: now });
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Pure integer Hamilton (largest-remainder) proration guaranteeing exact paise sum equality
    * for partial/advance expense settlement computation.
    */
@@ -296,12 +311,7 @@ class ExpenseService {
     if (!authMember) throw AppError.forbidden('You are not a member of this trip');
 
     // Lifecycle check & late expense handling
-    let isLateReconciled = false;
-    if (trip.lifecycleState === 'completed' || trip.lifecycleState === 'completed_with_pending_changes' || trip.lifecycleState === 'settled') {
-      // Reopen trip to active state to incorporate late added expense and preserve financial integrity
-      db.update('trips', tripId, { lifecycleState: 'active', updatedAt: now });
-      isLateReconciled = true;
-    }
+    const isLateReconciled = this._reopenIfCompleted(trip, now);
 
     // Helper to resolve member across id, userId, mergedIntoMemberId, or display name
     const findMemberInTrip = (idOrUserId) => {
@@ -669,9 +679,7 @@ class ExpenseService {
     }
     if (!authMember) throw AppError.forbidden('Not a member of this trip');
 
-    if (trip.lifecycleState === 'completed' || trip.lifecycleState === 'settled') {
-      db.update('trips', tripId, { lifecycleState: 'active', updatedAt: now });
-    }
+    this._reopenIfCompleted(trip, now);
 
     const existing = db.get('expenses', expenseId);
     // Strict Tombstone Rule: a deleted expense CANNOT be resurrected by stale updates
@@ -1208,9 +1216,7 @@ class ExpenseService {
       throw AppError.badRequest('Paying member is not part of this trip');
     }
 
-    if (trip.lifecycleState === 'completed' || trip.lifecycleState === 'settled') {
-      db.update('trips', tripId, { lifecycleState: 'active', updatedAt: now });
-    }
+    this._reopenIfCompleted(trip, now);
 
     const paymentId = id || `epp_${crypto.randomUUID().replace(/-/g, '').substring(0, 12)}`;
     const payment = {
@@ -1336,9 +1342,7 @@ class ExpenseService {
     }
     if (!authMember) throw AppError.forbidden('Not a member of this trip');
 
-    if (trip.lifecycleState === 'completed' || trip.lifecycleState === 'settled') {
-      db.update('trips', tripId, { lifecycleState: 'active', updatedAt: now });
-    }
+    this._reopenIfCompleted(trip, now);
 
     const expense = db.get('expenses', expenseId);
     if (!expense || expense.tripId !== tripId) {

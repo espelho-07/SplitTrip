@@ -61,12 +61,21 @@ void main() {
     expect(shareSplits.firstWhere((s) => s.memberId == 'm3').amountInPaise, 0);
     expect(shareSplits.fold<int>(0, (s, e) => s + e.amountInPaise), 10000);
 
-    // Percentage splits reconcile last member to exact totalPaise
-    final pctSplits = MoneyEngine.calculatePercentageSplits(
-      totalPaise: 10000,
-      percentages: const {'m1': 50.0, 'm2': 49.99},
+    // Percentage mismatch or >100% throws ArgumentError (prevents negative last-member remainder)
+    expect(
+      () => MoneyEngine.calculatePercentageSplits(
+        totalPaise: 10000,
+        percentages: const {'m1': 50.0, 'm2': 49.99},
+      ),
+      throwsArgumentError,
     );
-    expect(pctSplits.fold<int>(0, (s, e) => s + e.amountInPaise), 10000);
+    expect(
+      () => MoneyEngine.calculatePercentageSplits(
+        totalPaise: 10000,
+        percentages: const {'m1': 80.0, 'm2': 40.0},
+      ),
+      throwsArgumentError,
+    );
   });
 
   test('Workflow 4 & 6: Partial payment Hisab reconciliation & circular debt zero-sum', () {
@@ -307,16 +316,21 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(tester.takeException(), isNull);
 
-    // 5. WaxSealButton + OfflineTravelerDialog at 320dp
+    // 5. WaxSealButton & OfflineTravelerDialog at 320dp
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: Column(
-            children: [
-              WaxSealButton(onStamped: () {}),
-              Expanded(child: OfflineTravelerDialog(onScanQr: () {})),
-            ],
-          ),
+          body: Center(child: WaxSealButton(onStamped: () {})),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OfflineTravelerDialog(onScanQr: () {}),
         ),
       ),
     );

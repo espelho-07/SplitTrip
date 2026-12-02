@@ -178,11 +178,12 @@ describe('Shaitaan Adversarial Chaos & Regression Backend Suite', () => {
       ],
     });
 
-    // Non-creator Alice cannot complete trip
-    const nonCreatorComplete = await api('POST', `/api/trips/${tripId}/complete`, alice.token, {});
-    assert.ok(
-      nonCreatorComplete.status === 403 || nonCreatorComplete.status === 400,
-      `Expected 403 or 400 for non-creator complete, got ${nonCreatorComplete.status}`,
+    // Non-creator Bob cannot complete trip
+    const nonCreatorComplete = await api('POST', `/api/trips/${tripId}/complete`, bob.token, {});
+    assert.strictEqual(
+      nonCreatorComplete.status,
+      403,
+      `Expected 403 for non-creator complete, got ${nonCreatorComplete.status}`,
     );
 
     // Bob deletes account -> converted to virtual in shared trip & Alice becomes creator
@@ -193,17 +194,12 @@ describe('Shaitaan Adversarial Chaos & Regression Backend Suite', () => {
     assert.strictEqual(virtualBob.status, 'VIRTUAL_CONVERTED');
     assert.strictEqual(virtualBob.userId, null);
 
-    // Normal complete without sync returns 400; forced complete succeeds cleanly
+    // Sole remaining online creator (Alice) can complete trip normally
     const normalComplete = await api('POST', `/api/trips/${tripId}/complete`, alice.token, {});
-    assert.strictEqual(normalComplete.status, 400);
+    assert.strictEqual(normalComplete.status, 200);
+    assert.strictEqual(db.get('trips', tripId).lifecycleState, 'completed');
 
-    const completeOk = await api('POST', `/api/trips/${tripId}/complete`, alice.token, {
-      forceComplete: true,
-    });
-    assert.strictEqual(completeOk.status, 200);
-    assert.strictEqual(db.get('trips', tripId).lifecycleState, 'completed_with_pending_changes');
-
-    // Late expense on completed_with_pending_changes reopens trip to active (late reconciliation)
+    // Late expense reopens trip to active (late reconciliation)
     const postCompleteExp = await api('POST', `/api/trips/${tripId}/expenses`, alice.token, {
       title: 'After Close',
       amountInPaise: 50000,
@@ -211,6 +207,28 @@ describe('Shaitaan Adversarial Chaos & Regression Backend Suite', () => {
       splits: [{ memberId: mAlice.id, amountInPaise: 50000 }],
     });
     assert.strictEqual(postCompleteExp.status, 201);
+    assert.strictEqual(db.get('trips', tripId).lifecycleState, 'active');
+
+    // Forced completion -> completed_with_pending_changes, then updating that expense also reopens to active
+    const forceComplete = await api('POST', `/api/trips/${tripId}/complete`, alice.token, {
+      forceComplete: true,
+    });
+    assert.strictEqual(forceComplete.status, 200);
+    assert.strictEqual(db.get('trips', tripId).lifecycleState, 'completed_with_pending_changes');
+
+    const lateExpId = postCompleteExp.body.data.expense?.id || postCompleteExp.body.data.id;
+    const editLateExp = await api(
+      'PUT',
+      `/api/trips/${tripId}/expenses/${lateExpId}`,
+      alice.token,
+      {
+        title: 'After Close Edited',
+        amountInPaise: 50000,
+        paidById: mAlice.id,
+        splits: [{ memberId: mAlice.id, amountInPaise: 50000 }],
+      },
+    );
+    assert.strictEqual(editLateExp.status, 200);
     assert.strictEqual(db.get('trips', tripId).lifecycleState, 'active');
   });
 });

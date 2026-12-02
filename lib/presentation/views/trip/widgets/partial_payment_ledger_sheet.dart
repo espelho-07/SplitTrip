@@ -425,20 +425,30 @@ class _PartialPaymentLedgerSheetState extends State<PartialPaymentLedgerSheet> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  '${(progress * 100).round()}% paid',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: inkMuted,
+                                Flexible(
+                                  child: Text(
+                                    '${(progress * 100).round()}% paid',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: inkMuted,
+                                    ),
                                   ),
                                 ),
-                                Text(
-                                  '${installments.length} installment${installments.length == 1 ? '' : 's'}',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: inkMuted,
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    '${installments.length} installment${installments.length == 1 ? '' : 's'}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.end,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: inkMuted,
+                                    ),
                                   ),
                                 ),
                               ],

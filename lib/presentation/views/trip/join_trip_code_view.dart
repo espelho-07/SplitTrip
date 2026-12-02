@@ -231,15 +231,20 @@ class _JoinTripCodeViewState extends State<JoinTripCodeView>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
-                              'INVITE CODE',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1.0,
-                                color: Color(0xFF64748B),
+                            const Expanded(
+                              child: Text(
+                                'INVITE CODE',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1.0,
+                                  color: Color(0xFF64748B),
+                                ),
                               ),
                             ),
+                            const SizedBox(width: 8),
                             InkWell(
                               key: const ValueKey('paste_invite_code_chip'),
                               onTap: _pasteFromClipboard,

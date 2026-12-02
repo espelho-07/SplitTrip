@@ -1823,9 +1823,12 @@ class TripService {
         );
       }
 
-      // 3. If any non-skipped member is un-synced or offline without consent
+      // 3. If any non-skipped other member is un-synced or offline without consent
       const unsyncedActive = activeParticipants.filter(
-        (p) => !p.isVirtual && (p.syncStatus !== 'synced' || (p.pendingCount || 0) > 0)
+        (p) =>
+          !p.isVirtual &&
+          !(isOwnerOnline !== false && p.userId === currentUserId) &&
+          (p.syncStatus !== 'synced' || (p.pendingCount || 0) > 0)
       );
       if (unsyncedActive.length > 0) {
         throw AppError.badRequest(

@@ -390,15 +390,21 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
                               : AppColors.lightTextMuted,
                         ),
                       ),
-                      Text(
-                        _formatLastSync(lastSync),
-                        key: const ValueKey('cloud_sync_last_synced_text'),
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: isDark
-                              ? AppColors.darkTextPrimary
-                              : AppColors.lightTextPrimary,
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          _formatLastSync(lastSync),
+                          key: const ValueKey('cloud_sync_last_synced_text'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: isDark
+                                ? AppColors.darkTextPrimary
+                                : AppColors.lightTextPrimary,
+                          ),
                         ),
                       ),
                     ],

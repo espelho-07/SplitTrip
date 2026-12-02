@@ -55,6 +55,13 @@ class MoneyEngine {
       return [];
     }
 
+    final totalPct = percentages.values.fold<double>(0.0, (a, b) => a + b);
+    if (percentages.values.any((p) => p < 0) || (totalPct - 100.0).abs() > 0.005) {
+      throw ArgumentError(
+        'Percentages must be non-negative and sum to 100.0 (got $totalPct)',
+      );
+    }
+
     int accumulatedPaise = 0;
     final splits = <ExpenseSplit>[];
     final entries = percentages.entries.toList();
