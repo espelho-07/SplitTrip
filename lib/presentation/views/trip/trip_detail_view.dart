@@ -61,6 +61,7 @@ import 'widgets/nearby_trip_friends_radar_sheet.dart';
 import 'widgets/offline_qr_sync_sheet.dart';
 import 'widgets/partial_payment_ledger_sheet.dart';
 import 'widgets/trip_completion_sheet.dart';
+import 'widgets/trip_refresh_dialogs.dart';
 import 'widgets/trip_sync_sheet.dart';
 import 'widgets/settlement_sheet.dart';
 import 'widgets/trip_reopen_sheet.dart';
@@ -926,8 +927,9 @@ class _TripDetailViewState extends State<TripDetailView> {
     BuildContext context,
     Trip trip,
     String? userId,
-    TripDetailViewModel tripDetailVm,
-  ) async {
+    TripDetailViewModel tripDetailVm, {
+    bool initialScanTab = false,
+  }) async {
     CascadeOfflineSyncOrchestrator? orchestrator;
     CascadeOfflineSyncOrchestrator? ephemeralOrchestrator;
     try {
@@ -956,11 +958,78 @@ class _TripDetailViewState extends State<TripDetailView> {
       context,
       tripId: trip.id,
       orchestrator: orchestrator,
+      initialScanTab: initialScanTab,
     );
     ephemeralOrchestrator?.dispose();
     if (mounted && userId != null) {
       await tripDetailVm.loadTrip(trip.id, userId);
     }
+  }
+
+  Future<void> _handleSmartTripRefresh(
+    Trip trip,
+    String currentUserId,
+    TripDetailViewModel tripDetailVm,
+  ) async {
+    final connectivity = ConnectivityService.maybeOf(context);
+    bool isOnline = connectivity?.isOnline ?? true;
+    if (connectivity != null) {
+      try {
+        isOnline = await connectivity
+            .ensureOnline(forceProbe: true)
+            .timeout(const Duration(milliseconds: 2500), onTimeout: () => false);
+      } catch (_) {
+        isOnline = false;
+      }
+    }
+
+    if (!mounted) return;
+    if (!isOnline) {
+      unawaited(
+        OfflineTravelerDialog.show(
+          context,
+          onScanQr: () => _openDirectQrSyncSheet(
+            context,
+            trip,
+            currentUserId,
+            tripDetailVm,
+            initialScanTab: true,
+          ),
+        ),
+      );
+      return;
+    }
+
+    SyncService? syncService;
+    try {
+      syncService = context.read<SyncService>();
+    } catch (_) {}
+
+    final pending = syncService?.pendingCount ?? 0;
+    await SyncProgressOverlayDialog.show(
+      context,
+      pendingCount: pending,
+      runSync: (onProgress) async {
+        onProgress(0.25, 'Checking cloud connection...');
+        if (syncService != null && pending > 0) {
+          onProgress(
+            0.65,
+            'Syncing $pending pending ${pending == 1 ? 'change' : 'changes'}...',
+          );
+          await syncService.flushOutbox(force: true).timeout(
+                const Duration(seconds: 4),
+                onTimeout: () {},
+              );
+        } else {
+          onProgress(0.65, 'Syncing 0 pending changes...');
+        }
+        onProgress(0.90, 'Merging latest trip updates...');
+        await tripDetailVm.refresh(currentUserId).timeout(
+              const Duration(seconds: 5),
+              onTimeout: () {},
+            );
+      },
+    );
   }
 
   void _showInviteShareDialog(Trip trip) {
@@ -1211,7 +1280,7 @@ class _TripDetailViewState extends State<TripDetailView> {
           RefreshIndicator(
             onRefresh: () async {
               if (user != null) {
-                await tripDetailVm.refresh(user.id);
+                await _handleSmartTripRefresh(trip, user.id, tripDetailVm);
               }
             },
             child: KithResponsiveShell(

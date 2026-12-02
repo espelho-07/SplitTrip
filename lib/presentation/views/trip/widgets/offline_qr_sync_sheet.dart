@@ -45,6 +45,7 @@ class OfflineQrSyncSheet extends StatefulWidget {
   final MutualQrReconciliationService? mutualQrService;
   final MutualQrScannerBuilder? scannerBuilder;
   final Duration syncStageAnimationDuration;
+  final bool initialScanTab;
 
   const OfflineQrSyncSheet({
     super.key,
@@ -53,6 +54,7 @@ class OfflineQrSyncSheet extends StatefulWidget {
     this.mutualQrService,
     this.scannerBuilder,
     this.syncStageAnimationDuration = const Duration(milliseconds: 400),
+    this.initialScanTab = false,
   });
 
   static Future<void> show(
@@ -60,6 +62,7 @@ class OfflineQrSyncSheet extends StatefulWidget {
     required String tripId,
     required CascadeOfflineSyncOrchestrator orchestrator,
     MutualQrReconciliationService? mutualQrService,
+    bool initialScanTab = false,
   }) {
     return showKithModalBottomSheet<void>(
       context: context,
@@ -67,6 +70,7 @@ class OfflineQrSyncSheet extends StatefulWidget {
         tripId: tripId,
         orchestrator: orchestrator,
         mutualQrService: mutualQrService,
+        initialScanTab: initialScanTab,
       ),
     );
   }
@@ -117,6 +121,9 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
   @override
   void initState() {
     super.initState();
+    if (widget.initialScanTab) {
+      _stage = _MutualQrSheetStage.scanPeer;
+    }
     _progressController = AnimationController(
       vsync: this,
       duration: widget.syncStageAnimationDuration,
