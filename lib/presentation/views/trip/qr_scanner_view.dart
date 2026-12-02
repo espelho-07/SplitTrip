@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -11,6 +12,7 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../domain/engine/qr_code_parser.dart';
+import 'join_trip_code_view.dart';
 
 class QrScannerView extends StatefulWidget {
   const QrScannerView({super.key});
@@ -23,7 +25,6 @@ class _QrScannerViewState extends State<QrScannerView>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late MobileScannerController _scannerController;
   late AnimationController _sweepAnimController;
-  final TextEditingController _manualInputController = TextEditingController();
 
   Key _scannerWidgetKey = UniqueKey();
   bool _isTorchOn = false;
@@ -66,9 +67,20 @@ class _QrScannerViewState extends State<QrScannerView>
   Future<void> _initCameraPermission({bool requestIfDenied = true}) async {
     if (!mounted) return;
 
-    PermissionStatus status = await Permission.camera.status;
-    if (!status.isGranted && requestIfDenied) {
-      status = await Permission.camera.request();
+    PermissionStatus status = PermissionStatus.denied;
+    try {
+      status = await Permission.camera.status.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => PermissionStatus.denied,
+      );
+      if (!status.isGranted && requestIfDenied) {
+        status = await Permission.camera.request().timeout(
+          const Duration(seconds: 10),
+          onTimeout: () => PermissionStatus.denied,
+        );
+      }
+    } catch (_) {
+      status = PermissionStatus.denied;
     }
 
     if (!mounted) return;
@@ -110,7 +122,6 @@ class _QrScannerViewState extends State<QrScannerView>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _sweepAnimController.dispose();
-    _manualInputController.dispose();
     _scannerController.dispose();
     super.dispose();
   }
@@ -196,43 +207,13 @@ class _QrScannerViewState extends State<QrScannerView>
     );
   }
 
-  void _showManualEntryDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Enter Trip Code'),
-        content: TextField(
-          controller: _manualInputController,
-          textCapitalization: TextCapitalization.characters,
-          maxLength: 6,
-          decoration: const InputDecoration(
-            hintText: 'e.g. MNL123',
-            counterText: '',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final code = _manualInputController.text.trim();
-              Navigator.of(ctx).pop();
-              if (code.isNotEmpty) {
-                final cleanCode = QrCodeParser.extractInviteCode(code);
-                if (cleanCode != null) {
-                  _handleCodeExtracted(cleanCode);
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Invalid 6-character trip code')),
-                  );
-                }
-              }
-            },
-            child: const Text('Join'),
-          ),
-        ],
+  void _openManualCodeEntry() {
+    try {
+      _scannerController.stop();
+    } catch (_) {}
+    Navigator.of(context).pushReplacement(
+      CupertinoPageRoute<void>(
+        builder: (_) => const JoinTripCodeView(),
       ),
     );
   }
@@ -334,7 +315,7 @@ class _QrScannerViewState extends State<QrScannerView>
                                 AppButton(
                                   text: 'Enter Code',
                                   variant: AppButtonVariant.secondary,
-                                  onPressed: _showManualEntryDialog,
+                                  onPressed: _openManualCodeEntry,
                                 ),
                               ],
                             ),
@@ -382,9 +363,10 @@ class _QrScannerViewState extends State<QrScannerView>
                       ),
                       const SizedBox(height: 12),
                       AppButton(
+                        key: const ValueKey('enter_code_manually_btn'),
                         text: 'Enter Code Manually',
                         variant: AppButtonVariant.secondary,
-                        onPressed: _showManualEntryDialog,
+                        onPressed: _openManualCodeEntry,
                       ),
                     ],
                   ),
@@ -489,11 +471,12 @@ class _QrScannerViewState extends State<QrScannerView>
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
                     child: AppButton(
+                      key: const ValueKey('enter_code_instead_btn'),
                       text: 'Enter Code Instead',
                       icon: Icons.keyboard_rounded,
                       variant: AppButtonVariant.secondary,
                       isFullWidth: true,
-                      onPressed: _showManualEntryDialog,
+                      onPressed: _openManualCodeEntry,
                     ),
                   ),
                 ],
