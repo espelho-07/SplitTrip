@@ -298,17 +298,78 @@ class MutualQrReconciliationService {
         );
 
     // 4. Apply incoming mutations via SyncService (ExpenseMerge + composite deduplication).
+    //    Sort causally so trip/member/addExpense precede partial payments, updates, and merges.
     onProgress?.call(0.60, 'Merging & deduplicating trip expenses...');
     if (stageDelay > Duration.zero) {
       await Future<void>.delayed(stageDelay);
     }
+    int causalTier(MutationType type) {
+      switch (type) {
+        case MutationType.createTrip:
+        case MutationType.joinTrip:
+        case MutationType.addMember:
+        case MutationType.renameMember:
+        case MutationType.updateTripLifecycle:
+          return 0;
+        case MutationType.addExpense:
+          return 1;
+        case MutationType.updateExpense:
+        case MutationType.recordExpensePartialPayment:
+        case MutationType.recordTripSettlement:
+        case MutationType.confirmTripSettlement:
+          return 2;
+        case MutationType.deleteExpense:
+        case MutationType.mergeVirtualMember:
+        case MutationType.removeMember:
+          return 3;
+        default:
+          return 2;
+      }
+    }
+
+    final orderedMutations = List<SyncMutation>.from(verifiedMutations)
+      ..sort((a, b) {
+        final tierCmp = causalTier(a.type).compareTo(causalTier(b.type));
+        if (tierCmp != 0) return tierCmp;
+        return a.createdAt.compareTo(b.createdAt);
+      });
     int appliedCount = 0;
-    for (final mutation in verifiedMutations) {
+    for (final mutation in orderedMutations) {
       final applied = await syncService.applyRemoteP2PMutation(
         mutation,
         storage,
       );
       if (applied) appliedCount++;
+    }
+
+    // 4b. Re-apply any merged-member tombstones on this trip so out-of-order
+    //     expense/settlement mutations referencing a merged virtual member ID
+    //     (e.g. updateExpense arriving after mergeVirtualMember) are deterministically
+    //     remapped to the canonical member across all devices.
+    final savedTripJson = storage.getSavedTrips().firstWhere(
+      (t) => t['id'] == packetTripId,
+      orElse: () => const <String, dynamic>{},
+    );
+    if (savedTripJson.isNotEmpty) {
+      final rawMembers = savedTripJson['members'] as List<dynamic>? ?? const [];
+      for (final rawMember in rawMembers) {
+        if (rawMember is! Map) continue;
+        final sourceId = rawMember['id']?.toString() ?? '';
+        final canonicalId = (rawMember['mergedIntoMemberId'] ??
+                rawMember['merged_into_member_id'] ??
+                '')
+            .toString();
+        final isMerged = rawMember['isMerged'] == true ||
+            rawMember['status']?.toString() == 'merged' ||
+            canonicalId.isNotEmpty;
+        if (isMerged && sourceId.isNotEmpty && canonicalId.isNotEmpty) {
+          await storage.mergeTripMemberAtomic(
+            tripId: packetTripId,
+            sourceMemberId: sourceId,
+            canonicalMemberId: canonicalId,
+          );
+        }
+      }
     }
 
     // 5. Recompute canonical ledger snapshot & LEDGER-XXXXXX fingerprint on THIS device.

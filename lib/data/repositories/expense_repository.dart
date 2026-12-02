@@ -263,7 +263,7 @@ class ExpenseRepository {
     rawCache.add(canonicalExpense);
     final currentExpenses = DeterministicLedgerReconciler.sortExpenses(rawCache);
 
-    final queue = syncService.getPendingMutations();
+    final queue = syncService.getAllMutations();
     final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
         storage.getSavedUser()?['accountId'] as String?;
     final compositeKey =
@@ -340,7 +340,7 @@ class ExpenseRepository {
     }
     final currentExpenses = DeterministicLedgerReconciler.sortExpenses(rawCache);
 
-    final queue = syncService.getPendingMutations();
+    final queue = syncService.getAllMutations();
     final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
         storage.getSavedUser()?['accountId'] as String?;
     final mutationUuid = const Uuid().v4();
@@ -418,7 +418,7 @@ class ExpenseRepository {
     }
 
     final now = DateTime.now();
-    final queue = syncService.getPendingMutations();
+    final queue = syncService.getAllMutations();
     final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
         storage.getSavedUser()?['accountId'] as String?;
     final mutationUuid = const Uuid().v4();
@@ -581,7 +581,7 @@ class ExpenseRepository {
     currentExpenses[idx] = updatedExpense;
     final sortedExpenses = DeterministicLedgerReconciler.sortExpenses(currentExpenses);
 
-    final queue = syncService.getPendingMutations();
+    final queue = syncService.getAllMutations();
     final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
         storage.getSavedUser()?['accountId'] as String?;
     final mutation = SyncMutation(
@@ -791,7 +791,7 @@ class ExpenseRepository {
       saved,
     );
 
-    final queue = syncService.getPendingMutations();
+    final queue = syncService.getAllMutations();
     final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
         storage.getSavedUser()?['accountId'] as String?;
     final mutation = SyncMutation(

@@ -80,7 +80,6 @@ class ExpenseMergeEngine {
     }
 
     final isLocalNewer = local.updatedAt.isAfter(remote.updatedAt);
-    bool hasCombinedEdits = false;
 
     // 2. Field: Title
     String title;
@@ -91,7 +90,6 @@ class ExpenseMergeEngine {
         title = local.title;
       } else if (remoteChanged && !localChanged) {
         title = remote.title;
-        hasCombinedEdits = true;
       } else if (localChanged && remoteChanged) {
         if (local.title == remote.title) {
           title = local.title;
@@ -126,7 +124,6 @@ class ExpenseMergeEngine {
         category = local.category;
       } else if (remoteChanged && !localChanged) {
         category = remote.category;
-        hasCombinedEdits = true;
       } else if (localChanged && remoteChanged) {
         if (local.category == remote.category) {
           category = local.category;
@@ -142,7 +139,6 @@ class ExpenseMergeEngine {
       } else if (local.category == ExpenseCategory.general &&
           remote.category != ExpenseCategory.general) {
         category = remote.category;
-        hasCombinedEdits = true;
       } else if (remote.category == ExpenseCategory.general &&
           local.category != ExpenseCategory.general) {
         category = local.category;
@@ -160,7 +156,6 @@ class ExpenseMergeEngine {
         location = local.location;
       } else if (remoteChanged && !localChanged) {
         location = remote.location;
-        hasCombinedEdits = true;
       } else if (localChanged && remoteChanged) {
         location = isLocalNewer ? local.location : remote.location;
       } else {
@@ -172,8 +167,7 @@ class ExpenseMergeEngine {
       } else if (local.location == null || local.location!.isEmpty) {
         location = remote.location;
         if (remote.location != null && remote.location!.isNotEmpty) {
-          hasCombinedEdits = true;
-        }
+          }
       } else if (remote.location == null || remote.location!.isEmpty) {
         location = local.location;
       } else {
@@ -190,7 +184,6 @@ class ExpenseMergeEngine {
         receiptUrl = local.receiptUrl;
       } else if (remoteChanged && !localChanged) {
         receiptUrl = remote.receiptUrl;
-        hasCombinedEdits = true;
       } else if (localChanged && remoteChanged) {
         receiptUrl = isLocalNewer ? local.receiptUrl : remote.receiptUrl;
       } else {
@@ -202,8 +195,7 @@ class ExpenseMergeEngine {
       } else if (local.receiptUrl == null || local.receiptUrl!.isEmpty) {
         receiptUrl = remote.receiptUrl;
         if (remote.receiptUrl != null && remote.receiptUrl!.isNotEmpty) {
-          hasCombinedEdits = true;
-        }
+          }
       } else if (remote.receiptUrl == null || remote.receiptUrl!.isEmpty) {
         receiptUrl = local.receiptUrl;
       } else {
@@ -220,7 +212,6 @@ class ExpenseMergeEngine {
         voiceTranscript = local.voiceTranscript;
       } else if (remoteChanged && !localChanged) {
         voiceTranscript = remote.voiceTranscript;
-        hasCombinedEdits = true;
       } else {
         voiceTranscript = isLocalNewer
             ? local.voiceTranscript
@@ -232,7 +223,6 @@ class ExpenseMergeEngine {
       } else if (local.voiceTranscript == null ||
           local.voiceTranscript!.isEmpty) {
         voiceTranscript = remote.voiceTranscript;
-        if (remote.voiceTranscript != null) hasCombinedEdits = true;
       } else if (remote.voiceTranscript == null ||
           remote.voiceTranscript!.isEmpty) {
         voiceTranscript = local.voiceTranscript;
@@ -267,7 +257,6 @@ class ExpenseMergeEngine {
         paidByMap = remote.paidByMap;
         splitType = remote.splitType;
         splits = remote.splits;
-        hasCombinedEdits = true;
       } else if (localFinChanged && remoteFinChanged) {
         // Both sides concurrently edited financial math: resolve by newer timestamp
         final finWinner = isLocalNewer ? local : remote;
@@ -368,23 +357,15 @@ class ExpenseMergeEngine {
       mergedPaidPaise = ledgerSum.clamp(0, amountInPaise);
       if (mergedPartialList.length != remote.partialPayments.length ||
           mergedPartialList.length != local.partialPayments.length) {
-        hasCombinedEdits = true;
       }
     } else {
       mergedPaidPaise = finWinnerOverride.paidAmountInPaise
           .clamp(0, amountInPaise);
     }
 
-    // 9. Timestamps
-    final DateTime effectiveUpdatedAt;
+    // 9. Timestamps (commutative & associative: never synthesize +1ms drift on one device)
     final latestUpdate = isLocalNewer ? local.updatedAt : remote.updatedAt;
-    if (hasCombinedEdits) {
-      // Advance by 1 millisecond so the synthesized 3-way merge outcome
-      // is authoritative and newer than both source edits.
-      effectiveUpdatedAt = latestUpdate.add(const Duration(milliseconds: 1));
-    } else {
-      effectiveUpdatedAt = latestUpdate;
-    }
+    final DateTime effectiveUpdatedAt = latestUpdate;
 
     final effectiveCreatedAt = local.createdAt.isBefore(remote.createdAt)
         ? local.createdAt

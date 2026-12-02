@@ -1297,7 +1297,7 @@ class SyncService {
       }
 
       final payload = mutation.payload;
-      final tripId = mutation.tripId;
+      final tripId = mutation.tripId ?? payload['tripId']?.toString();
 
       // 2. Apply Domain State Locally
       switch (mutation.type) {
@@ -1377,6 +1377,39 @@ class SyncService {
                   final existingPayments = List<Map<String, dynamic>>.from(
                     (expenses[idx]['partialPayments'] as List?)?.map((e) => Map<String, dynamic>.from(e as Map)) ?? [],
                   );
+                  // Seed implicit initial advance payment entry if partial tracking existed without ledger rows
+                  if (existingPayments.isEmpty && existing.paidAmountInPaise > 0) {
+                    final createdIso = existing.createdAt.toUtc().toIso8601String();
+                    if (existing.paidByMap != null && existing.paidByMap!.isNotEmpty) {
+                      existing.paidByMap!.forEach((mId, amt) {
+                        if (amt > 0) {
+                          existingPayments.add({
+                            'id': 'epp_init_${existing.id}_$mId',
+                            'expenseId': expId,
+                            'tripId': tripId,
+                            'paidByMemberId': mId,
+                            'amountInPaise': amt,
+                            'note': 'Advance payment',
+                            'paymentMethod': 'direct',
+                            'paidAt': createdIso,
+                            'createdAt': createdIso,
+                          });
+                        }
+                      });
+                    } else {
+                      existingPayments.add({
+                        'id': 'epp_init_${existing.id}',
+                        'expenseId': expId,
+                        'tripId': tripId,
+                        'paidByMemberId': existing.paidById,
+                        'amountInPaise': existing.paidAmountInPaise,
+                        'note': 'Advance payment',
+                        'paymentMethod': 'direct',
+                        'paidAt': createdIso,
+                        'createdAt': createdIso,
+                      });
+                    }
+                  }
                   final cleanPaymentPayload = Map<String, dynamic>.from(payload)..remove('expenseUpdated');
                   existingPayments.add(cleanPaymentPayload);
                   final nextPaid = existing.paidAmountInPaise + paymentAmt;
@@ -1414,6 +1447,16 @@ class SyncService {
                     DeterministicLedgerReconciler.sortExpenseMaps(expenses),
                   );
                 }
+              } else if (payload['expenseUpdated'] is Map) {
+                expenses.add(
+                  Map<String, dynamic>.from(payload['expenseUpdated'] as Map),
+                );
+                await storage.saveExpenses(
+                  tripId,
+                  DeterministicLedgerReconciler.sortExpenseMaps(expenses),
+                );
+              } else {
+                return false;
               }
             }
           }

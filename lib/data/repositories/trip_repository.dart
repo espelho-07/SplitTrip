@@ -1289,7 +1289,7 @@ class TripRepository {
       'clientMutationId': clientMutationId,
       'client_mutation_id': clientMutationId,
     };
-    final queue = syncService.getPendingMutations();
+    final queue = syncService.getAllMutations();
     final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
         storage.getSavedUser()?['accountId'] as String?;
     final mutation = SyncMutation(
@@ -1413,7 +1413,7 @@ class TripRepository {
       'clientMutationId': clientMutationId,
       'client_mutation_id': clientMutationId,
     };
-    final queue = syncService.getPendingMutations();
+    final queue = syncService.getAllMutations();
     final effectiveUserId = storage.getSavedUser()?['id'] as String? ??
         storage.getSavedUser()?['accountId'] as String?;
     final mutation = SyncMutation(

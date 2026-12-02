@@ -109,6 +109,7 @@ class _AddExpenseViewState extends State<AddExpenseView> {
   }
 
   Future<void> _initViewModel() async {
+    if (!mounted) return;
     final tripDetailVm = context.read<TripDetailViewModel>();
     final authVm = context.read<AuthViewModel>();
     final homeVm = context.read<HomeViewModel>();
