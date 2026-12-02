@@ -13,6 +13,8 @@ import '../../../../core/utils/haptic_feedback_helper.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/member_avatar.dart';
 import '../../../../core/widgets/surface_card.dart';
+import '../../../../core/widgets/wax_seal_button.dart';
+import '../../profile/account_deleted_farewell_view.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../data/services/local_storage_service.dart';
 import '../../../../data/services/sync_service.dart';
@@ -135,16 +137,20 @@ class ProfileSheet extends StatelessWidget {
       builder: (dCtx) => AlertDialog(
         shape: const RoundedRectangleBorder(borderRadius: AppRadius.lgBorder),
         title: Text(l10n.profileDeleteDialogTitle),
-        content: Text(l10n.profileDeleteDialogDesc),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(l10n.profileDeleteDialogDesc),
+            const SizedBox(height: 18),
+            WaxSealButton(
+              onStamped: () => Navigator.pop(dCtx, true),
+            ),
+          ],
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dCtx, false),
             child: Text(l10n.actionCancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.negativeRedDark),
-            onPressed: () => Navigator.pop(dCtx, true),
-            child: Text(l10n.profileDeleteConfirmBtn),
           ),
         ],
       ),
@@ -202,11 +208,12 @@ class ProfileSheet extends StatelessWidget {
       }
 
       if (deleted) {
-        AppRouter.router.go('/onboarding');
-        final rootCtx = AppRouter.navigatorKey.currentContext;
-        if (rootCtx != null && rootCtx.mounted) {
-          KithSuccessToast.show(rootCtx, l10n.profileDeleteSuccess);
-        }
+        rootNav.pushAndRemoveUntil(
+          MaterialPageRoute<void>(
+            builder: (_) => const AccountDeletedFarewellView(),
+          ),
+          (_) => false,
+        );
       } else {
         final rootCtx = AppRouter.navigatorKey.currentContext;
         if (rootCtx != null && rootCtx.mounted) {

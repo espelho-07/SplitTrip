@@ -1,11 +1,14 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kith_app/core/network/api_client.dart';
 import 'package:kith_app/core/network/api_exceptions.dart';
 import 'package:kith_app/core/services/connectivity_service.dart';
+import 'package:kith_app/core/widgets/wax_seal_button.dart';
 import 'package:kith_app/data/repositories/user_repository.dart';
 import 'package:kith_app/data/services/auth_service.dart';
 import 'package:kith_app/data/services/local_storage_service.dart';
 import 'package:kith_app/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:kith_app/presentation/views/profile/account_deleted_farewell_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _TrackingApiClient extends ApiClient {
@@ -156,5 +159,68 @@ void main() {
     expect(storage.getSavedUser(), isNull);
 
     connectivity.dispose();
+  });
+
+  testWidgets(
+      'WaxSealButton animates squash + ripple and fires onStamped once without double-firing',
+      (tester) async {
+    int stampCount = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: WaxSealButton(
+              onStamped: () => stampCount++,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('wax_seal_button')), findsOneWidget);
+    expect(find.text('Stamp to Delete Account'), findsOneWidget);
+
+    // Rapid double tap while stamping should still fire onStamped only once
+    await tester.tap(find.byKey(const ValueKey('wax_seal_button')));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byKey(const ValueKey('wax_seal_button')));
+    await tester.pumpAndSettle();
+
+    expect(stampCount, 1);
+  });
+
+  testWidgets(
+      'AccountDeletedFarewellView renders animated cartoon painter, heartfelt copy, and Continue CTA',
+      (tester) async {
+    bool continued = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AccountDeletedFarewellView(
+          onContinue: () => continued = true,
+        ),
+      ),
+    );
+
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(
+      find.byKey(const ValueKey('account_deleted_farewell_view')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('farewell_cartoon_painter')),
+      findsOneWidget,
+    );
+    expect(find.text('We had a great time together'), findsOneWidget);
+    expect(
+      find.textContaining('From spontaneous plans to late-night splits'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('farewell_continue_btn')));
+    await tester.pump();
+    expect(continued, isTrue);
   });
 }

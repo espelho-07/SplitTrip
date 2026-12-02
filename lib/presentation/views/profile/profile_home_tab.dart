@@ -12,6 +12,7 @@ import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/haptic_feedback_helper.dart';
 import '../../../../core/widgets/beta_badge.dart';
 import '../../../../core/widgets/member_avatar.dart';
+import '../../../../core/widgets/wax_seal_button.dart';
 import '../../../../data/services/local_storage_service.dart';
 import '../../../../data/services/sync_service.dart';
 import '../../router/app_router.dart';
@@ -25,6 +26,7 @@ import '../language/language_select_sheet.dart';
 import '../onboarding/interactive_tutorial_sheet.dart';
 import '../onboarding/widgets/recovery_key_sheet.dart';
 import '../settings/widgets/beta_feedback_sheet.dart';
+import 'account_deleted_farewell_view.dart';
 
 class ProfileHomeTab extends StatefulWidget {
   const ProfileHomeTab({super.key});
@@ -241,16 +243,20 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
       builder: (dCtx) => AlertDialog(
         shape: const RoundedRectangleBorder(borderRadius: AppRadius.lgBorder),
         title: Text(l10n.profileDeleteDialogTitle),
-        content: Text(l10n.profileDeleteDialogDesc),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(l10n.profileDeleteDialogDesc),
+            const SizedBox(height: 18),
+            WaxSealButton(
+              onStamped: () => Navigator.pop(dCtx, true),
+            ),
+          ],
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dCtx, false),
             child: Text(l10n.actionCancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.negativeRedDark),
-            onPressed: () => Navigator.pop(dCtx, true),
-            child: Text(l10n.profileDeleteConfirmBtn),
           ),
         ],
       ),
@@ -304,11 +310,12 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
       }
 
       if (deleted) {
-        AppRouter.router.go('/onboarding');
-        final rootCtx = AppRouter.navigatorKey.currentContext;
-        if (rootCtx != null && rootCtx.mounted) {
-          KithSuccessToast.show(rootCtx, l10n.profileDeleteSuccess);
-        }
+        rootNav.pushAndRemoveUntil(
+          MaterialPageRoute<void>(
+            builder: (_) => const AccountDeletedFarewellView(),
+          ),
+          (_) => false,
+        );
       } else if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
