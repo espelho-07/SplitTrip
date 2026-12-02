@@ -3991,6 +3991,49 @@ class P2PSyncService {
       );
     }
 
+    // Synthesize MERGE_VIRTUAL_MEMBER tombstones from local trip.members if not already in outbox
+    final tripRaw = _storage
+        .getSavedTrips()
+        .where((t) => t['id']?.toString() == tripId)
+        .firstOrNull;
+    if (tripRaw != null && tripRaw['members'] is List) {
+      for (final rawMember in tripRaw['members'] as List) {
+        if (rawMember is! Map) continue;
+        final srcId = rawMember['id']?.toString() ?? '';
+        final targetId = (rawMember['mergedIntoMemberId'] ??
+                rawMember['merged_into_member_id'] ??
+                '')
+            .toString();
+        if (srcId.isEmpty || targetId.isEmpty || srcId == targetId) continue;
+        final synthCid = 'merge_${tripId}_${srcId}_$targetId';
+        final alreadyCovered = byClientMutId.values.any(
+          (m) =>
+              m.type == MutationType.mergeVirtualMember &&
+              m.payload['sourceMemberId']?.toString() == srcId &&
+              (m.payload['targetMemberId'] ?? m.payload['canonicalMemberId'])
+                      ?.toString() ==
+                  targetId,
+        );
+        if (alreadyCovered || byClientMutId.containsKey(synthCid)) continue;
+        byClientMutId[synthCid] = SyncMutation(
+          id: synthCid,
+          clientMutationId: synthCid,
+          idempotencyKey: synthCid,
+          userId: userId,
+          type: MutationType.mergeVirtualMember,
+          payload: {
+            'tripId': tripId,
+            'sourceMemberId': srcId,
+            'targetMemberId': targetId,
+            'canonicalMemberId': targetId,
+            'operationId': synthCid,
+          },
+          createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+          originDeviceId: _deviceId,
+        );
+      }
+    }
+
     return byClientMutId.values.toList();
   }
 

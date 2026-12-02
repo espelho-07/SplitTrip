@@ -30,6 +30,7 @@ enum MutationType {
   addMember,
   renameMember,
   removeMember,
+  mergeVirtualMember,
   updateTripLifecycle,
   addExpense,
   updateExpense,
@@ -1504,6 +1505,7 @@ class SyncService {
         case MutationType.addMember:
         case MutationType.renameMember:
         case MutationType.removeMember:
+        case MutationType.mergeVirtualMember:
           final trips = storage.getSavedTrips();
           final tId =
               payload['id'] as String? ??
@@ -1514,7 +1516,28 @@ class SyncService {
             if (idx != -1) {
               final existingTrip = Trip.fromJson(trips[idx]);
               Trip updatedTrip = existingTrip;
-              if (payload.containsKey('member') && payload['member'] is Map<String, dynamic>) {
+              if (mutation.type == MutationType.mergeVirtualMember) {
+                final sourceMemberId = payload['sourceMemberId']?.toString() ?? '';
+                final targetMemberId = payload['targetMemberId']?.toString() ??
+                    payload['canonicalMemberId']?.toString() ??
+                    '';
+                if (sourceMemberId.isNotEmpty &&
+                    targetMemberId.isNotEmpty &&
+                    sourceMemberId != targetMemberId) {
+                  await storage.mergeTripMemberAtomic(
+                    tripId: tId,
+                    sourceMemberId: sourceMemberId,
+                    canonicalMemberId: targetMemberId,
+                  );
+                  final refreshedTrips = storage.getSavedTrips();
+                  final refreshedIdx = refreshedTrips.indexWhere((t) => t['id'] == tId);
+                  if (refreshedIdx != -1) {
+                    final refreshedTrip = Trip.fromJson(refreshedTrips[refreshedIdx]);
+                    _eventBus?.emit(TripUpdatedEvent(trip: refreshedTrip));
+                  }
+                  return true;
+                }
+              } else if (payload.containsKey('member') && payload['member'] is Map<String, dynamic>) {
                 final incomingMember = TripMember.fromJson(payload['member'] as Map<String, dynamic>);
                 final mergedDetailed = existingTrip.mergeWithDetailed(
                   existingTrip.copyWith(members: [...existingTrip.members, incomingMember]),
@@ -1849,6 +1872,19 @@ class SyncService {
             final mergeResult = localTrip.mergeWithDetailed(serverTrip);
             trips[idx] = mergeResult.mergedTrip.toJson();
             await _storage.saveTrips(trips);
+
+            // Apply any remote merged-member tombstones atomically
+            for (final m in mergeResult.mergedTrip.members) {
+              if (m.isMerged &&
+                  m.mergedIntoMemberId != null &&
+                  m.mergedIntoMemberId!.isNotEmpty) {
+                await _storage.mergeTripMemberAtomic(
+                  tripId: tripId,
+                  sourceMemberId: m.id,
+                  canonicalMemberId: m.mergedIntoMemberId!,
+                );
+              }
+            }
             if (mergeResult.memberIdMap.isNotEmpty) {
               await _storage.translateMemberIds(
                 tripId: tripId,
@@ -2128,6 +2164,7 @@ class SyncService {
       case MutationType.deletePersonalDebt:
       case MutationType.deleteJourneyMoment:
       case MutationType.removeMember:
+      case MutationType.mergeVirtualMember:
         return 3;
     }
   }
@@ -2915,6 +2952,19 @@ class SyncService {
     }
     await _storage.saveTrips(trips);
 
+    // 1b. Apply any remote merged-member tombstones atomically to local expenses/splits/settlements
+    for (final m in canonicalTrip.members) {
+      if (m.isMerged &&
+          m.mergedIntoMemberId != null &&
+          m.mergedIntoMemberId!.isNotEmpty) {
+        await _storage.mergeTripMemberAtomic(
+          tripId: tripId,
+          sourceMemberId: m.id,
+          canonicalMemberId: m.mergedIntoMemberId!,
+        );
+      }
+    }
+
     // 2. Pull and merge expenses via ExpenseMerge (respecting soft-delete tombstones)
     List<Map<String, dynamic>> serverExpensesRaw = const [];
     if (res['expenses'] is List) {
@@ -3413,6 +3463,7 @@ await _cloudSync.syncTrip(payload, accountId: accountId);
           case MutationType.addMember:
           case MutationType.renameMember:
           case MutationType.removeMember:
+          case MutationType.mergeVirtualMember:
             final tId = mutation.payload['tripId'] as String?;
             if (tId != null) {
               final tripJson = _storage
@@ -3529,6 +3580,40 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
         final memberId =
             payload['memberId'] as String? ?? payload['id'] as String;
         await apiClient.delete('/trips/$tripId/members/$memberId');
+        break;
+
+      case MutationType.mergeVirtualMember:
+        final tripId = mutation.payload['tripId'] as String;
+        final sourceMemberId =
+            payload['sourceMemberId']?.toString() ?? '';
+        final canonicalMemberId =
+            payload['targetMemberId']?.toString() ??
+            payload['canonicalMemberId']?.toString() ??
+            '';
+        final opId = payload['operationId']?.toString() ?? mutation.clientMutationId;
+        final res = await apiClient.post(
+          '/trips/$tripId/members/merge',
+          body: {
+            'sourceMemberId': sourceMemberId,
+            'canonicalMemberId': canonicalMemberId,
+            'targetMemberId': canonicalMemberId,
+            'operationId': opId,
+          },
+        );
+        await _storage.mergeTripMemberAtomic(
+          tripId: tripId,
+          sourceMemberId: sourceMemberId,
+          canonicalMemberId: canonicalMemberId,
+        );
+        if (res is Map<String, dynamic>) {
+          final serverTrip = Trip.fromJson(res);
+          final trips = _storage.getSavedTrips().map((j) => Trip.fromJson(j)).toList();
+          final idx = trips.indexWhere((t) => t.id == tripId);
+          if (idx != -1) {
+            trips[idx] = trips[idx].mergeWithDetailed(serverTrip).mergedTrip;
+            await _storage.saveTrips(trips.map((t) => t.toJson()).toList());
+          }
+        }
         break;
 
       case MutationType.updateTripLifecycle:

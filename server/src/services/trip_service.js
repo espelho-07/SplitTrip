@@ -876,6 +876,14 @@ class TripService {
       throw AppError.notFound('One or both members not found in this trip');
     }
 
+    // Idempotent replay guard: already merged into the same canonical member
+    if (
+      sourceMember.status === 'merged' &&
+      sourceMember.mergedIntoMemberId === canonicalMemberId
+    ) {
+      return this._enrichTrip(trip);
+    }
+
     if (sourceMember.role === 'creator' || sourceMember.userId === trip.creatorId) {
       throw AppError.forbidden('Cannot merge the trip creator away. The creator must remain canonical.');
     }
@@ -936,7 +944,18 @@ class TripService {
       }
     }
 
-    // 2. Repoint all Settlements atomically
+    // 1b. Repoint all Expense Partial Payments atomically
+    const partialPayments = db.find('expense_partial_payments', (p) => p.tripId === tripId);
+    for (const pp of partialPayments) {
+      if (pp.paidByMemberId === sourceMemberId) {
+        db.update('expense_partial_payments', pp.id, {
+          paidByMemberId: canonicalMemberId,
+          updatedAt: now,
+        });
+      }
+    }
+
+    // 2. Repoint all Settlements atomically (dropping self-settlements)
     const settlements = db.find('settlements', (s) => s.tripId === tripId);
     for (const s of settlements) {
       let sMod = false;
@@ -953,11 +972,15 @@ class TripService {
       }
 
       if (sMod) {
-        db.update('settlements', s.id, {
-          fromMemberId: fromM,
-          toMemberId: toM,
-          updatedAt: now,
-        });
+        if (fromM === toM) {
+          db.delete('settlements', s.id);
+        } else {
+          db.update('settlements', s.id, {
+            fromMemberId: fromM,
+            toMemberId: toM,
+            updatedAt: now,
+          });
+        }
       }
     }
 
@@ -965,6 +988,8 @@ class TripService {
     db.update('trip_members', sourceMemberId, {
       status: 'merged',
       mergedIntoMemberId: canonicalMemberId,
+      isVirtual: false,
+      claimToken: null,
       updatedAt: now,
     });
 
@@ -993,6 +1018,10 @@ class TripService {
         tripId,
         sourceMemberId,
         canonicalMemberId,
+        trip: enriched,
+      });
+      realtimeHub.broadcastToTrip(tripId, 'trip_updated', {
+        tripId,
         trip: enriched,
       });
     }

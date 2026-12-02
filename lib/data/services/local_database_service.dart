@@ -1700,31 +1700,72 @@ class LocalDatabaseService {
             expModified = true;
           }
 
-          if (expJson.containsKey('paidByMap') && expJson['paidByMap'] is Map) {
-            final oldPaidByMap = Map<String, dynamic>.from(expJson['paidByMap'] as Map);
-            final newPaidByMap = <String, dynamic>{};
-            bool mapChanged = false;
-            for (final entry in oldPaidByMap.entries) {
-              final translatedKey = translationMap[entry.key] ?? entry.key;
-              if (translatedKey != entry.key) mapChanged = true;
-              newPaidByMap[translatedKey] = entry.value;
-            }
-            if (mapChanged) {
-              expJson['paidByMap'] = newPaidByMap;
-              expModified = true;
+          if (expJson.containsKey('paidByMemberId') &&
+              translationMap.containsKey(expJson['paidByMemberId'])) {
+            expJson['paidByMemberId'] = translationMap[expJson['paidByMemberId']];
+            expModified = true;
+          }
+
+          for (final mapKey in const ['paidByMap', 'payerAmounts']) {
+            if (expJson.containsKey(mapKey) && expJson[mapKey] is Map) {
+              final oldMap = Map<String, dynamic>.from(expJson[mapKey] as Map);
+              final newMap = <String, dynamic>{};
+              bool mapChanged = false;
+              for (final entry in oldMap.entries) {
+                final translatedKey = translationMap[entry.key] ?? entry.key;
+                if (translatedKey != entry.key) mapChanged = true;
+                final existingVal = newMap[translatedKey];
+                if (existingVal is num && entry.value is num) {
+                  newMap[translatedKey] = existingVal + (entry.value as num);
+                } else {
+                  newMap[translatedKey] = entry.value;
+                }
+              }
+              if (mapChanged) {
+                expJson[mapKey] = newMap;
+                expModified = true;
+              }
             }
           }
 
           if (expJson.containsKey('splits') && expJson['splits'] is List) {
             final splits = expJson['splits'] as List<dynamic>;
+            final mergedSplits = <Map<String, dynamic>>[];
+            final byMemberId = <String, int>{};
             for (final split in splits) {
-              if (split is Map<String, dynamic>) {
-                final memberId = split['memberId']?.toString();
-                if (memberId != null && translationMap.containsKey(memberId)) {
-                  split['memberId'] = translationMap[memberId];
+              if (split is Map) {
+                final splitMap = Map<String, dynamic>.from(split);
+                final rawMid = splitMap['memberId']?.toString() ??
+                    splitMap['member_id']?.toString() ??
+                    '';
+                final targetMid = translationMap[rawMid] ?? rawMid;
+                if (targetMid != rawMid) {
+                  splitMap['memberId'] = targetMid;
+                  if (splitMap.containsKey('member_id')) {
+                    splitMap['member_id'] = targetMid;
+                  }
                   expModified = true;
                 }
+                final existingIdx = byMemberId[targetMid];
+                if (existingIdx != null) {
+                  final existing = mergedSplits[existingIdx];
+                  existing['amountInPaise'] =
+                      ((existing['amountInPaise'] as num?)?.toInt() ?? 0) +
+                      ((splitMap['amountInPaise'] as num?)?.toInt() ?? 0);
+                  if (existing.containsKey('amount') || splitMap.containsKey('amount')) {
+                    existing['amount'] =
+                        ((existing['amount'] as num?)?.toDouble() ?? 0.0) +
+                        ((splitMap['amount'] as num?)?.toDouble() ?? 0.0);
+                  }
+                  expModified = true;
+                } else {
+                  byMemberId[targetMid] = mergedSplits.length;
+                  mergedSplits.add(splitMap);
+                }
               }
+            }
+            if (expModified) {
+              expJson['splits'] = mergedSplits;
             }
           }
 
@@ -1791,6 +1832,9 @@ class LocalDatabaseService {
       final updateSetStmt = db.prepare(
         'UPDATE settlements SET from_member_id = ?, to_member_id = ?, raw_json = ? WHERE id = ?;',
       );
+      final deleteSetStmt = db.prepare(
+        'DELETE FROM settlements WHERE id = ?;',
+      );
       try {
         final setRows = setStmt.select([tripId]);
         for (final row in setRows) {
@@ -1825,13 +1869,18 @@ class LocalDatabaseService {
           }
 
           if (setModified) {
-            updateSetStmt.execute([newFrom, newTo, jsonEncode(setJson), setId]);
+            if (newFrom == newTo) {
+              deleteSetStmt.execute([setId]);
+            } else {
+              updateSetStmt.execute([newFrom, newTo, jsonEncode(setJson), setId]);
+            }
             anyModified = true;
           }
         }
       } finally {
         setStmt.close();
         updateSetStmt.close();
+        deleteSetStmt.close();
       }
 
       // 3. Reconcile Mutation Outbox
@@ -1960,6 +2009,108 @@ class LocalDatabaseService {
 
       return anyModified;
     });
+  }
+
+  /// Atomically merges [sourceMemberId] into [canonicalMemberId] in a single
+  /// SQLite transaction:
+  /// 1. Remaps `expenses`, `splits` (merging paise shares), `expense_partial_payments`,
+  ///    `settlements` (deleting self-settlements), and `mutation_outbox`.
+  /// 2. Marks [sourceMemberId] as merged/tombstoned (`status = 'merged'`,
+  ///    `merged_into_member_id = canonicalMemberId`, `is_virtual = 0`, `claim_token = NULL`)
+  ///    in both `trip_members` and `trips.raw_json`.
+  bool mergeTripMemberAtomic({
+    required String tripId,
+    required String sourceMemberId,
+    required String canonicalMemberId,
+  }) {
+    if (sourceMemberId.isEmpty ||
+        canonicalMemberId.isEmpty ||
+        sourceMemberId == canonicalMemberId) {
+      return false;
+    }
+
+    final translated = translateMemberIds(
+      tripId: tripId,
+      translationMap: {sourceMemberId: canonicalMemberId},
+    );
+
+    final tombstoned = executeTransaction<bool>((db) {
+      bool modified = false;
+      final nowIso = DateTime.now().toIso8601String();
+
+      // 1. Tombstone sourceMemberId in trip_members
+      final memRows = db.select(
+        'SELECT raw_json FROM trip_members WHERE id = ? AND trip_id = ?;',
+        [sourceMemberId, tripId],
+      );
+      if (memRows.isNotEmpty) {
+        final mJson = jsonDecode(memRows.first['raw_json'] as String)
+            as Map<String, dynamic>;
+        mJson['status'] = 'merged';
+        mJson['mergedIntoMemberId'] = canonicalMemberId;
+        mJson['merged_into_member_id'] = canonicalMemberId;
+        mJson['isVirtual'] = false;
+        mJson['isVirtualMember'] = false;
+        mJson['is_virtual'] = false;
+        mJson['claimToken'] = null;
+        mJson['claim_token'] = null;
+        mJson['isDeleted'] = true;
+        mJson['updatedAt'] = nowIso;
+
+        db.execute(
+          'UPDATE trip_members SET status = ?, merged_into_member_id = ?, is_virtual = 0, claim_token = NULL, raw_json = ? WHERE id = ? AND trip_id = ?;',
+          ['merged', canonicalMemberId, jsonEncode(mJson), sourceMemberId, tripId],
+        );
+        modified = true;
+      }
+
+      // 2. Update trips.raw_json members array to preserve the tombstone
+      final tripRows = db.select(
+        'SELECT raw_json FROM trips WHERE id = ?;',
+        [tripId],
+      );
+      if (tripRows.isNotEmpty) {
+        final tripJson = jsonDecode(tripRows.first['raw_json'] as String)
+            as Map<String, dynamic>;
+        final membersRaw = tripJson['members'];
+        if (membersRaw is List) {
+          bool tripModified = false;
+          final updatedMembers = membersRaw.map((entry) {
+            if (entry is Map && entry['id']?.toString() == sourceMemberId) {
+              tripModified = true;
+              return {
+                ...Map<String, dynamic>.from(entry),
+                'status': 'merged',
+                'mergedIntoMemberId': canonicalMemberId,
+                'merged_into_member_id': canonicalMemberId,
+                'isVirtual': false,
+                'isVirtualMember': false,
+                'is_virtual': false,
+                'claimToken': null,
+                'claim_token': null,
+                'isDeleted': true,
+                'updatedAt': nowIso,
+              };
+            }
+            return entry;
+          }).toList();
+
+          if (tripModified) {
+            tripJson['members'] = updatedMembers;
+            tripJson['updatedAt'] = nowIso;
+            db.execute(
+              'UPDATE trips SET updated_at = ?, raw_json = ? WHERE id = ?;',
+              [nowIso, jsonEncode(tripJson), tripId],
+            );
+            modified = true;
+          }
+        }
+      }
+
+      return modified;
+    });
+
+    return translated || tombstoned;
   }
 
   // --- Read Queries ---

@@ -722,6 +722,53 @@ class MutualQrReconciliationService {
       );
     }
 
+    // Synthesize MERGE_VIRTUAL_MEMBER tombstones from local trip.members if not already in outbox
+    final tripRaw = storage
+        .getSavedTrips()
+        .where((t) => t['id']?.toString() == tripId)
+        .firstOrNull;
+    if (tripRaw != null && tripRaw['members'] is List) {
+      for (final rawMember in tripRaw['members'] as List) {
+        if (rawMember is! Map) continue;
+        final srcId = rawMember['id']?.toString() ?? '';
+        final targetId = (rawMember['mergedIntoMemberId'] ??
+                rawMember['merged_into_member_id'] ??
+                '')
+            .toString();
+        if (srcId.isEmpty || targetId.isEmpty || srcId == targetId) continue;
+        final synthCid = 'merge_${tripId}_${srcId}_$targetId';
+        final mergeKey = '${MutationType.mergeVirtualMember.name}:$synthCid';
+        if (byCanonicalKey.containsKey(mergeKey)) continue;
+        final hasCovered = byCanonicalKey.values.any(
+          (m) =>
+              m.type == MutationType.mergeVirtualMember &&
+              m.payload['sourceMemberId']?.toString() == srcId &&
+              (m.payload['targetMemberId'] ?? m.payload['canonicalMemberId'])
+                      ?.toString() ==
+                  targetId,
+        );
+        if (hasCovered) continue;
+        byCanonicalKey[mergeKey] = SyncMutation(
+          id: synthCid,
+          clientMutationId: synthCid,
+          idempotencyKey: synthCid,
+          userId: userId,
+          type: MutationType.mergeVirtualMember,
+          payload: {
+            'tripId': tripId,
+            'sourceMemberId': srcId,
+            'targetMemberId': targetId,
+            'canonicalMemberId': targetId,
+            'operationId': synthCid,
+          },
+          createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+          syncState: SyncState.serverAcked,
+          outboxStatus: OutboxStatus.acked,
+          originDeviceId: deviceId,
+        );
+      }
+    }
+
     final sortedKeys = byCanonicalKey.keys.toList()..sort();
     return [for (final key in sortedKeys) byCanonicalKey[key]!];
   }

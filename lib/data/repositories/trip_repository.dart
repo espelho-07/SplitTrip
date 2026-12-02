@@ -1526,13 +1526,25 @@ class TripRepository {
       if (paidById == memberId) return true;
       final splits = expJson['splits'] as List<dynamic>?;
       if (splits != null && splits.isNotEmpty) {
-        return splits.any((s) {
+        final inSplits = splits.any((s) {
           if (s is Map<String, dynamic>) {
             final splitMemberId = s['memberId'] ?? s['member_id'];
             return splitMemberId == memberId;
           }
           return false;
         });
+        if (inSplits) return true;
+      }
+      final partialPayments = expJson['partialPayments'] as List<dynamic>?;
+      if (partialPayments != null &&
+          partialPayments.any(
+            (p) => p is Map && p['paidByMemberId']?.toString() == memberId,
+          )) {
+        return true;
+      }
+      final payerAmounts = expJson['payerAmounts'];
+      if (payerAmounts is Map && payerAmounts.containsKey(memberId)) {
+        return true;
       }
       return false;
     });
@@ -1605,7 +1617,22 @@ class TripRepository {
     return updatedTrip;
   }
 
-  /// Merges two duplicate members into a single canonical participant, migrating all expenses, splits, and settlements atomically.
+  /// Alias for [mergeMembers] with explicit virtual-to-target naming.
+  Future<Trip> mergeVirtualMember({
+    required String tripId,
+    required String sourceVirtualMemberId,
+    required String targetMemberId,
+    String? operationId,
+  }) {
+    return mergeMembers(
+      tripId: tripId,
+      sourceMemberId: sourceVirtualMemberId,
+      canonicalMemberId: targetMemberId,
+      operationId: operationId,
+    );
+  }
+
+  /// Merges two duplicate members into a single canonical participant, migrating all expenses, splits, partial payments, and settlements atomically.
   Future<Trip> mergeMembers({
     required String tripId,
     required String sourceMemberId,
@@ -1615,63 +1642,36 @@ class TripRepository {
     debugPrint(
       '[TripRepository] MERGE REQUEST: tripId=$tripId, source=$sourceMemberId, canonical=$canonicalMemberId',
     );
+    final effectiveOperationId = (operationId != null && operationId.isNotEmpty)
+        ? operationId
+        : 'merge_${tripId}_${sourceMemberId}_$canonicalMemberId';
+
+    // 1. Atomic local SQLite + cache remap & tombstone
+    await storage.mergeTripMemberAtomic(
+      tripId: tripId,
+      sourceMemberId: sourceMemberId,
+      canonicalMemberId: canonicalMemberId,
+    );
+
+    // 2. Try online API merge first; if offline/unreachable, enqueue idempotent MERGE_VIRTUAL_MEMBER outbox mutation
     try {
       final res = await apiClient.post(
         '/trips/$tripId/members/merge',
         body: {
           'sourceMemberId': sourceMemberId,
           'canonicalMemberId': canonicalMemberId,
-          'operationId': operationId,
+          'targetMemberId': canonicalMemberId,
+          'operationId': effectiveOperationId,
         },
       );
 
       if (res is Map<String, dynamic>) {
-        final updatedTrip = Trip.fromJson(res);
-
-        // 1. Update local expenses to reflect migrated ownership
-        final cachedExpenses = storage.getSavedExpenses(tripId);
-        for (final expJson in cachedExpenses) {
-          if (expJson['paidById'] == sourceMemberId) {
-            expJson['paidById'] = canonicalMemberId;
-          }
-          final splits = (expJson['splits'] as List<dynamic>?) ?? [];
-          final sourceIdx = splits.indexWhere(
-            (s) => s['memberId'] == sourceMemberId,
-          );
-          final canonIdx = splits.indexWhere(
-            (s) => s['memberId'] == canonicalMemberId,
-          );
-
-          if (sourceIdx != -1) {
-            if (canonIdx != -1) {
-              final sSplit = splits[sourceIdx];
-              final cSplit = splits[canonIdx];
-              cSplit['amountInPaise'] =
-                  ((cSplit['amountInPaise'] as int?) ?? 0) +
-                  ((sSplit['amountInPaise'] as int?) ?? 0);
-              splits.removeAt(sourceIdx);
-            } else {
-              splits[sourceIdx]['memberId'] = canonicalMemberId;
-            }
-          }
-        }
-        await storage.saveExpenses(tripId, cachedExpenses);
-
-        // 2. Update local settlements
-        final cachedSettlements = storage.getSavedTripSettlements(tripId);
-        for (final sJson in cachedSettlements) {
-          if (sJson['fromMemberId'] == sourceMemberId) {
-            sJson['fromMemberId'] = canonicalMemberId;
-          }
-          if (sJson['toMemberId'] == sourceMemberId) {
-            sJson['toMemberId'] = canonicalMemberId;
-          }
-        }
-        await storage.saveTripSettlements(tripId, cachedSettlements);
-
-        // 3. Update local trips cache
+        final serverTrip = Trip.fromJson(res);
         final trips = await getTrips();
         final idx = trips.indexWhere((t) => t.id == tripId);
+        final updatedTrip = idx != -1
+            ? trips[idx].mergeWithDetailed(serverTrip).mergedTrip
+            : serverTrip;
         if (idx != -1) {
           trips[idx] = updatedTrip;
           await _saveTripsAndCache(trips.map((t) => t.toJson()).toList());
@@ -1680,59 +1680,50 @@ class TripRepository {
         eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));
         return updatedTrip;
       }
-    } on NetworkException {
-      rethrow;
     } catch (_) {
-      // Offline fallback
+      // Offline / network fallback handled below with idempotent outbox enqueue
     }
 
-    // Offline Local Migration Fallback
-    final cachedExpenses = storage.getSavedExpenses(tripId);
-    for (final expJson in cachedExpenses) {
-      if (expJson['paidById'] == sourceMemberId) {
-        expJson['paidById'] = canonicalMemberId;
-      }
-      final splits = (expJson['splits'] as List<dynamic>?) ?? [];
-      final sourceIdx = splits.indexWhere(
-        (s) => s['memberId'] == sourceMemberId,
-      );
-      final canonIdx = splits.indexWhere(
-        (s) => s['memberId'] == canonicalMemberId,
-      );
-
-      if (sourceIdx != -1) {
-        if (canonIdx != -1) {
-          final sSplit = splits[sourceIdx];
-          final cSplit = splits[canonIdx];
-          cSplit['amountInPaise'] =
-              ((cSplit['amountInPaise'] as int?) ?? 0) +
-              ((sSplit['amountInPaise'] as int?) ?? 0);
-          splits.removeAt(sourceIdx);
-        } else {
-          splits[sourceIdx]['memberId'] = canonicalMemberId;
-        }
-      }
-    }
-    await storage.saveExpenses(tripId, cachedExpenses);
-
-    final cachedSettlements = storage.getSavedTripSettlements(tripId);
-    for (final sJson in cachedSettlements) {
-      if (sJson['fromMemberId'] == sourceMemberId) {
-        sJson['fromMemberId'] = canonicalMemberId;
-      }
-      if (sJson['toMemberId'] == sourceMemberId) {
-        sJson['toMemberId'] = canonicalMemberId;
-      }
-    }
-    await storage.saveTripSettlements(tripId, cachedSettlements);
+    // 3. Offline / P2P / QR propagation: enqueue MERGE_VIRTUAL_MEMBER mutation
+    await syncService.enqueueMutation(
+      MutationType.mergeVirtualMember,
+      {
+        'tripId': tripId,
+        'sourceMemberId': sourceMemberId,
+        'targetMemberId': canonicalMemberId,
+        'canonicalMemberId': canonicalMemberId,
+        'operationId': effectiveOperationId,
+        'clientMutationId': effectiveOperationId,
+        'client_mutation_id': effectiveOperationId,
+      },
+    );
 
     final trips = await getTrips();
     final index = trips.indexWhere((t) => t.id == tripId);
     if (index == -1) throw StateError('Trip not found');
 
-    final updatedMembers = trips[index].members
-        .where((m) => m.id != sourceMemberId)
-        .toList();
+    final updatedMembers = trips[index].members.map((m) {
+      if (m.id == sourceMemberId) {
+        return TripMember(
+          id: m.id,
+          userId: m.userId,
+          displayName: m.displayName,
+          avatarUrl: m.avatarUrl,
+          role: m.role,
+          joinedAt: m.joinedAt,
+          lastSeenAt: m.lastSeenAt,
+          lastSyncedRevision: m.lastSyncedRevision,
+          pendingMutationsCount: m.pendingMutationsCount,
+          upiId: m.upiId,
+          isClaimed: m.isClaimed,
+          claimToken: null,
+          status: 'merged',
+          mergedIntoMemberId: canonicalMemberId,
+          isVirtualMember: false,
+        );
+      }
+      return m;
+    }).toList();
     final updatedTrip = trips[index].copyWith(
       members: updatedMembers,
       updatedAt: DateTime.now(),

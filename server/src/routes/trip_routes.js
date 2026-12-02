@@ -351,11 +351,15 @@ router.delete('/:id/members/:memberId', (req, res, next) => {
 // POST /api/trips/:id/members/merge - Merge two duplicate members into a canonical member
 router.post('/:id/members/merge', (req, res, next) => {
   try {
-    const { sourceMemberId, canonicalMemberId, operationId } = req.body;
+    const { sourceMemberId, canonicalMemberId, targetMemberId, operationId } = req.body;
     const trip = tripService.mergeMembers(
       req.params.id,
       req.user.id,
-      { sourceMemberId, canonicalMemberId, operationId },
+      {
+        sourceMemberId,
+        canonicalMemberId: canonicalMemberId || targetMemberId,
+        operationId,
+      },
       realtimeHub
     );
     res.status(200).json({ data: trip });

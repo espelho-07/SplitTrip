@@ -247,14 +247,17 @@ class OperationSyncService {
       }
 
       case 'mergeMembers':
-      case 'MEMBERS_MERGED': {
+      case 'mergeVirtualMember':
+      case 'MEMBERS_MERGED':
+      case 'MERGE_VIRTUAL_MEMBER': {
+        const targetId = payload.canonicalMemberId || payload.targetMemberId;
         const res = tripService.mergeMembers(tripId, user.id, {
           sourceMemberId: payload.sourceMemberId,
-          canonicalMemberId: payload.canonicalMemberId,
+          canonicalMemberId: targetId,
           operationId: cleanOpId,
         }, realtimeHub);
-        entityId = payload.canonicalMemberId;
-        result = { sourceMemberId: payload.sourceMemberId, canonicalMemberId: payload.canonicalMemberId };
+        entityId = targetId;
+        result = { sourceMemberId: payload.sourceMemberId, canonicalMemberId: targetId, trip: res };
         break;
       }
 

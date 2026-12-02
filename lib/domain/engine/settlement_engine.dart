@@ -124,6 +124,7 @@ class SettlementEngine {
     final shareMap = <String, int>{};
 
     for (final member in members) {
+      if (member.isMerged) continue;
       paidMap[member.id] = 0;
       shareMap[member.id] = 0;
     }
@@ -181,7 +182,11 @@ class SettlementEngine {
                 totalAmountInPaise: expense.amountInPaise,
                 paidAmountInPaise: effectivePaid,
                 splits: expense.splits,
-                priorityMemberId: expense.paidById,
+                priorityMemberId: resolveCanonicalMemberId(
+                  members,
+                  idToCanonicalMemberMap,
+                  expense.paidById,
+                ),
               )
             : expense.splits;
 
@@ -244,6 +249,7 @@ class SettlementEngine {
 
     final netBalances = <String, int>{};
     for (final member in members) {
+      if (member.isMerged) continue;
       netBalances[member.id] = (paidMap[member.id] ?? 0) - (shareMap[member.id] ?? 0);
     }
 

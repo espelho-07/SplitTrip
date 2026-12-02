@@ -1334,11 +1334,45 @@ class LocalStorageService {
               }
             }
             if (item['splits'] is List) {
+              final mergedSplits = <Map<String, dynamic>>[];
+              final byMemberId = <String, int>{};
               for (final split in item['splits'] as List<dynamic>) {
-                if (split is Map<String, dynamic>) {
-                  final mId = split['memberId']?.toString();
-                  if (mId != null && translationMap.containsKey(mId)) {
-                    split['memberId'] = translationMap[mId];
+                if (split is Map) {
+                  final splitMap = Map<String, dynamic>.from(split);
+                  final rawMid = splitMap['memberId']?.toString() ??
+                      splitMap['member_id']?.toString() ??
+                      '';
+                  final targetMid = translationMap[rawMid] ?? rawMid;
+                  if (targetMid != rawMid) {
+                    splitMap['memberId'] = targetMid;
+                    if (splitMap.containsKey('member_id')) {
+                      splitMap['member_id'] = targetMid;
+                    }
+                    expModified = true;
+                  }
+                  final existingIdx = byMemberId[targetMid];
+                  if (existingIdx != null) {
+                    final existing = mergedSplits[existingIdx];
+                    existing['amountInPaise'] =
+                        ((existing['amountInPaise'] as num?)?.toInt() ?? 0) +
+                        ((splitMap['amountInPaise'] as num?)?.toInt() ?? 0);
+                    expModified = true;
+                  } else {
+                    byMemberId[targetMid] = mergedSplits.length;
+                    mergedSplits.add(splitMap);
+                  }
+                }
+              }
+              if (expModified) {
+                item['splits'] = mergedSplits;
+              }
+            }
+            if (item['partialPayments'] is List) {
+              for (final pp in item['partialPayments'] as List<dynamic>) {
+                if (pp is Map<String, dynamic>) {
+                  final pMid = pp['paidByMemberId']?.toString();
+                  if (pMid != null && translationMap.containsKey(pMid)) {
+                    pp['paidByMemberId'] = translationMap[pMid];
                     expModified = true;
                   }
                 }
@@ -1358,6 +1392,7 @@ class LocalStorageService {
       try {
         final setList = jsonDecode(rawSettlements) as List<dynamic>;
         bool setModified = false;
+        final keptSettlements = <dynamic>[];
         for (final item in setList) {
           if (item is Map<String, dynamic>) {
             final fromId = item['fromMemberId']?.toString();
@@ -1370,12 +1405,17 @@ class LocalStorageService {
               item['toMemberId'] = translationMap[toId];
               setModified = true;
             }
+            if (item['fromMemberId']?.toString() == item['toMemberId']?.toString()) {
+              setModified = true;
+              continue; // Drop self-settlements created by merge
+            }
           }
+          keptSettlements.add(item);
         }
         if (setModified) {
           await _prefs.setString(
             '$_tripSettlementsPrefix$tripId',
-            jsonEncode(setList),
+            jsonEncode(keptSettlements),
           );
         }
       } catch (_) {}
@@ -1462,6 +1502,67 @@ class LocalStorageService {
           await _prefs.setString(_mutationQueueKey, jsonEncode(queueList));
         }
       } catch (_) {}
+    }
+  }
+
+  /// Atomically merges [sourceMemberId] into [canonicalMemberId] across SQLite
+  /// (`LocalDatabaseService.mergeTripMemberAtomic`) and SharedPreferences caches,
+  /// preserving the merged tombstone on [sourceMemberId].
+  Future<void> mergeTripMemberAtomic({
+    required String tripId,
+    required String sourceMemberId,
+    required String canonicalMemberId,
+  }) async {
+    if (sourceMemberId.isEmpty ||
+        canonicalMemberId.isEmpty ||
+        sourceMemberId == canonicalMemberId) {
+      return;
+    }
+
+    if (databaseService != null) {
+      databaseService!.mergeTripMemberAtomic(
+        tripId: tripId,
+        sourceMemberId: sourceMemberId,
+        canonicalMemberId: canonicalMemberId,
+      );
+    }
+
+    await translateMemberIds(
+      tripId: tripId,
+      translationMap: {sourceMemberId: canonicalMemberId},
+    );
+
+    // Ensure SharedPreferences trips cache also holds the merged tombstone
+    final trips = getSavedTrips();
+    final nowIso = DateTime.now().toIso8601String();
+    bool tripsChanged = false;
+    for (final trip in trips) {
+      if (trip['id']?.toString() == tripId && trip['members'] is List) {
+        final members = trip['members'] as List<dynamic>;
+        for (int i = 0; i < members.length; i++) {
+          final m = members[i];
+          if (m is Map && m['id']?.toString() == sourceMemberId) {
+            members[i] = {
+              ...Map<String, dynamic>.from(m),
+              'status': 'merged',
+              'mergedIntoMemberId': canonicalMemberId,
+              'merged_into_member_id': canonicalMemberId,
+              'isVirtual': false,
+              'isVirtualMember': false,
+              'is_virtual': false,
+              'claimToken': null,
+              'claim_token': null,
+              'isDeleted': true,
+              'updatedAt': nowIso,
+            };
+            trip['updatedAt'] = nowIso;
+            tripsChanged = true;
+          }
+        }
+      }
+    }
+    if (tripsChanged && databaseService == null) {
+      await _prefs.setString(_tripsKey, jsonEncode(trips));
     }
   }
 
