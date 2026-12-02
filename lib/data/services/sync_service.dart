@@ -451,6 +451,8 @@ class SyncService {
       StreamController<bool>.broadcast();
   final StreamController<int> _outboxCountController =
       StreamController<int>.broadcast();
+  final StreamController<DateTime?> _lastSyncController =
+      StreamController<DateTime?>.broadcast();
 
   static const List<int> _reconnectBackoffMs = [500, 1000, 2000, 5000];
 
@@ -476,6 +478,16 @@ class SyncService {
   Stream<bool> get backOnlineNoticeStream => _backOnlineController.stream;
   Stream<bool> get nearbyPeerSyncStream => _nearbySyncController.stream;
   Stream<int> get outboxCountStream => _outboxCountController.stream;
+  DateTime? get lastSyncedAt => _storage.getLastSyncTime();
+  Stream<DateTime?> get lastSyncedAtStream => _lastSyncController.stream;
+
+  Future<void> _recordLastSyncSuccess() async {
+    final now = DateTime.now();
+    await _storage.saveLastSyncTime(now);
+    if (!_lastSyncController.isClosed) {
+      _lastSyncController.add(now);
+    }
+  }
 
   void _notifyOutboxChanged() {
     if (!_outboxCountController.isClosed) {
@@ -589,6 +601,7 @@ class SyncService {
       await flushQueue(client, force: true, retryQuarantined: true);
     } else {
       _setStatus(SyncStatus.synced);
+      await _recordLastSyncSuccess();
     }
   }
 
@@ -2149,6 +2162,10 @@ class SyncService {
           '$totalSent sent, $totalReceived received, $remainingPending pending',
     );
 
+    if (isFullySynced && sources.any((s) => s.isSuccess)) {
+      await _recordLastSyncSuccess();
+    }
+
     return TripSyncReport(
       tripId: tripId,
       timestamp: DateTime.now(),
@@ -2383,6 +2400,7 @@ class SyncService {
           _isSessionExpired = false;
           _lastErrorMessage = null;
           _setStatus(SyncStatus.synced);
+      await _recordLastSyncSuccess();
         }
         return;
       }
@@ -2824,6 +2842,7 @@ class SyncService {
           } else {
             _reconnectAttempt = 0;
             _setStatus(SyncStatus.synced);
+            await _recordLastSyncSuccess();
             if (completedMutationIds.isNotEmpty) {
               final flushedTripIds = actionableQueue
                   .where((m) => completedMutationIds.contains(m.id) && m.tripId != null && m.tripId!.isNotEmpty)
@@ -3423,6 +3442,7 @@ class SyncService {
       }
 
       _setStatus(SyncStatus.synced);
+      await _recordLastSyncSuccess();
 
       sources.add(
         SyncSourceResult(
@@ -3872,6 +3892,131 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
     });
   }
 
+  /// Checks real internet reachability, flushes all pending `mutation_outbox`
+  /// records to the backend, pulls the latest trip/expense deltas, and persists
+  /// `lastSyncedAt` in SharedPreferences on success.
+  Future<TripSyncReport> syncNow({
+    ApiClient? apiClient,
+    bool retryQuarantined = true,
+  }) async {
+    final client = apiClient ?? _registeredApiClient;
+    if (client != null) {
+      _registeredApiClient = client;
+    }
+
+    if (_connectivityService != null) {
+      final reachable = await _connectivityService!.ensureOnline(forceProbe: true);
+      if (!reachable) {
+        _setStatus(SyncStatus.offline);
+        return TripSyncReport(
+          tripId: 'all_trips',
+          timestamp: DateTime.now(),
+          sources: const [
+            SyncSourceResult(
+              name: 'Cloud PostgreSQL',
+              type: SyncSourceType.cloud,
+              status: 'offline',
+              errorMessage: 'No internet connection',
+              isSuccess: false,
+            ),
+          ],
+          totalChangesSent: 0,
+          totalChangesReceived: 0,
+          pendingChangesCount: pendingCount,
+          isFullySynced: false,
+          errorMessage: 'No internet connection. Changes are saved locally.',
+          outcome: SyncOperationOutcome.failed,
+        );
+      }
+    }
+
+    _setStatus(SyncStatus.syncing);
+    final beforePending = pendingCount;
+    try {
+      if (client != null) {
+        await flushOutbox(
+          apiClient: client,
+          force: true,
+          retryQuarantined: retryQuarantined,
+        );
+      }
+
+      final activeUser = _storage.getSavedUser();
+      final accountId =
+          activeUser?['accountId'] as String? ?? activeUser?['id'] as String?;
+
+      TripSyncReport? cloudReport;
+      if (accountId != null && accountId.isNotEmpty && _cloudSync.isAvailable) {
+        cloudReport = await reconcileWithCloud(accountId, apiClient: client);
+      } else if (client != null) {
+        final trips = _storage.getSavedTrips();
+        for (final t in trips) {
+          final tid = t['id']?.toString();
+          if (tid != null && tid.isNotEmpty) {
+            try {
+              await pullTripDelta(tid, apiClient: client);
+            } catch (_) {}
+          }
+        }
+      }
+
+      final afterPending = pendingCount;
+      final sent = (beforePending - afterPending).clamp(0, beforePending);
+      final received = cloudReport?.totalChangesReceived ?? 0;
+
+      if (afterPending == 0 && _lastErrorMessage == null) {
+        _setStatus(SyncStatus.synced);
+        await _recordLastSyncSuccess();
+      } else if (afterPending > 0) {
+        _setStatus(SyncStatus.pending);
+      }
+
+      return TripSyncReport(
+        tripId: 'all_trips',
+        timestamp: DateTime.now(),
+        sources: cloudReport?.sources ??
+            const [
+              SyncSourceResult(
+                name: 'Cloud PostgreSQL',
+                type: SyncSourceType.cloud,
+                status: 'synced',
+                isSuccess: true,
+              ),
+            ],
+        totalChangesSent: sent,
+        totalChangesReceived: received,
+        pendingChangesCount: afterPending,
+        isFullySynced: afterPending == 0 && _lastErrorMessage == null,
+        errorMessage: _lastErrorMessage,
+        outcome: (afterPending == 0 && _lastErrorMessage == null)
+            ? SyncOperationOutcome.success
+            : SyncOperationOutcome.partial,
+      );
+    } catch (e) {
+      _lastErrorMessage = e.toString();
+      _setStatus(SyncStatus.error);
+      return TripSyncReport(
+        tripId: 'all_trips',
+        timestamp: DateTime.now(),
+        sources: [
+          SyncSourceResult(
+            name: 'Cloud PostgreSQL',
+            type: SyncSourceType.cloud,
+            status: 'failed',
+            errorMessage: e.toString(),
+            isSuccess: false,
+          ),
+        ],
+        totalChangesSent: 0,
+        totalChangesReceived: 0,
+        pendingChangesCount: pendingCount,
+        isFullySynced: false,
+        errorMessage: e.toString(),
+        outcome: SyncOperationOutcome.failed,
+      );
+    }
+  }
+
   void dispose() {
     stopPeriodicSync();
     _backOnlineBannerTimer?.cancel();
@@ -3884,5 +4029,6 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
     _backOnlineController.close();
     _nearbySyncController.close();
     _outboxCountController.close();
+    _lastSyncController.close();
   }
 }

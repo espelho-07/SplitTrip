@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../../../core/design_system/relic_primitives.dart';
+import '../../../core/services/connectivity_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -12,7 +15,12 @@ import '../../viewmodels/auth_viewmodel.dart';
 import '../../widgets/progress/kith_success_toast.dart';
 
 class CloudSyncSheet extends StatefulWidget {
-  const CloudSyncSheet({super.key});
+  final bool autoSyncOnOpen;
+
+  const CloudSyncSheet({
+    super.key,
+    this.autoSyncOnOpen = true,
+  });
 
   static Future<void> show(BuildContext context) {
     return showModalBottomSheet(
@@ -28,6 +36,114 @@ class CloudSyncSheet extends StatefulWidget {
 }
 
 class _CloudSyncSheetState extends State<CloudSyncSheet> {
+  StreamSubscription<SyncStatus>? _statusSub;
+  StreamSubscription<int>? _outboxSub;
+  StreamSubscription<DateTime?>? _lastSyncSub;
+  ConnectivityService? _connectivityService;
+  bool _isManualSyncing = false;
+  String? _inlineFeedback;
+  bool _inlineFeedbackIsError = false;
+  bool _listenersAttached = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_listenersAttached) return;
+    _listenersAttached = true;
+
+    final syncService = Provider.of<SyncService>(context, listen: false);
+    _connectivityService = Provider.of<ConnectivityService?>(
+      context,
+      listen: false,
+    );
+
+    _statusSub = syncService.statusStream.listen((_) {
+      if (mounted) setState(() {});
+    });
+    _outboxSub = syncService.outboxCountStream.listen((_) {
+      if (mounted) setState(() {});
+    });
+    _lastSyncSub = syncService.lastSyncedAtStream.listen((_) {
+      if (mounted) setState(() {});
+    });
+
+    if (widget.autoSyncOnOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final online = _isCurrentlyOnline(syncService);
+        if (online) {
+          _runSync(silent: true);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _statusSub?.cancel();
+    _outboxSub?.cancel();
+    _lastSyncSub?.cancel();
+    super.dispose();
+  }
+
+  bool _isCurrentlyOnline(SyncService syncService) {
+    if (_connectivityService != null) {
+      return _connectivityService!.isOnline;
+    }
+    return syncService.currentStatus != SyncStatus.offline;
+  }
+
+  Future<void> _runSync({bool silent = false}) async {
+    if (_isManualSyncing) return;
+    final syncService = context.read<SyncService>();
+    setState(() {
+      _isManualSyncing = true;
+      if (!silent) {
+        _inlineFeedback = null;
+        _inlineFeedbackIsError = false;
+      }
+    });
+
+    try {
+      final report = await syncService.syncNow(retryQuarantined: !silent);
+      if (!mounted) return;
+
+      if (report.isFullySynced ||
+          report.outcome == SyncOperationOutcome.success) {
+        setState(() {
+          _inlineFeedback = 'Synced all trips & expenses';
+          _inlineFeedbackIsError = false;
+        });
+        if (!silent) {
+          KithSuccessToast.show(context, 'Synced all trips & expenses');
+        }
+      } else if (syncService.currentStatus == SyncStatus.offline ||
+          (report.errorMessage?.toLowerCase().contains('internet') ?? false)) {
+        setState(() {
+          _inlineFeedback =
+              'Offline • Saved locally. Will auto-sync when back online.';
+          _inlineFeedbackIsError = true;
+        });
+      } else {
+        setState(() {
+          _inlineFeedback = report.errorMessage ??
+              'Some changes could not be synced right now.';
+          _inlineFeedbackIsError = true;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _inlineFeedback = 'Sync failed: $e';
+        _inlineFeedbackIsError = true;
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isManualSyncing = false);
+      }
+    }
+  }
+
   Future<void> _clearAllStuck() async {
     final syncService = context.read<SyncService>();
     if (syncService.quarantinedCount > 0) {
@@ -46,30 +162,49 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
     final now = DateTime.now();
     final diff = now.difference(time);
     if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return 'Today at ${DateFormat.jm().format(time)}';
+    if (diff.inMinutes == 1) return '1 min ago';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} mins ago';
+    if (diff.inHours < 24 && time.day == now.day) {
+      return 'Today, ${DateFormat.jm().format(time)}';
+    }
     return DateFormat('MMM d, h:mm a').format(time);
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final authVm = context.watch<AuthViewModel>();
-    final syncService = context.watch<SyncService>();
+    final authVm = Provider.of<AuthViewModel?>(context);
+    final syncService = Provider.of<SyncService>(context);
+    final connectivity = Provider.of<ConnectivityService?>(context);
+
     final pendingCount = syncService.pendingCount;
     final quarantinedCount = syncService.quarantinedCount;
-    final lastSync = authVm.lastSyncTime;
+    final lastSync = syncService.lastSyncedAt ?? authVm?.lastSyncTime;
+    final isOnline = connectivity?.isOnline ??
+        (syncService.currentStatus != SyncStatus.offline);
+    final isSyncing =
+        _isManualSyncing || syncService.currentStatus == SyncStatus.syncing;
+
     final hasStuckIssues = quarantinedCount > 0 ||
         (pendingCount > 0 &&
             (syncService.currentStatus == SyncStatus.error ||
                 syncService.lastErrorMessage != null));
 
+    const oceanTeal = Color(0xFF0D9488);
+    const emerald = Color(0xFF16A34A);
+
     return Container(
+      key: const ValueKey('cloud_sync_sheet'),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurfaceCard : AppColors.lightSurfaceCard,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, AppSpacing.xl),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.md,
+        AppSpacing.lg,
+        AppSpacing.xl,
+      ),
       child: SafeArea(
         top: false,
         child: Column(
@@ -96,12 +231,12 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
                   width: 42,
                   height: 42,
                   decoration: BoxDecoration(
-                    color: AppColors.emeraldPrimary.withValues(alpha: 0.12),
+                    color: oceanTeal.withValues(alpha: 0.12),
                     borderRadius: AppRadius.mdBorder,
                   ),
                   child: const Icon(
                     Icons.cloud_sync_rounded,
-                    color: AppColors.emeraldPrimary,
+                    color: oceanTeal,
                     size: 24,
                   ),
                 ),
@@ -124,65 +259,245 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: AppSpacing.lg),
+            const SizedBox(height: AppSpacing.md),
 
-            // Status Card (100% Autonomous Sync)
+            // Live Backend Connection Status Pill
+            Container(
+              key: const ValueKey('cloud_sync_connection_pill'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: isOnline
+                    ? emerald.withValues(alpha: isDark ? 0.14 : 0.08)
+                    : AppColors.amberAccent.withValues(alpha: isDark ? 0.14 : 0.1),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: isOnline
+                      ? emerald.withValues(alpha: 0.25)
+                      : AppColors.amberAccent.withValues(alpha: 0.3),
+                  width: 1,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isOnline ? emerald : AppColors.amberAccent,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isOnline
+                          ? 'Connected to Cloud • PostgreSQL'
+                          : 'Offline • Saved locally',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: isOnline
+                            ? (isDark ? AppColors.positiveGreenDark : emerald)
+                            : (isDark
+                                ? AppColors.amberAccent
+                                : const Color(0xFFB45309)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+
+            // Live Status Card
             SurfaceCard(
-              backgroundColor: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
+              backgroundColor: isDark
+                  ? AppColors.darkSurfaceSubtle
+                  : AppColors.lightSurfaceSubtle,
               padding: const EdgeInsets.all(AppSpacing.lg),
               child: Column(
                 children: [
-                    // Status Badge Icon
-                    Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: pendingCount > 0
-                            ? AppColors.amberAccent.withValues(alpha: 0.15)
-                            : AppColors.emeraldPrimary.withValues(alpha: 0.15),
-                      ),
-                      child: Icon(
-                        pendingCount > 0 ? Icons.hourglass_top_rounded : Icons.check_circle_rounded,
-                        color: pendingCount > 0 ? AppColors.amberAccent : AppColors.emeraldPrimary,
-                        size: 32,
-                      ),
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isSyncing
+                          ? oceanTeal.withValues(alpha: 0.15)
+                          : (pendingCount > 0
+                              ? AppColors.amberAccent.withValues(alpha: 0.15)
+                              : emerald.withValues(alpha: 0.15)),
                     ),
-                    const SizedBox(height: AppSpacing.md),
-                    Text(
-                      pendingCount > 0
-                          ? '$pendingCount pending ${pendingCount == 1 ? 'change' : 'changes'}'
-                          : 'Up to date',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                      ),
+                    child: isSyncing
+                        ? const Padding(
+                            padding: EdgeInsets.all(14),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.6,
+                              color: oceanTeal,
+                            ),
+                          )
+                        : Icon(
+                            pendingCount > 0
+                                ? Icons.hourglass_top_rounded
+                                : Icons.check_circle_rounded,
+                            color:
+                                pendingCount > 0 ? AppColors.amberAccent : emerald,
+                            size: 32,
+                          ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    isSyncing
+                        ? 'Syncing with Cloud...'
+                        : (pendingCount > 0
+                            ? '$pendingCount pending ${pendingCount == 1 ? 'change' : 'changes'} waiting to upload'
+                            : '0 pending changes'),
+                    key: const ValueKey('cloud_sync_pending_text'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: pendingCount == 0 && !isSyncing
+                          ? emerald
+                          : (isDark
+                              ? AppColors.darkTextPrimary
+                              : AppColors.lightTextPrimary),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      pendingCount > 0
-                          ? 'Changes are safely stored locally and will push online'
-                          : "You're all caught up across all devices",
-                      textAlign: TextAlign.center,
-                      style: AppTypography.bodySmall(isDark: isDark),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    Divider(height: 1, color: isDark ? Colors.white10 : Colors.black12),
-                    const SizedBox(height: AppSpacing.md),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Last synced:',
-                          style: TextStyle(fontSize: 12, color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    pendingCount > 0
+                        ? 'Changes are safely stored locally and ready to upload'
+                        : "You're all caught up across all devices",
+                    textAlign: TextAlign.center,
+                    style: AppTypography.bodySmall(isDark: isDark),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Divider(
+                    height: 1,
+                    color: isDark ? Colors.white10 : Colors.black12,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Last synced:',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark
+                              ? AppColors.darkTextMuted
+                              : AppColors.lightTextMuted,
                         ),
+                      ),
+                      Text(
+                        _formatLastSync(lastSync),
+                        key: const ValueKey('cloud_sync_last_synced_text'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: isDark
+                              ? AppColors.darkTextPrimary
+                              : AppColors.lightTextPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            if (_inlineFeedback != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Container(
+                key: const ValueKey('cloud_sync_feedback_banner'),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: _inlineFeedbackIsError
+                      ? AppColors.amberAccent.withValues(alpha: 0.12)
+                      : emerald.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  _inlineFeedback!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: _inlineFeedbackIsError
+                        ? (isDark
+                            ? AppColors.amberAccent
+                            : const Color(0xFFB45309))
+                        : (isDark ? AppColors.positiveGreenDark : emerald),
+                  ),
+                ),
+              ),
+            ],
+
+            if (hasStuckIssues) ...[
+              const SizedBox(height: AppSpacing.md),
+              SurfaceCard(
+                backgroundColor:
+                    isDark ? const Color(0xFF2B1116) : const Color(0xFFFFF1F2),
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.warning_amber_rounded,
+                          color: Color(0xFFE11D48),
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
                         Text(
-                          _formatLastSync(lastSync),
+                          quarantinedCount > 0
+                              ? '$quarantinedCount change${quarantinedCount > 1 ? "s" : ""} need review'
+                              : '$pendingCount change${pendingCount > 1 ? "s" : ""} waiting for network',
                           style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color:
+                                isDark ? Colors.white : const Color(0xFF9F1239),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      syncService.lastErrorMessage ??
+                          'Offline changes are preserved safely and will auto-upload in the background.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color:
+                            isDark ? Colors.white70 : const Color(0xFF881337),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: isSyncing ? null : () => _runSync(),
+                          child: const Text(
+                            'Retry Now',
+                            style: TextStyle(
+                              color: oceanTeal,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _clearAllStuck,
+                          child: const Text(
+                            'Dismiss',
+                            style: TextStyle(
+                              color: Color(0xFFE11D48),
+                              fontSize: 13,
+                            ),
                           ),
                         ),
                       ],
@@ -190,76 +505,71 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
                   ],
                 ),
               ),
-              if (hasStuckIssues) ...[
-                const SizedBox(height: AppSpacing.md),
-                SurfaceCard(
-                  backgroundColor: isDark ? const Color(0xFF2B1116) : const Color(0xFFFFF1F2),
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.warning_amber_rounded, color: Color(0xFFE11D48), size: 20),
-                          const SizedBox(width: 8),
-                          Text(
-                            quarantinedCount > 0
-                                ? '$quarantinedCount change${quarantinedCount > 1 ? "s" : ""} need review'
-                                : '$pendingCount change${pendingCount > 1 ? "s" : ""} waiting for network',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: isDark ? Colors.white : const Color(0xFF9F1239),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        syncService.lastErrorMessage ??
-                            'Offline changes are preserved safely and will auto-upload in the background.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDark ? Colors.white70 : const Color(0xFF881337),
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          TextButton(
-                            onPressed: () async {
-                              await syncService.flushOutbox(
-                                force: true,
-                                retryQuarantined: true,
-                              );
-                              if (mounted) setState(() {});
-                            },
-                            child: const Text(
-                              'Retry Now',
-                              style: TextStyle(
-                                color: AppColors.emeraldPrimary,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: _clearAllStuck,
-                            child: const Text('Dismiss', style: TextStyle(color: Color(0xFFE11D48), fontSize: 13)),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+            ],
 
             const SizedBox(height: AppSpacing.lg),
 
-            // Passive Close Button (zero manual sync trigger)
+            // Primary Interactive Sync Now CTA
+            RelicTactileScale(
+              enabled: !isSyncing,
+              onTap: isSyncing ? null : () => _runSync(),
+              child: Container(
+                key: const ValueKey('cloud_sync_now_btn'),
+                height: 50,
+                decoration: BoxDecoration(
+                  color: isSyncing
+                      ? oceanTeal.withValues(alpha: 0.7)
+                      : oceanTeal,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (isSyncing) ...[
+                      const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'Syncing...',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ] else ...[
+                      const Icon(
+                        Icons.sync_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Sync Now',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: AppSpacing.sm),
+
+            // Secondary Close Button
             AppButton(
-              text: 'Done',
+              text: 'Close',
+              variant: AppButtonVariant.secondary,
               isFullWidth: true,
               onPressed: () => Navigator.of(context).pop(),
             ),
