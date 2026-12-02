@@ -20,6 +20,7 @@ import '../../../../core/widgets/surface_card.dart';
 import '../../../../data/repositories/expense_repository.dart';
 import '../../../../data/repositories/user_repository.dart';
 import '../../../../data/services/local_storage_service.dart';
+import '../../../../domain/engine/hisab_reconciliation.dart';
 import '../../../../domain/models/balance_summary.dart';
 import '../../../../domain/models/payment_verification_request.dart';
 import '../../../../domain/models/trip.dart';
@@ -719,6 +720,15 @@ class _SettlementSheetState extends State<SettlementSheet> {
       return matches && (isSettled || st == 'paid' || st == 'confirmed' || st == 'completed');
     }).toList();
 
+    final hisab = computeHisabReconciliation(
+      fromMemberId: fromMemberId,
+      toMemberId: toMemberId,
+      expenses: allExpenses,
+      settledDirectTransfers: directSettlements,
+    );
+    totalAPaidForB = hisab.totalAPaidForBInPaise;
+    totalBPaidForA = hisab.totalBPaidForAInPaise;
+
     showKithModalBottomSheet<void>(
       context: context,
       builder: (modalCtx) {
@@ -973,6 +983,110 @@ class _SettlementSheetState extends State<SettlementSheet> {
                               Text(CurrencyFormatter.formatPaise(totalBPaidForA, currencyCode: widget.trip.currencyCode), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                             ],
                           ),
+                          if (hisab.hasPartialPayments) ...[
+                            const Divider(height: 14),
+                            const Text(
+                              'Partial / Advance Payments',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0D9488),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            for (final line in hisab.partialPaymentLines) ...[
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${line.expenseTitle} • ${line.note}',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '-${CurrencyFormatter.formatPaise(line.amountInPaise, currencyCode: widget.trip.currencyCode)}',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF0D9488),
+                                        fontFeatures: [FontFeature.tabularFigures()],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 2),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Advance / Partial Paid:',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                ),
+                                Text(
+                                  '-${CurrencyFormatter.formatPaise(hisab.totalPartialPaidInPaise, currencyCode: widget.trip.currencyCode)}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF0D9488),
+                                    fontFeatures: [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Expanded(
+                                  child: Text(
+                                    'Remaining Balance:',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                Flexible(
+                                  child: Text(
+                                    '${CurrencyFormatter.formatPaise(hisab.totalPartialRemainingInPaise, currencyCode: widget.trip.currencyCode)} '
+                                    'out of ${CurrencyFormatter.formatPaise(hisab.totalPartialExpenseBillInPaise, currencyCode: widget.trip.currencyCode)}',
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+                                      fontFeatures: const [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (hisab.totalDirectSettledInPaise != 0) ...[
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Direct Settlements Paid:', style: TextStyle(fontSize: 12)),
+                                Text(
+                                  '-${CurrencyFormatter.formatPaise(hisab.totalDirectSettledInPaise, currencyCode: widget.trip.currencyCode)}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF0D9488),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                           const Divider(height: 16),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
