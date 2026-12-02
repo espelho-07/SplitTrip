@@ -51,7 +51,7 @@ class DatabaseManager {
         this.isReady = false;
         this.lastError = err.message;
         console.error('[Kith Database] PostgreSQL initialization error:', err.message);
-        if (process.env.NODE_ENV === 'production') {
+        if (process.env.NODE_ENV === 'production' && process.env.DB_ENGINE !== 'memory') {
           throw err;
         }
       }

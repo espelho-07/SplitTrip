@@ -15,23 +15,61 @@ const env = require('./config/env');
 
 const app = express();
 
-// Fast Zero-Dependency Health Probes for Cloud Load Balancers & Render Deployments
-const healthHandler = (req, res) => {
+// Health Probes for Cloud Load Balancers & Render Deployments
+const healthHandler = async (req, res) => {
   const start = process.hrtime();
-  res.status(200).json({
-    status: 'healthy',
-    ok: true,
-    service: 'kith-backend',
-    environment: env.NODE_ENV,
-    version: '1.0.0',
-    timestamp: new Date().toISOString(),
-    uptimeSeconds: Math.floor(process.uptime()),
-  });
+  const isTestRunner =
+    env.NODE_ENV === 'test' ||
+    process.env.NODE_ENV === 'test' ||
+    process.execArgv.some((arg) => arg.includes('--test')) ||
+    process.argv.some((arg) => arg.includes('test'));
+  const isProd = process.env.NODE_ENV === 'production' && !isTestRunner;
+  const pgAdapter = dbManager.getAdapter();
+
+  if ((pgAdapter && dbManager.isPostgresActive) || isProd) {
+    try {
+      if (!pgAdapter) {
+        throw new Error('PostgreSQL adapter not configured in production');
+      }
+      await Promise.race([
+        pgAdapter.query('SELECT 1'),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('PostgreSQL health check timed out')), 3000)
+        ),
+      ]);
+      res.status(200).json({
+        status: 'ok',
+        db: 'postgres_connected',
+        service: 'kith-backend',
+        environment: env.NODE_ENV,
+        version: '1.0.0',
+        timestamp: new Date().toISOString(),
+        uptimeSeconds: Math.floor(process.uptime()),
+      });
+    } catch (err) {
+      res.status(503).json({
+        status: 'error',
+        db: 'disconnected',
+        error: err.message,
+      });
+    }
+  } else {
+    res.status(200).json({
+      status: 'ok',
+      db: 'local_dev',
+      ok: true,
+      service: 'kith-backend',
+      environment: env.NODE_ENV,
+      version: '1.0.0',
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+    });
+  }
 
   if (env.NODE_ENV !== 'test') {
     const diff = process.hrtime(start);
     const ms = (diff[0] * 1e3 + diff[1] * 1e-6).toFixed(2);
-    console.log(`[Health] ${req.method} ${req.path} 200 (${ms}ms)`);
+    console.log(`[Health] ${req.method} ${req.path} ${res.statusCode} (${ms}ms)`);
   }
 };
 

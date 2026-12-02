@@ -72,4 +72,13 @@ describe('Health & Readiness Subsystem Tests (Render Hotfix Verification)', () =
     assert.strictEqual(jsonStr.includes('secret'), false);
     assert.strictEqual(jsonStr.includes('kith_sess'), false);
   });
+
+  it('GET /api/version returns HTTP 200 with ok status, version, and featureFlags', async () => {
+    const res = await fetch(`${BASE_URL}/api/version`);
+    assert.strictEqual(res.status, 200);
+    const data = await res.json();
+    assert.strictEqual(data.status, 'ok');
+    assert.ok(typeof data.version === 'string' && data.version.length > 0);
+    assert.ok(data.featureFlags && typeof data.featureFlags === 'object');
+  });
 });

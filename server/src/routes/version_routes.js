@@ -15,6 +15,9 @@ router.get(['/', '/check'], (req, res) => {
 
   const status = versionService.checkVersion(clientVersion);
   res.status(200).json({
+    status: 'ok',
+    version: status.latestVersion || '1.0.0',
+    featureFlags: status.featureFlags || {},
     data: status,
   });
 });
