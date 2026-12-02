@@ -456,6 +456,63 @@ class NotificationService {
   }
 
   /**
+   * Dispatches notifications and push alerts when the host requests all un-synced
+   * members to sync their expenses before closing the trip.
+   */
+  async notifyTripCompletionSyncRequested({ trip, actor, targetMembers = [] }) {
+    if (!trip || !actor || !Array.isArray(targetMembers) || targetMembers.length === 0) {
+      return [];
+    }
+    const pushService = require('./push_notification_service');
+    const actorName = actor.displayName || 'Host';
+    const tripName = trip.name || 'Trip';
+    const route = `/trip/${trip.id}?action=sync_for_completion`;
+    const title = 'Sync Expenses to Close Trip';
+    const body = `Host is closing ${tripName} — Sync your expenses now`;
+
+    const created = [];
+    for (const member of targetMembers) {
+      const recipientUserId = member?.userId;
+      if (!recipientUserId || recipientUserId.startsWith('unclaimed_') || recipientUserId === actor.id) {
+        continue;
+      }
+
+      const notification = this.createNotification({
+        recipientUserId,
+        actorUserId: actor.id,
+        actorName,
+        tripId: trip.id,
+        tripName,
+        type: 'TRIP_COMPLETION_REQUESTED',
+        title,
+        body,
+        route,
+        metadata: {
+          tripId: trip.id,
+          tripName,
+          memberId: member.id,
+        },
+      });
+      created.push(notification);
+
+      pushService.sendToUser(db, recipientUserId, {
+        title,
+        body,
+        data: {
+          type: 'trip_completion_requested',
+          tripId: trip.id,
+          tripName,
+          actorUserId: actor.id,
+          actorName,
+          route,
+          channelId: 'kith_activity',
+        },
+      });
+    }
+    return created;
+  }
+
+  /**
    * Dispatches notifications and push alerts when a member blocks completion (responds NO).
    */
   async notifyTripCompletionBlocked({ trip, member, actor, note, realtimeHub = null }) {

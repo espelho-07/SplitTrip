@@ -365,6 +365,24 @@ class TripDetailViewModel extends ChangeNotifier {
         }
       }
 
+      if (event.type == 'TRIP_COMPLETION_REQUESTED' ||
+          event.type == 'trip_completion_requested') {
+        final requestedBy = event.data['requestedByUserId']?.toString();
+        final targetUserIds = (event.data['targetUserIds'] as List?)
+            ?.map((e) => e.toString())
+            .toList();
+        final isTargeted = targetUserIds == null ||
+            targetUserIds.isEmpty ||
+            (_currentUserId != null && targetUserIds.contains(_currentUserId));
+        if (isTargeted && requestedBy != _currentUserId) {
+          _notificationEventController.add({
+            ...event.data,
+            'eventType': 'TRIP_COMPLETION_REQUESTED',
+          });
+        }
+        return;
+      }
+
       // ── Expense delta events (in-memory instant apply) ──────────────────────
       if (event.type == 'expense_added') {
         if (event.data['expense'] is Map<String, dynamic>) {

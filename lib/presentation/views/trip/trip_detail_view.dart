@@ -59,9 +59,9 @@ import 'widgets/member_spend_breakdown_sheet.dart';
 import 'widgets/nearby_sync_badge.dart';
 import 'widgets/nearby_trip_friends_radar_sheet.dart';
 import 'widgets/offline_qr_sync_sheet.dart';
+import 'widgets/trip_completion_sheet.dart';
 import 'widgets/trip_sync_sheet.dart';
 import 'widgets/settlement_sheet.dart';
-import 'widgets/trip_completion_verification_sheet.dart';
 import 'widgets/trip_reopen_sheet.dart';
 import 'widgets/trip_qr_sheet.dart';
 import '../../../data/sync/cascade_offline_sync_orchestrator.dart';
@@ -119,6 +119,18 @@ class _TripDetailViewState extends State<TripDetailView> {
 
     final vm = context.read<TripDetailViewModel>();
     _notifSubscription = vm.notificationEvents.listen((notif) async {
+      if (!mounted) return;
+      if (notif['eventType'] == 'TRIP_COMPLETION_REQUESTED') {
+        final tripId = notif['tripId']?.toString() ?? widget.tripId;
+        final tripName =
+            notif['tripName']?.toString() ?? vm.trip?.name ?? 'this trip';
+        await TripCompletionSyncPrompt.show(
+          context,
+          tripId: tripId,
+          tripName: tripName,
+        );
+        return;
+      }
       if (mounted) {
         final payerName = notif['payerName'] as String? ?? 'A friend';
         final amountInPaise = notif['amountInPaise'] as int? ?? 0;
@@ -571,7 +583,7 @@ class _TripDetailViewState extends State<TripDetailView> {
       return;
     }
 
-    TripCompletionVerificationSheet.show(
+    TripCompletionSheet.show(
       context,
       tripId: trip.id,
       onTripCompleted: () {

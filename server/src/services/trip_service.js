@@ -1322,6 +1322,69 @@ class TripService {
     };
   }
 
+  async requestCompletionSync(
+    tripId,
+    currentUserId,
+    { unSyncedMemberIds = [], skippedMemberIds = [] } = {},
+    realtimeHub = null
+  ) {
+    const trip = db.get('trips', tripId);
+    if (!trip) throw AppError.notFound('Trip not found');
+
+    const authMember = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === currentUserId);
+    if (!authMember) throw AppError.forbidden('Not a member of this trip');
+
+    if (trip.creatorId !== currentUserId && authMember.role !== 'creator') {
+      throw AppError.forbidden('Only the trip owner can request completion sync');
+    }
+
+    const skippedSet = new Set(Array.isArray(skippedMemberIds) ? skippedMemberIds.map(String) : []);
+    const requestedSet = new Set(Array.isArray(unSyncedMemberIds) ? unSyncedMemberIds.map(String) : []);
+
+    const allMembers = db.find('trip_members', (m) => m.tripId === tripId);
+    const targetMembers = allMembers.filter((m) => {
+      if (m.isDeleted || m.status === 'merged' || m.mergedIntoMemberId) return false;
+      if (m.isVirtual || (m.userId && m.userId.startsWith('unclaimed_'))) return false;
+      if (m.userId === currentUserId || m.id === authMember.id) return false;
+      if (skippedSet.has(m.id)) return false;
+      if (requestedSet.size > 0 && !requestedSet.has(m.id)) return false;
+      return true;
+    });
+
+    const targetMemberIds = targetMembers.map((m) => m.id);
+    const targetUserIds = targetMembers.map((m) => m.userId).filter(Boolean);
+    const now = new Date().toISOString();
+
+    if (realtimeHub) {
+      realtimeHub.broadcastToTrip(tripId, 'TRIP_COMPLETION_REQUESTED', {
+        tripId,
+        tripName: trip.name,
+        requestedByUserId: currentUserId,
+        requestedByName: authMember.displayName,
+        targetMemberIds,
+        targetUserIds,
+        skippedMemberIds: Array.from(skippedSet),
+        timestamp: now,
+      });
+    }
+
+    await notificationService.notifyTripCompletionSyncRequested({
+      trip,
+      actor: { id: currentUserId, displayName: authMember.displayName },
+      targetMembers,
+    });
+
+    return {
+      tripId,
+      tripName: trip.name,
+      requested: true,
+      targetMemberIds,
+      targetUserIds,
+      skippedMemberIds: Array.from(skippedSet),
+      timestamp: now,
+    };
+  }
+
   requestCompletionConsent(tripId, currentUserId, memberId, realtimeHub = null) {
     const trip = db.get('trips', tripId);
     if (!trip) throw AppError.notFound('Trip not found');
@@ -1629,7 +1692,18 @@ class TripService {
     };
   }
 
-  completeTrip(tripId, currentUserId, { completionMode = 'NORMAL', expectedRevision = null, isOwnerOnline = true } = {}, realtimeHub = null) {
+  completeTrip(
+    tripId,
+    currentUserId,
+    {
+      completionMode = 'NORMAL',
+      expectedRevision = null,
+      isOwnerOnline = true,
+      skippedMemberIds = [],
+      forceComplete = false,
+    } = {},
+    realtimeHub = null
+  ) {
     const trip = db.get('trips', tripId);
     if (!trip) throw AppError.notFound('Trip not found');
 
@@ -1659,40 +1733,54 @@ class TripService {
       );
     }
 
+    const normalizedSkipped = Array.isArray(skippedMemberIds)
+      ? Array.from(new Set(skippedMemberIds.map(String).filter(Boolean)))
+      : [];
+    const skippedSet = new Set(normalizedSkipped);
+
     const normalizedMode = (completionMode || 'NORMAL').toUpperCase();
-    const isForced = normalizedMode === 'FORCED_WITH_PENDING_SYNC' || normalizedMode === 'FORCED';
+    const isForced =
+      forceComplete === true ||
+      normalizedMode === 'FORCED_WITH_PENDING_SYNC' ||
+      normalizedMode === 'FORCED';
 
     if (!isForced) {
       const syncStatus = this.getTripSyncStatus(tripId, currentUserId, realtimeHub);
+      const activeParticipants = syncStatus.participants.filter(
+        (p) => !skippedSet.has(p.memberId)
+      );
 
-      // Financial Integrity Check: If any member has pending mutations / un-synced expenses
-      const hasPendingExpenses = syncStatus.participants.some((p) => (p.pendingCount || 0) > 0);
+      // Financial Integrity Check: If any non-skipped member has pending mutations / un-synced expenses
+      const hasPendingExpenses = activeParticipants.some((p) => (p.pendingCount || 0) > 0);
       if (hasPendingExpenses) {
         throw AppError.badRequest('Some expenses are still waiting to sync. Please synchronize them before completing this trip.');
       }
 
       // Member Consent Check:
-      // 1. If any member has explicitly rejected completion (UNAVAILABLE)
-      const rejected = syncStatus.participants.filter((p) => !p.isVirtual && p.consentStatus === 'UNAVAILABLE');
+      // 1. If any non-skipped member has explicitly rejected completion (UNAVAILABLE)
+      const rejected = activeParticipants.filter((p) => !p.isVirtual && p.consentStatus === 'UNAVAILABLE');
       if (rejected.length > 0) {
         throw AppError.badRequest(
           `Completion blocked: ${rejected.map((m) => m.displayName).join(', ')} indicated they are unavailable or have unsettled expenses.`
         );
       }
 
-      // 2. If any member has a pending consent request
-      const pending = syncStatus.participants.filter((p) => !p.isVirtual && p.consentStatus === 'PENDING');
+      // 2. If any non-skipped member has a pending consent request
+      const pending = activeParticipants.filter((p) => !p.isVirtual && p.consentStatus === 'PENDING');
       if (pending.length > 0) {
         throw AppError.badRequest(
           `Cannot complete trip: Waiting for confirmation from ${pending.map((m) => m.displayName).join(', ')}.`
         );
       }
 
-      // 3. If any member is un-synced or offline without consent
-      if (!syncStatus.isFullySynced) {
+      // 3. If any non-skipped member is un-synced or offline without consent
+      const unsyncedActive = activeParticipants.filter(
+        (p) => !p.isVirtual && (p.syncStatus !== 'synced' || (p.pendingCount || 0) > 0)
+      );
+      if (unsyncedActive.length > 0) {
         throw AppError.badRequest(
           'Cannot complete trip normally: one or more participants have un-synced changes. Use forced completion if intended.',
-          { unsyncedCount: syncStatus.unsyncedParticipantsCount, participants: syncStatus.participants }
+          { unsyncedCount: unsyncedActive.length, participants: syncStatus.participants }
         );
       }
     }
@@ -1706,6 +1794,8 @@ class TripService {
       completionMode: targetMode,
       completedAt: now,
       completedBy: currentUserId,
+      skippedMemberIds: normalizedSkipped,
+      forceComplete: isForced,
       revision: currentRevision + 1,
       updatedAt: now,
     });

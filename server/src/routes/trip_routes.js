@@ -263,14 +263,30 @@ router.get('/:id/lifecycle-history', (req, res, next) => {
   }
 });
 
+// POST /api/trips/:id/request-completion-sync - Broadcast TRIP_COMPLETION_REQUESTED & push alert to un-synced members
+router.post('/:id/request-completion-sync', async (req, res, next) => {
+  try {
+    const { unSyncedMemberIds, skippedMemberIds } = req.body || {};
+    const result = await tripService.requestCompletionSync(
+      req.params.id,
+      req.user.id,
+      { unSyncedMemberIds, skippedMemberIds },
+      realtimeHub
+    );
+    res.status(200).json({ data: result });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // POST /api/trips/:id/complete - Complete trip with sync verification & optional force mode
 router.post('/:id/complete', (req, res, next) => {
   try {
-    const { completionMode, expectedRevision, isOwnerOnline } = req.body;
+    const { completionMode, expectedRevision, isOwnerOnline, skippedMemberIds, forceComplete } = req.body || {};
     const trip = tripService.completeTrip(
       req.params.id,
       req.user.id,
-      { completionMode, expectedRevision, isOwnerOnline },
+      { completionMode, expectedRevision, isOwnerOnline, skippedMemberIds, forceComplete },
       realtimeHub
     );
     res.status(200).json({ data: trip });

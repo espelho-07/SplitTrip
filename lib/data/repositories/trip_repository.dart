@@ -1126,6 +1126,26 @@ class TripRepository {
     }
   }
 
+  /// Requests all un-synced members to flush their offline expenses via push + WebSocket
+  /// (`TRIP_COMPLETION_REQUESTED`) so the host can close the trip.
+  Future<Map<String, dynamic>> requestCompletionSync({
+    required String tripId,
+    List<String> unSyncedMemberIds = const [],
+    List<String> skippedMemberIds = const [],
+  }) async {
+    final res = await apiClient.post(
+      '/trips/$tripId/request-completion-sync',
+      body: {
+        'unSyncedMemberIds': unSyncedMemberIds,
+        'skippedMemberIds': skippedMemberIds,
+      },
+    );
+    if (res is Map<String, dynamic>) {
+      return res;
+    }
+    throw const NetworkException(message: 'Failed to send completion sync request');
+  }
+
   /// Atomically completes a trip with server-side sync verification, member consent, and concurrency protection.
   /// Rule: The trip owner MUST be online. If offline, completion is blocked without local queue bypass.
   Future<Trip> completeTrip({
@@ -1133,9 +1153,11 @@ class TripRepository {
     required String completionMode, // 'NORMAL' or 'FORCED_WITH_PENDING_SYNC'
     int? expectedRevision,
     bool isOwnerOnline = true,
+    List<String> skippedMemberIds = const [],
+    bool forceComplete = false,
   }) async {
     debugPrint(
-      '[TripRepository] TRIP COMPLETION REQUEST: tripId=$tripId, mode=$completionMode, isOwnerOnline=$isOwnerOnline',
+      '[TripRepository] TRIP COMPLETION REQUEST: tripId=$tripId, mode=$completionMode, isOwnerOnline=$isOwnerOnline, skipped=${skippedMemberIds.length}, force=$forceComplete',
     );
 
 
@@ -1145,7 +1167,7 @@ class TripRepository {
       );
     }
 
-    final normalizedMode = completionMode.toUpperCase();
+    final normalizedMode = forceComplete ? 'FORCED_WITH_PENDING_SYNC' : completionMode.toUpperCase();
     if (normalizedMode == 'NORMAL') {
       try {
         await syncService.flushQueue(apiClient, force: true);
@@ -1163,9 +1185,11 @@ class TripRepository {
       final res = await apiClient.post(
         '/trips/$tripId/complete',
         body: {
-          'completionMode': completionMode,
+          'completionMode': normalizedMode,
           'expectedRevision': expectedRevision,
           'isOwnerOnline': isOwnerOnline,
+          if (skippedMemberIds.isNotEmpty) 'skippedMemberIds': skippedMemberIds,
+          if (forceComplete) 'forceComplete': true,
         },
       );
 
