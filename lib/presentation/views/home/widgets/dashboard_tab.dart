@@ -183,26 +183,35 @@ class DashboardTab extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  l10n.dashGreeting(displayName),
-                  style: GlassTypography.titleLarge(isDark: isDark),
-                ),
-                const SizedBox(width: 6),
-                const Text('👋', style: TextStyle(fontSize: 20)),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              l10n.dashGreetingSub,
-              style: GlassTypography.bodySmall(isDark: isDark),
-            ),
-          ],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      l10n.dashGreeting(displayName),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GlassTypography.titleLarge(isDark: isDark),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Text('👋', style: TextStyle(fontSize: 20)),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                l10n.dashGreetingSub,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GlassTypography.bodySmall(isDark: isDark),
+              ),
+            ],
+          ),
         ),
+        const SizedBox(width: 12),
         // Notifications Button (Enforces 48x48dp target)
         Semantics(
           button: true,
@@ -357,37 +366,47 @@ class DashboardTab extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      userNetPaise > 0
-                          ? l10n.dashYouAreOwed.toUpperCase()
-                          : (userNetPaise < 0 ? l10n.dashYouOwe.toUpperCase() : l10n.dashAllSettled.toUpperCase()),
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.5,
-                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        userNetPaise > 0
+                            ? l10n.dashYouAreOwed.toUpperCase()
+                            : (userNetPaise < 0 ? l10n.dashYouOwe.toUpperCase() : l10n.dashAllSettled.toUpperCase()),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.5,
+                          color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      userNetPaise > 0
-                          ? '+${CurrencyFormatter.formatPaise(userNetPaise, currencyCode: trip.currencyCode)}'
-                          : (userNetPaise < 0
-                              ? '-${CurrencyFormatter.formatPaise(userNetPaise.abs(), currencyCode: trip.currencyCode)}'
-                              : CurrencyFormatter.formatPaise(0, currencyCode: trip.currencyCode)),
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.5,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        color: netColor,
+                      const SizedBox(height: 4),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          userNetPaise > 0
+                              ? '+${CurrencyFormatter.formatPaise(userNetPaise, currencyCode: trip.currencyCode)}'
+                              : (userNetPaise < 0
+                                  ? '-${CurrencyFormatter.formatPaise(userNetPaise.abs(), currencyCode: trip.currencyCode)}'
+                                  : CurrencyFormatter.formatPaise(0, currencyCode: trip.currencyCode)),
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: netColor,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 10),
                 if (userNetPaise != 0)
                   KithButton(
                     label: l10n.dashSettleUp,
