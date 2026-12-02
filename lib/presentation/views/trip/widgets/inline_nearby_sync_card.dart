@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../core/design_system/relic_primitives.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -293,13 +294,10 @@ class _InlineNearbySyncCardState extends State<InlineNearbySyncCard>
                           elevation: 0,
                         ),
                         icon: _isScanningHotspot
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
+                            ? const RelicSkeletonShimmer(
+                                width: 18,
+                                height: 14,
+                                borderRadius: 6,
                               )
                             : const Icon(Icons.wifi_tethering_rounded, size: 18),
                         label: Text(

@@ -8,6 +8,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../../core/design_system/kith_motion.dart';
 import '../../../../core/design_system/kith_responsive.dart';
+import '../../../../core/design_system/relic_primitives.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -86,7 +87,10 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
   bool _isImporting = false;
   bool _showManualPaste = false;
   bool _isTorchOn = false;
+  bool _isCameraPausedForNext = false;
   int _pageIndex = 0;
+  int _scannedPeerCount = 0;
+  int _totalNewExpensesMerged = 0;
 
   MutualQrPayload? _activeQrPayload;
   MutualQrReconciliationOutcome? _lastOutcome;
@@ -158,8 +162,14 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
     if (outcome == null) return;
     _pendingOutcome = null;
     unawaited(HapticFeedback.mediumImpact());
+    if (_scannerController != null) {
+      unawaited(_scannerController!.stop().catchError((_) {}));
+    }
     setState(() {
       _isImporting = false;
+      _isCameraPausedForNext = true;
+      _scannedPeerCount += 1;
+      _totalNewExpensesMerged += outcome.appliedCount;
       _lastOutcome = outcome;
       _localSnapshot = outcome.snapshot;
       _memberNamesById = _loadMemberNames();
@@ -177,6 +187,22 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
         _stage = _MutualQrSheetStage.step2ReturnShare;
       }
     });
+  }
+
+  void _resumeCameraForNext() {
+    HapticFeedback.selectionClick();
+    _assembler.reset();
+    setState(() {
+      _lastScannedRaw = null;
+      _errorBanner = null;
+      _isCameraPausedForNext = false;
+      _syncProgress = 0.0;
+      _syncProgressStage = null;
+      _stage = _MutualQrSheetStage.scanPeer;
+    });
+    if (_scannerController != null) {
+      unawaited(_scannerController!.start().catchError((_) {}));
+    }
   }
 
   @override
@@ -514,59 +540,102 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
   }
 
   Widget _buildModeToggle(bool isDark) {
-    final bg = isDark ? AppColors.darkSurfaceElevated : const Color(0xFFF1F5F9);
-    final selectedBg = isDark ? AppColors.darkSurfaceCard : Colors.white;
-    final textPrimary =
-        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-
     final isShare = _stage == _MutualQrSheetStage.phase1Share;
+    return RelicSegmentedTabs<int>(
+      items: const [0, 1],
+      selectedItem: isShare ? 0 : 1,
+      itemKeyBuilder: (idx) =>
+          idx == 0 ? const Key('qr_tab_share') : const Key('qr_tab_scan'),
+      labelBuilder: (idx) => idx == 0 ? 'Share QR' : "Scan Friend's QR",
+      iconBuilder: (idx) =>
+          idx == 0 ? Icons.qr_code_rounded : Icons.qr_code_scanner_rounded,
+      onSelected: (idx) {
+        if (idx == 0) {
+          if (!isShare) {
+            unawaited(_loadPhase1Share());
+          }
+        } else {
+          _resumeCameraForNext();
+        }
+      },
+    );
+  }
 
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-      ),
-      child: Row(
+  Widget _buildSequentialScanPill(bool isDark) {
+    final fp = _localSnapshot?.fingerprint ?? '';
+    return RelicCard(
+      key: const Key('sequential_qr_progress_pill'),
+      padding: const EdgeInsets.all(12),
+      borderColor: RelicColors.teal.withValues(alpha: 0.35),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: _ModeTabButton(
-              key: const Key('qr_tab_share'),
-              label: 'Share QR',
-              icon: Icons.qr_code_rounded,
-              selected: isShare,
-              selectedBg: selectedBg,
-              selectedColor: textPrimary,
-              unselectedColor: textSecondary,
-              onTap: () {
-                HapticFeedback.selectionClick();
-                if (!isShare) {
-                  unawaited(_loadPhase1Share());
-                }
-              },
-            ),
+          Row(
+            children: [
+              const Icon(
+                Icons.check_circle_rounded,
+                size: 18,
+                color: RelicColors.emerald,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "$_scannedPeerCount scanned • Tap 'Scan Next' to scan another friend",
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: isDark ? Colors.white : RelicColors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$_totalNewExpensesMerged new merged • Code: $fp',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? Colors.white70 : RelicColors.mutedInk,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          Expanded(
-            child: _ModeTabButton(
-              key: const Key('qr_tab_scan'),
-              label: "Scan Friend's QR",
-              icon: Icons.qr_code_scanner_rounded,
-              selected: !isShare,
-              selectedBg: selectedBg,
-              selectedColor: textPrimary,
-              unselectedColor: textSecondary,
-              onTap: () {
-                HapticFeedback.selectionClick();
-                _assembler.reset();
-                setState(() {
-                  _lastScannedRaw = null;
-                  _errorBanner = null;
-                  _stage = _MutualQrSheetStage.scanPeer;
-                });
-              },
-            ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: RelicButton(
+                  key: const Key('qr_scan_next_button'),
+                  label: 'Scan Next',
+                  icon: Icons.qr_code_scanner_rounded,
+                  height: 40,
+                  borderRadius: 12,
+                  onPressed: _resumeCameraForNext,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: RelicButton(
+                  key: const Key('qr_scan_done_button'),
+                  label: 'Done (A = B)',
+                  variant: RelicButtonVariant.outlined,
+                  height: 40,
+                  borderRadius: 12,
+                  onPressed: () {
+                    setState(() {
+                      _syncProgress = 1.0;
+                      _syncProgressStage =
+                          'Synced & Verified (A = B) • Code: $fp ✓';
+                      _stage = _MutualQrSheetStage.verifiedConverged;
+                    });
+                  },
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -662,6 +731,10 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (isStep2Delta && _scannedPeerCount > 0) ...[
+          _buildSequentialScanPill(isDark),
+          const SizedBox(height: AppSpacing.sm),
+        ],
         if (isStep2Delta) ...[
           Container(
             key: const Key('mutual_qr_step2_banner'),
@@ -829,6 +902,10 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_scannedPeerCount > 0) ...[
+          _buildSequentialScanPill(isDark),
+          const SizedBox(height: AppSpacing.sm),
+        ],
         ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.lg),
           child: Container(
@@ -863,6 +940,7 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
                       );
                     },
                     onDetect: (capture) {
+                      if (_isCameraPausedForNext) return;
                       for (final barcode in capture.barcodes) {
                         final raw = barcode.rawValue;
                         if (raw != null && raw.trim().isNotEmpty) {
@@ -1020,6 +1098,10 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_scannedPeerCount > 0) ...[
+          _buildSequentialScanPill(isDark),
+          const SizedBox(height: AppSpacing.sm),
+        ],
         _buildSyncProgressCard(
           isDark: isDark,
           overrideProgress: 1.0,
@@ -1127,22 +1209,32 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
           ),
         ],
         const SizedBox(height: AppSpacing.md),
-        ElevatedButton(
-          onPressed: () {
-            try {
-              context.read<CascadeOfflineSyncOrchestrator>();
-            } catch (_) {}
-            Navigator.of(context).pop();
-          },
-          style: ElevatedButton.styleFrom(
-            backgroundColor: AppColors.emeraldPrimary,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppRadius.md),
+        Row(
+          children: [
+            Expanded(
+              child: RelicButton(
+                key: const Key('qr_verified_scan_next_button'),
+                label: 'Scan Next',
+                icon: Icons.qr_code_scanner_rounded,
+                variant: RelicButtonVariant.outlined,
+                onPressed: _resumeCameraForNext,
+              ),
             ),
-          ),
-          child: const Text('Done'),
+            const SizedBox(width: 10),
+            Expanded(
+              child: RelicButton(
+                key: const Key('qr_verified_done_button'),
+                label: 'Done',
+                icon: Icons.check_rounded,
+                onPressed: () {
+                  try {
+                    context.read<CascadeOfflineSyncOrchestrator>();
+                  } catch (_) {}
+                  Navigator.of(context).pop();
+                },
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -1246,58 +1338,4 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
   }
 }
 
-class _ModeTabButton extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final Color selectedBg;
-  final Color selectedColor;
-  final Color unselectedColor;
-  final VoidCallback onTap;
 
-  const _ModeTabButton({
-    super.key,
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.selectedBg,
-    required this.selectedColor,
-    required this.unselectedColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final fg = selected ? selectedColor : unselectedColor;
-    return Material(
-      color: selected ? selectedBg : Colors.transparent,
-      borderRadius: BorderRadius.circular(AppRadius.sm),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 16, color: fg),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: fg,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}

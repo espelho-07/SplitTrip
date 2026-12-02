@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kith_app/core/design_system/kith_motion.dart';
+import 'package:kith_app/core/design_system/relic_primitives.dart';
 import 'package:kith_app/core/widgets/kith_components.dart';
 
 void main() {
@@ -207,5 +208,80 @@ void main() {
       expect(find.byType(KithSkeletonLoader), findsOneWidget);
       expect(find.text('Staggered Item'), findsOneWidget);
     });
+
+    testWidgets(
+      'RelicCard, RelicButton, RelicSegmentedTabs, RelicFloatingToast & RelicSkeletonShimmer render cleanly with zero pink',
+      (tester) async {
+        var selected = 0;
+        var tapped = false;
+        const labels = ['Expenses', 'Balances', 'Members'];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: StatefulBuilder(
+              builder: (context, setState) {
+                return Scaffold(
+                  backgroundColor: RelicColors.canvas,
+                  body: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const RelicFloatingToast(
+                          visible: true,
+                          message: 'Synced cleanly',
+                        ),
+                        const SizedBox(height: 12),
+                        RelicSegmentedTabs<int>(
+                          items: const [0, 1, 2],
+                          selectedItem: selected,
+                          labelBuilder: (i) => labels[i],
+                          onSelected: (i) => setState(() => selected = i),
+                        ),
+                        const SizedBox(height: 12),
+                        RelicCard(
+                          header: const Text('Trip Summary'),
+                          child: Column(
+                            children: [
+                              Text('Active: ${labels[selected]}'),
+                              const SizedBox(height: 8),
+                              const RelicSkeletonShimmer(width: 120, height: 14),
+                              const SizedBox(height: 12),
+                              RelicButton(
+                                label: 'Confirm',
+                                icon: Icons.check_rounded,
+                                onPressed: () => setState(() => tapped = true),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Synced cleanly'), findsOneWidget);
+        expect(find.text('Active: Expenses'), findsOneWidget);
+        expect(find.byType(RelicSkeletonShimmer), findsOneWidget);
+
+        await tester.tap(find.text('Balances'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 260));
+        expect(find.text('Active: Balances'), findsOneWidget);
+
+        await tester.tap(find.text('Confirm'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(tapped, isTrue);
+        expect(tester.takeException(), isNull);
+        expect(RelicColors.teal, isNot(const Color(0xFFFF385C)));
+        expect(RelicColors.ink, isNot(const Color(0xFFFF385C)));
+      },
+    );
   });
 }

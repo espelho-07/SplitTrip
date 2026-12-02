@@ -1961,5 +1961,116 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      '17. Multi-QR Sequential Scan Flow: QR #1 shows floating "1 scanned • Tap \'Scan Next\'" banner, Scan Next resumes, Done (A = B) converges',
+      (tester) async {
+        final tripJson = _sharedTripJson();
+        final devA = await _DeviceHarness.create(
+          deviceId: 'dev_seq_a',
+          userId: 'u1',
+          displayName: 'Darpan',
+          tripJson: tripJson,
+        );
+        final devB = await _DeviceHarness.create(
+          deviceId: 'dev_seq_b',
+          userId: 'u2',
+          displayName: 'Rohan',
+          tripJson: tripJson,
+        );
+        final devC = await _DeviceHarness.create(
+          deviceId: 'dev_seq_c',
+          userId: 'u2',
+          displayName: 'Rohan',
+          tripJson: tripJson,
+        );
+        addTearDown(() {
+          devA.dispose();
+          devB.dispose();
+          devC.dispose();
+        });
+
+        await devB.expenseRepo.addExpense(
+          _makeExpense(
+            id: 'exp_seq_b',
+            title: 'B Fuel',
+            amountInPaise: 40000,
+            paidById: 'mbr_2',
+            createdAt: DateTime.utc(2026, 12, 2, 10, 0),
+          ),
+        );
+        await devC.expenseRepo.addExpense(
+          _makeExpense(
+            id: 'exp_seq_c',
+            title: 'C Snacks',
+            amountInPaise: 20000,
+            paidById: 'mbr_1',
+            createdAt: DateTime.utc(2026, 12, 2, 10, 5),
+          ),
+        );
+
+        final qrB = await devB.mutualQr.buildPhase1QrPayload(
+          tripId: 'trip-goa-recon',
+          senderId: 'u2',
+        );
+        final qrC = await devC.mutualQr.buildPhase1QrPayload(
+          tripId: 'trip-goa-recon',
+          senderId: 'u2',
+        );
+
+        Future<void> Function(String)? simulateScan;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: Scaffold(
+              body: OfflineQrSyncSheet(
+                tripId: 'trip-goa-recon',
+                orchestrator: devA.orchestrator,
+                mutualQrService: devA.mutualQr,
+                syncStageAnimationDuration: Duration.zero,
+                scannerBuilder: (ctx, onScanned) {
+                  simulateScan = onScanned;
+                  return const SizedBox(key: Key('mock_qr_scanner'));
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Switch to Scan Friend's QR tab
+        await tester.tap(find.byKey(const Key('qr_tab_scan')));
+        await tester.pumpAndSettle();
+        expect(simulateScan, isNotNull);
+
+        // Scan Friend 1 (QR #1)
+        await simulateScan!(qrB.qrString);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('sequential_qr_progress_pill')), findsOneWidget);
+        expect(
+          find.text("1 scanned • Tap 'Scan Next' to scan another friend"),
+          findsOneWidget,
+        );
+
+        // Tap Scan Next to resume scanner for Friend 2
+        await tester.tap(find.byKey(const Key('qr_scan_next_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('mock_qr_scanner')), findsOneWidget);
+
+        // Scan Friend 2 (QR #2)
+        await simulateScan!(qrC.qrString);
+        await tester.pumpAndSettle();
+        expect(
+          find.text("2 scanned • Tap 'Scan Next' to scan another friend"),
+          findsOneWidget,
+        );
+
+        // Tap Done (A = B)
+        await tester.tap(find.byKey(const Key('qr_scan_done_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('mutual_qr_verified_banner')), findsOneWidget);
+      },
+    );
   });
 }
