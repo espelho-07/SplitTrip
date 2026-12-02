@@ -710,6 +710,30 @@ class TripDetailViewModel extends ChangeNotifier {
     }
   }
 
+  Future<Trip?> convertMemberToVirtual(
+    String memberId,
+    String currentUserId,
+  ) async {
+    if (_trip == null) return null;
+    try {
+      _trip = await tripRepo.convertMemberToVirtual(
+        tripId: _trip!.id,
+        memberId: memberId,
+      );
+      _balanceSummary = await expenseRepo.getBalanceSummary(
+        trip: _trip!,
+        currentUserId: currentUserId,
+      );
+      _activityLogs = tripRepo.getCachedActivityLogs(_trip!.id);
+      notifyListeners();
+      return _trip;
+    } catch (e) {
+      _errorMessage = KithErrorFormatter.format(e);
+      notifyListeners();
+      rethrow;
+    }
+  }
+
   Future<void> removeMember(String memberId, String currentUserId) async {
     if (_trip == null) return;
     try {

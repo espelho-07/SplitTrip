@@ -65,6 +65,29 @@ describe('DELETE /api/account End-to-End Cloud Account Deletion', () => {
     });
     assert.strictEqual(joinRes.status, 200);
 
+    const bobMember = db.findOne(
+      'trip_members',
+      (m) => m.tripId === sharedTripId && m.userId === bob.user.id,
+    );
+    const aliceMember = db.findOne(
+      'trip_members',
+      (m) => m.tripId === sharedTripId && m.userId === alice.user.id,
+    );
+    assert.ok(aliceMember && bobMember);
+
+    // Add an expense paid by Alice and split between Alice & Bob
+    const expRes = await apiCall('POST', `/api/trips/${sharedTripId}/expenses`, alice.token, {
+      title: 'Hotel Deposit',
+      amountInPaise: 200000,
+      paidById: aliceMember.id,
+      splits: [
+        { memberId: aliceMember.id, amountInPaise: 100000 },
+        { memberId: bobMember.id, amountInPaise: 100000 },
+      ],
+    });
+    assert.strictEqual(expRes.status, 201);
+    const expenseId = expRes.body.data.expense?.id || expRes.body.data.id;
+
     // Record a processed_mutation owned by Alice
     db.insert('processed_mutations', {
       id: 'mut-alice-1',
@@ -92,14 +115,22 @@ describe('DELETE /api/account End-to-End Cloud Account Deletion', () => {
     assert.strictEqual(db.get('trips', soleTripId), null);
     assert.strictEqual(db.get('processed_mutations', 'mut-alice-1'), null);
 
-    // Shared trip is preserved for Bob with creatorId reassigned
+    // Shared trip is preserved for Bob with creatorId reassigned and Alice converted to Virtual Member
     const sharedTripAfter = db.get('trips', sharedTripId);
     assert.ok(sharedTripAfter, 'Shared trip must still exist for remaining members');
     assert.notStrictEqual(sharedTripAfter.creatorId, alice.user.id);
-    assert.strictEqual(
-      db.find('trip_members', (m) => m.tripId === sharedTripId && m.userId === alice.user.id).length,
-      0,
-    );
+
+    const convertedAlice = db.get('trip_members', aliceMember.id);
+    assert.ok(convertedAlice, 'Alice trip_members row must be preserved as virtual');
+    assert.strictEqual(convertedAlice.isVirtual, true);
+    assert.strictEqual(convertedAlice.isVirtualMember, true);
+    assert.strictEqual(convertedAlice.status, 'VIRTUAL_CONVERTED');
+    assert.strictEqual(convertedAlice.userId, null);
+    assert.strictEqual(convertedAlice.displayName, 'Alice');
+
+    const preservedExpense = db.get('expenses', expenseId);
+    assert.ok(preservedExpense, 'Alice expense must remain intact after account deletion');
+    assert.strictEqual(preservedExpense.paidById, aliceMember.id);
 
     // Subsequent requests with deleted user token are rejected (401/403)
     const followUp = await apiCall('GET', '/api/trips', alice.token);

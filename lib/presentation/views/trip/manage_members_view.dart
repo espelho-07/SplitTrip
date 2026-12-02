@@ -455,6 +455,30 @@ class _ManageMembersViewState extends State<ManageMembersView> {
                     onPressed: () => _showRenameDialog(context, member, tripDetailVm, currentUserId),
                   ),
                 ],
+                if (!member.isVirtual) ...[
+                  TextButton.icon(
+                    key: ValueKey('convert_virtual_btn_${member.id}'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.person_off_outlined, size: 14, color: Color(0xFF0D9488)),
+                    label: const Text(
+                      'Convert to Virtual',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0D9488)),
+                    ),
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      await tripDetailVm.convertMemberToVirtual(member.id, currentUserId);
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text('${member.displayName} converted to Virtual Member'),
+                        ),
+                      );
+                    },
+                  ),
+                ],
                 TextButton.icon(
                   style: TextButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

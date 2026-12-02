@@ -246,6 +246,15 @@ class OperationSyncService {
         break;
       }
 
+      case 'convertMemberToVirtual':
+      case 'MEMBER_CONVERTED_TO_VIRTUAL': {
+        const targetId = payload.memberId || payload.targetMemberId;
+        const res = tripService.convertMemberToVirtual(tripId, user.id, targetId, realtimeHub);
+        entityId = targetId;
+        result = { memberId: targetId, status: 'VIRTUAL_CONVERTED', trip: res };
+        break;
+      }
+
       case 'mergeMembers':
       case 'mergeVirtualMember':
       case 'MEMBERS_MERGED':

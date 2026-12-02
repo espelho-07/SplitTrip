@@ -354,6 +354,16 @@ router.patch('/:id/members/:memberId', (req, res, next) => {
   }
 });
 
+// POST /api/trips/:id/members/:memberId/convert-virtual - Convert an inactive/uninstalled member to a Virtual Member
+router.post('/:id/members/:memberId/convert-virtual', (req, res, next) => {
+  try {
+    const trip = tripService.convertMemberToVirtual(req.params.id, req.user.id, req.params.memberId, realtimeHub);
+    res.status(200).json({ data: trip });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // DELETE /api/trips/:id/members/:memberId - Remove an eligible member with zero financial activity
 router.delete('/:id/members/:memberId', (req, res, next) => {
   try {

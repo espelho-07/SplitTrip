@@ -622,16 +622,43 @@ class AuthService {
             db.delete('trips', tripId);
           }
         } else {
-          // Shared trip: reassign creator if needed, then remove user's membership
+          // Shared trip: reassign creator if needed, then convert deleted user's membership in-place to Virtual Member
           const trip = db.get('trips', tripId);
           if (trip && trip.creatorId === userId) {
-            const nextOwner = remainingOtherMembers.find((m) => m.userId && !m.isVirtualMember) || remainingOtherMembers[0];
+            const nextOwner = remainingOtherMembers.find((m) => m.userId && !m.isVirtualMember && !m.isVirtual) || remainingOtherMembers[0];
             if (nextOwner && nextOwner.userId) {
               db.update('trips', tripId, { creatorId: nextOwner.userId });
             }
           }
           for (const tm of allMembers.filter((m) => m.userId === userId)) {
-            db.delete('trip_members', tm.id);
+            db.update('trip_members', tm.id, {
+              isVirtual: true,
+              isVirtualMember: true,
+              isClaimed: false,
+              status: 'VIRTUAL_CONVERTED',
+              userId: null,
+              kithId: null,
+              avatarUrl: null,
+              upiId: null,
+              role: 'member',
+            });
+            if (realtimeHub) {
+              try {
+                realtimeHub.broadcastToTrip(tripId, 'member_converted_to_virtual', {
+                  type: 'MEMBER_CONVERTED_TO_VIRTUAL',
+                  tripId,
+                  memberId: tm.id,
+                  displayName: tm.displayName,
+                  status: 'VIRTUAL_CONVERTED',
+                });
+              } catch (_) {}
+            }
+          }
+          if (trip) {
+            db.update('trips', tripId, {
+              revision: (trip.revision || 1) + 1,
+              updatedAt: new Date().toISOString(),
+            });
           }
         }
       }

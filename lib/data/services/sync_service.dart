@@ -30,6 +30,7 @@ enum MutationType {
   addMember,
   renameMember,
   removeMember,
+  convertMemberToVirtual,
   mergeVirtualMember,
   updateTripLifecycle,
   addExpense,
@@ -1561,6 +1562,7 @@ class SyncService {
         case MutationType.addMember:
         case MutationType.renameMember:
         case MutationType.removeMember:
+        case MutationType.convertMemberToVirtual:
         case MutationType.mergeVirtualMember:
           final trips = storage.getSavedTrips();
           final tId =
@@ -2224,6 +2226,7 @@ class SyncService {
       case MutationType.deletePersonalDebt:
       case MutationType.deleteJourneyMoment:
       case MutationType.removeMember:
+      case MutationType.convertMemberToVirtual:
       case MutationType.mergeVirtualMember:
         return 3;
     }
@@ -3526,6 +3529,7 @@ await _cloudSync.syncTrip(payload, accountId: accountId);
           case MutationType.addMember:
           case MutationType.renameMember:
           case MutationType.removeMember:
+          case MutationType.convertMemberToVirtual:
           case MutationType.mergeVirtualMember:
             final tId = mutation.payload['tripId'] as String?;
             if (tId != null) {
@@ -3643,6 +3647,12 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
         final memberId =
             payload['memberId'] as String? ?? payload['id'] as String;
         await apiClient.delete('/trips/$tripId/members/$memberId');
+        break;
+
+      case MutationType.convertMemberToVirtual:
+        final tripId = mutation.payload['tripId'] as String;
+        final memberId = payload['memberId']?.toString() ?? '';
+        await apiClient.post('/trips/$tripId/members/$memberId/convert-virtual');
         break;
 
       case MutationType.mergeVirtualMember:

@@ -788,6 +788,56 @@ class TripService {
     });
   }
 
+  convertMemberToVirtual(tripId, currentUserId, memberId, realtimeHub = null) {
+    const trip = db.get('trips', tripId);
+    if (!trip) throw AppError.notFound('Trip not found');
+
+    const authMember = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === currentUserId);
+    if (!authMember) throw AppError.forbidden('Not authorized for this trip');
+
+    if (trip.creatorId !== currentUserId && authMember.role !== 'creator') {
+      throw AppError.forbidden('Only the trip creator can convert members to virtual');
+    }
+
+    const targetMember = db.findOne('trip_members', (m) => m.tripId === tripId && m.id === memberId);
+    if (!targetMember) throw AppError.notFound('Member not found in this trip');
+
+    if (targetMember.id === authMember.id || targetMember.userId === trip.creatorId || targetMember.role === 'creator') {
+      throw AppError.forbidden('Cannot convert the trip creator to a virtual member');
+    }
+
+    db.update('trip_members', targetMember.id, {
+      isVirtual: true,
+      isVirtualMember: true,
+      isClaimed: false,
+      status: 'VIRTUAL_CONVERTED',
+      userId: null,
+      kithId: null,
+      avatarUrl: null,
+      upiId: null,
+      role: 'member',
+    });
+
+    db.update('trips', tripId, {
+      revision: (trip.revision || 1) + 1,
+      updatedAt: new Date().toISOString(),
+    });
+
+    if (realtimeHub) {
+      try {
+        realtimeHub.broadcastToTrip(tripId, 'member_converted_to_virtual', {
+          type: 'MEMBER_CONVERTED_TO_VIRTUAL',
+          tripId,
+          memberId: targetMember.id,
+          displayName: targetMember.displayName,
+          status: 'VIRTUAL_CONVERTED',
+        });
+      } catch (_) {}
+    }
+
+    return this.getTripById(tripId, currentUserId);
+  }
+
   removeMember(tripId, currentUserId, memberId, realtimeHub = null) {
     const trip = db.get('trips', tripId);
     if (!trip) throw AppError.notFound('Trip not found');

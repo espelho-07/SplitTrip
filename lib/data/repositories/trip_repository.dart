@@ -1646,6 +1646,75 @@ class TripRepository {
     return updatedTrip;
   }
 
+  /// Converts an inactive or uninstalled member into a Virtual Member in-place,
+  /// preserving all historical expenses, splits, partial payments, and balances.
+  Future<Trip> convertMemberToVirtual({
+    required String tripId,
+    required String memberId,
+  }) async {
+    final trips = await getTrips();
+    final index = trips.indexWhere((t) => t.id == tripId);
+    if (index == -1) throw StateError('Trip not found');
+
+    final existingTrip = trips[index];
+    final updatedMembers = existingTrip.members.map((m) {
+      if (m.id == memberId) {
+        return TripMember(
+          id: m.id,
+          userId: '',
+          displayName: m.displayName,
+          avatarUrl: null,
+          role: 'member',
+          joinedAt: m.joinedAt,
+          lastSeenAt: m.lastSeenAt,
+          lastSyncedRevision: m.lastSyncedRevision,
+          pendingMutationsCount: m.pendingMutationsCount,
+          upiId: null,
+          isClaimed: false,
+          claimToken: m.claimToken,
+          status: 'VIRTUAL_CONVERTED',
+          mergedIntoMemberId: m.mergedIntoMemberId,
+          isVirtualMember: true,
+        );
+      }
+      return m;
+    }).toList();
+
+    final localUpdated = existingTrip.copyWith(
+      members: updatedMembers,
+      revision: existingTrip.revision + 1,
+      updatedAt: DateTime.now(),
+    );
+    trips[index] = localUpdated;
+    await _saveTripsAndCache(trips.map((t) => t.toJson()).toList());
+
+    try {
+      final res = await apiClient.post(
+        '/trips/$tripId/members/$memberId/convert-virtual',
+      );
+      if (res is Map<String, dynamic> && res['data'] is Map<String, dynamic>) {
+        final serverTrip = Trip.fromJson(res['data'] as Map<String, dynamic>);
+        final latestTrips = await getTrips();
+        final sIdx = latestTrips.indexWhere((t) => t.id == tripId);
+        if (sIdx != -1) {
+          latestTrips[sIdx] = serverTrip;
+          await storage.saveTrips(latestTrips.map((t) => t.toJson()).toList());
+        }
+        return serverTrip;
+      }
+    } catch (_) {
+      await syncService.enqueueMutation(
+        MutationType.convertMemberToVirtual,
+        {
+          'tripId': tripId,
+          'memberId': memberId,
+        },
+      );
+    }
+
+    return localUpdated;
+  }
+
   /// Alias for [mergeMembers] with explicit virtual-to-target naming.
   Future<Trip> mergeVirtualMember({
     required String tripId,
