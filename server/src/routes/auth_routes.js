@@ -132,7 +132,11 @@ router.delete('/account', authMiddleware, (req, res, next) => {
   try {
     const { realtimeHub } = require('../realtime/websocket_hub');
     const result = authService.deleteAccount(req.user.id, realtimeHub);
-    res.status(200).json({ data: result });
+    res.status(200).json({
+      status: result.status,
+      deletedAt: result.deletedAt,
+      data: result,
+    });
   } catch (e) {
     next(e);
   }

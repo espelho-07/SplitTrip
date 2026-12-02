@@ -384,9 +384,7 @@ class AuthViewModel extends ChangeNotifier {
       _authState = AuthState.signedOut;
       return true;
     } catch (e) {
-      _errorMessage = 'Could not delete account: $e';
-      _currentUser = null;
-      _authState = AuthState.signedOut;
+      _errorMessage = e.toString().replaceFirst('Bad state: ', '');
       return false;
     } finally {
       _isLoading = false;

@@ -6,6 +6,7 @@ import '../../core/network/api_client.dart';
 import '../../core/network/api_exceptions.dart';
 import '../../core/network/realtime_client.dart';
 import '../../core/services/background_sync_worker.dart';
+import '../../core/services/connectivity_service.dart';
 import '../../core/services/google_auth_service.dart';
 import '../../core/services/recovery_key_service.dart';
 import '../../core/services/secure_id_service.dart';
@@ -1195,22 +1196,45 @@ class AuthService {
 
   Future<void> deleteAccount() async {
     final current = getCurrentUser();
+    final hasConnectivity = ConnectivityService.hasConfiguredInstance;
+
+    if (hasConnectivity) {
+      final isOnline = await ConnectivityService.current.ensureOnline(
+        forceProbe: true,
+      );
+      if (!isOnline) {
+        throw StateError(
+          'Connect to the internet so we can permanently erase your account and data from the cloud as well as this device.',
+        );
+      }
+    }
+
     if (current != null) {
-      // 1. Mark recovery key permanently deleted on local device & purge vault
-      if (current.recoveryKey.isNotEmpty) {
-        await storage.markRecoveryKeyDeleted(current.recoveryKey);
-        await storage.removeUserFromRecoveryVault(current.recoveryKey);
+      // 1. Delete on Render PostgreSQL backend (DELETE /api/account, fallback to /auth/account on 404)
+      try {
+        await apiClient.delete('/account');
+      } on ApiException catch (e) {
+        if (e.statusCode == 404) {
+          try {
+            await apiClient.delete('/auth/account');
+          } catch (fallbackErr) {
+            if (hasConnectivity) rethrow;
+            debugPrint('[AuthService] Fallback deleteAccount notice: $fallbackErr');
+          }
+        } else {
+          if (hasConnectivity) {
+            rethrow;
+          }
+          debugPrint('[AuthService] Backend deleteAccount notice (unconfigured connectivity): $e');
+        }
+      } catch (e) {
+        if (hasConnectivity) {
+          rethrow;
+        }
+        debugPrint('[AuthService] Backend deleteAccount notice (unconfigured connectivity): $e');
       }
 
-      // 2. Delete on Render backend server
-      try {
-        await apiClient.post('/auth/delete-account', body: {'userId': current.id});
-      } catch (_) {}
-      try {
-        await apiClient.delete('/auth/account');
-      } catch (_) {}
-
-      // 3. Purge all records from Supabase Cloud
+      // 2. Purge all records from Supabase Cloud
       try {
         await _cloudSync.deleteAccount(
           accountId: current.effectiveAccountId,
@@ -1219,9 +1243,15 @@ class AuthService {
       } catch (e) {
         debugPrint('[AuthService] Supabase deleteAccount notice: $e');
       }
+
+      // 3. Mark recovery key permanently deleted on local device & purge vault
+      if (current.recoveryKey.isNotEmpty) {
+        await storage.markRecoveryKeyDeleted(current.recoveryKey);
+        await storage.removeUserFromRecoveryVault(current.recoveryKey);
+      }
     }
 
-    // 4. Wipe local data, Keystore anchor, and disconnect
+    // 4. Wipe local SQLite, SharedPreferences, Keystore anchor, and disconnect
     await logout(isAccountDeletion: true, purgeUserId: current?.id);
   }
 

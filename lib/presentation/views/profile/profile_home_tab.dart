@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../../../core/config/app_config.dart';
 import '../../../../core/design_system/kith_responsive.dart';
 import '../../../../core/localization/app_localizations.dart';
+import '../../../../core/services/connectivity_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/utils/currency_formatter.dart';
@@ -257,6 +258,31 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
 
     if (confirm == true) {
       if (!context.mounted) return;
+      final connectivity = ConnectivityService.maybeOf(context);
+      if (connectivity != null) {
+        final online = await connectivity.ensureOnline(forceProbe: true);
+        if (!online) {
+          if (!context.mounted) return;
+          await showDialog<void>(
+            context: context,
+            builder: (oCtx) => AlertDialog(
+              title: const Text('Internet Required'),
+              content: const Text(
+                'Connect to the internet so we can permanently erase your account and data from the cloud as well as this device.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(oCtx),
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          );
+          return;
+        }
+      }
+
+      if (!context.mounted) return;
       final activeCtx = AppRouter.navigatorKey.currentContext ?? context;
       final rootNav = Navigator.of(activeCtx, rootNavigator: true);
       showDialog(
@@ -270,16 +296,29 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
         ),
       );
 
+      bool deleted = false;
       try {
-        await authVm.deleteAccountAndPurgeData();
+        deleted = await authVm.deleteAccountAndPurgeData();
       } finally {
         if (rootNav.canPop()) rootNav.pop();
-        AppRouter.router.go('/onboarding');
       }
 
-      final rootCtx = AppRouter.navigatorKey.currentContext;
-      if (rootCtx != null && rootCtx.mounted) {
-        KithSuccessToast.show(rootCtx, l10n.profileDeleteSuccess);
+      if (deleted) {
+        AppRouter.router.go('/onboarding');
+        final rootCtx = AppRouter.navigatorKey.currentContext;
+        if (rootCtx != null && rootCtx.mounted) {
+          KithSuccessToast.show(rootCtx, l10n.profileDeleteSuccess);
+        }
+      } else if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              authVm.errorMessage ??
+                  'Could not delete your account from the cloud. Please try again.',
+            ),
+            backgroundColor: AppColors.negativeRedDark,
+          ),
+        );
       }
     }
   }

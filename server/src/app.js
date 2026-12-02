@@ -164,6 +164,22 @@ if (process.env.ENABLE_IPO_MODULE === 'true') {
 app.use('/api/app/version', versionRoutes);
 app.use('/api/version', versionRoutes);
 
+// DELETE /api/account - Canonical Google Play account & cloud data deletion endpoint
+app.delete('/api/account', require('./middleware/auth').authMiddleware, (req, res, next) => {
+  try {
+    const authService = require('./services/auth_service');
+    const { realtimeHub } = require('./realtime/websocket_hub');
+    const result = authService.deleteAccount(req.user.id, realtimeHub);
+    res.status(200).json({
+      status: result.status,
+      deletedAt: result.deletedAt,
+      data: result,
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // GET /api/settlements/pending - User pending settlement verifications
 app.get('/api/settlements/pending', require('./middleware/auth').authMiddleware, (req, res, next) => {
   try {

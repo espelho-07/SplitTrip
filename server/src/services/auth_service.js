@@ -545,27 +545,109 @@ class AuthService {
     }
 
     const alreadyDeleted = db.findOne('deleted_accounts', (d) => d.userId === userId || d.account_id === userId);
+    const deletedAt = alreadyDeleted?.deletedAt || new Date().toISOString();
 
-    // 0. Register tombstone to permanently invalidate recovery key & user identity
     const user = db.get('users', userId);
     const recoveryKey = user ? user.recoveryKey : null;
     const recoveryKeyHash = user ? (user.recoveryKeyHash || (recoveryKey ? this._hashKey(recoveryKey) : null)) : null;
     const email = user ? user.email : null;
 
-    if (!alreadyDeleted) {
-      db.insert('deleted_accounts', {
-        id: crypto.randomUUID(),
-        account_id: userId,
-        userId,
-        recoveryKeyHash,
-        recoveryKey,
-        email,
-        reason: 'USER_REQUESTED',
-        deletedAt: new Date().toISOString(),
-      });
-    }
+    db.runInTransaction(() => {
+      // 0. Register tombstone to permanently invalidate recovery key & user identity
+      if (!alreadyDeleted) {
+        db.insert('deleted_accounts', {
+          id: crypto.randomUUID(),
+          account_id: userId,
+          userId,
+          recoveryKeyHash,
+          recoveryKey,
+          email,
+          reason: 'USER_REQUESTED',
+          deletedAt,
+        });
+      }
 
-    // 1. Proactive real-time push: broadcast account_deleted and close sockets for all user's devices
+      // 1. Delete all user sessions, FCM push tokens, and notifications
+      for (const s of db.find('sessions', (s) => s.userId === userId)) {
+        db.delete('sessions', s.id);
+      }
+      for (const t of db.find('user_fcm_tokens', (t) => t.userId === userId)) {
+        db.delete('user_fcm_tokens', t.id);
+      }
+      for (const n of db.find('notifications', (n) => n.userId === userId)) {
+        db.delete('notifications', n.id);
+      }
+
+      // 2. Delete personal records
+      for (const exp of db.find('personal_expenses', (e) => e.userId === userId)) {
+        db.delete('personal_expenses', exp.id);
+      }
+      for (const debt of db.find('personal_debts', (d) => d.userId === userId)) {
+        db.delete('personal_debts', debt.id);
+      }
+      for (const rep of db.find('personal_repayments', (r) => r.userId === userId)) {
+        db.delete('personal_repayments', rep.id);
+      }
+      for (const b of db.find('personal_budgets', (b) => b.userId === userId)) {
+        db.delete('personal_budgets', b.id);
+      }
+
+      // 3. Delete sole-member trips completely; preserve shared trips cleanly without FK breaks
+      const userTripMemberships = db.find('trip_members', (m) => m.userId === userId);
+      const affectedTripIds = new Set(userTripMemberships.map((m) => m.tripId).filter(Boolean));
+      const deletedSoleTripIds = new Set();
+
+      for (const tripId of affectedTripIds) {
+        const allMembers = db.find('trip_members', (m) => m.tripId === tripId);
+        const remainingOtherMembers = allMembers.filter((m) => m.userId !== userId);
+
+        if (remainingOtherMembers.length === 0) {
+          deletedSoleTripIds.add(tripId);
+          for (const pp of db.find('expense_partial_payments', (p) => p.tripId === tripId)) {
+            db.delete('expense_partial_payments', pp.id);
+          }
+          for (const exp of db.find('expenses', (e) => e.tripId === tripId)) {
+            db.delete('expenses', exp.id);
+          }
+          for (const stl of db.find('settlements', (s) => s.tripId === tripId)) {
+            db.delete('settlements', stl.id);
+          }
+          for (const jm of db.find('journey_moments', (j) => j.tripId === tripId)) {
+            db.delete('journey_moments', jm.id);
+          }
+          for (const tm of allMembers) {
+            db.delete('trip_members', tm.id);
+          }
+          if (db.get('trips', tripId)) {
+            db.delete('trips', tripId);
+          }
+        } else {
+          // Shared trip: reassign creator if needed, then remove user's membership
+          const trip = db.get('trips', tripId);
+          if (trip && trip.creatorId === userId) {
+            const nextOwner = remainingOtherMembers.find((m) => m.userId && !m.isVirtualMember) || remainingOtherMembers[0];
+            if (nextOwner && nextOwner.userId) {
+              db.update('trips', tripId, { creatorId: nextOwner.userId });
+            }
+          }
+          for (const tm of allMembers.filter((m) => m.userId === userId)) {
+            db.delete('trip_members', tm.id);
+          }
+        }
+      }
+
+      // 4. Purge processed_mutations tied to the deleted user or deleted sole-member trips
+      for (const pm of db.find('processed_mutations', (m) => m.actorUserId === userId || (m.tripId && deletedSoleTripIds.has(m.tripId)))) {
+        db.delete('processed_mutations', pm.clientMutationId || pm.id);
+      }
+
+      // 5. Delete the user record
+      if (user) {
+        db.delete('users', userId);
+      }
+    });
+
+    // Proactive real-time push: broadcast account_deleted and close sockets for all user's devices
     if (realtimeHub) {
       try {
         realtimeHub.broadcastToUser(userId, 'account_deleted', {
@@ -578,54 +660,9 @@ class AuthService {
       }
     }
 
-    // 2. Delete all user sessions
-    const sessions = db.find('sessions', (s) => s.userId === userId);
-    for (const s of sessions) {
-      db.delete('sessions', s.id);
-    }
-
-    // 3. Unregister all FCM push notification tokens for this user
-    const fcmTokens = db.find('user_fcm_tokens', (t) => t.userId === userId);
-    for (const t of fcmTokens) {
-      db.delete('user_fcm_tokens', t.id);
-    }
-
-    // 4. Delete personal expenses
-    const personalExpenses = db.find('personal_expenses', (e) => e.userId === userId);
-    for (const exp of personalExpenses) {
-      db.delete('personal_expenses', exp.id);
-    }
-
-    // 5. Delete personal debts
-    const personalDebts = db.find('personal_debts', (d) => d.userId === userId);
-    for (const debt of personalDebts) {
-      db.delete('personal_debts', debt.id);
-    }
-
-    // 6. Delete personal repayments
-    const personalRepayments = db.find('personal_repayments', (r) => r.userId === userId);
-    for (const rep of personalRepayments) {
-      db.delete('personal_repayments', rep.id);
-    }
-
-    // 7. Delete personal budgets
-    const personalBudgets = db.find('personal_budgets', (b) => b.userId === userId);
-    for (const b of personalBudgets) {
-      db.delete('personal_budgets', b.id);
-    }
-
-    // 8. Delete trip memberships
-    const tripMembers = db.find('trip_members', (m) => m.userId === userId);
-    for (const tm of tripMembers) {
-      db.delete('trip_members', tm.id);
-    }
-
-    // 9. Delete the user record
-    if (user) {
-      db.delete('users', userId);
-    }
-
     return {
+      status: 'deleted',
+      deletedAt,
       success: true,
       message: 'Account and associated personal/cloud data permanently deleted.',
       alreadyDeleted: !!alreadyDeleted,
