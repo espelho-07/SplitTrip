@@ -81,4 +81,32 @@ describe('Health & Readiness Subsystem Tests (Render Hotfix Verification)', () =
     assert.ok(typeof data.version === 'string' && data.version.length > 0);
     assert.ok(data.featureFlags && typeof data.featureFlags === 'object');
   });
+
+  it('MigrationRunner.splitSqlStatements strips comments, ignores empty statements, and preserves $$ blocks', () => {
+    const MigrationRunner = require('../src/db/migration_runner');
+    const sampleSql = `\uFEFF
+      -- Leading line comment with ; semicolon
+      /* Multi-line block comment
+         with ; semicolons */
+
+      CREATE TABLE IF NOT EXISTS demo (id TEXT PRIMARY KEY);
+      ;
+      -- Trailing comment only
+      DO $$
+      BEGIN
+        PERFORM 1;
+        RAISE NOTICE 'hello; world';
+      END $$;
+
+      /* final comment */
+    `;
+
+    const statements = MigrationRunner.splitSqlStatements(sampleSql);
+    assert.strictEqual(statements.length, 2);
+    assert.strictEqual(statements[0], 'CREATE TABLE IF NOT EXISTS demo (id TEXT PRIMARY KEY)');
+    assert.ok(statements[1].startsWith('DO $$'));
+    assert.ok(statements[1].includes('PERFORM 1;'));
+    assert.ok(statements[1].endsWith('END $$'));
+    assert.strictEqual(statements.some((s) => s.trim() === ''), false);
+  });
 });
