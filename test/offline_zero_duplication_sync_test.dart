@@ -710,7 +710,7 @@ void main() {
         });
       });
 
-      testWidgets('3b. OfflineStatusBanner transitions: offline -> 1 pending -> nearby syncing -> back online fade', (tester) async {
+      testWidgets('3b. OfflineStatusBanner shows strictly "Your device is offline" when offline and hides immediately when online', (tester) async {
         await withUxHarness(tester, ({
           required db,
           required storage,
@@ -725,32 +725,77 @@ void main() {
         }) async {
           await tester.pumpWidget(wrap(const Scaffold(body: OfflineStatusBanner())));
           await tester.pump();
-          expect(find.text('Offline • Saved locally'), findsOneWidget);
+          expect(find.text('Your device is offline'), findsOneWidget);
 
+          // Adding pending outbox rows while offline still keeps strictly "Your device is offline"
           await syncService.enqueueMutation(
             MutationType.addExpense,
             {'id': 'exp_pending_1', 'tripId': trip.id, 'title': 'Tea', 'amountInPaise': 5000},
           );
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 250));
-          expect(find.text('Offline • 1 pending'), findsOneWidget);
+          expect(find.text('Your device is offline'), findsOneWidget);
+          expect(find.textContaining('pending'), findsNothing);
+          expect(find.textContaining('Syncing'), findsNothing);
+          expect(find.text('Review'), findsNothing);
 
-          syncService.setNearbyPeerSyncing(true);
-          await tester.pump();
-          expect(find.text('Offline • Syncing with nearby trip mates...'), findsOneWidget);
-          syncService.setNearbyPeerSyncing(false);
-
+          // When online (even before outbox flushes), banner immediately hides
           final onlineApi = ApiClient(httpClient: MockClient((_) async => http.Response(jsonEncode({'data': {}}), 201)));
           syncService.attachConnectivityService(connectivity, apiClient: onlineApi);
           connectivity.setOnlineForTesting(true);
-          await syncService.flushQueue(onlineApi, force: true);
           await tester.pump();
-          await tester.pump(const Duration(milliseconds: 250));
-          expect(find.text('Back online • All changes synced'), findsOneWidget);
+          await tester.pump(const Duration(milliseconds: 260));
+          expect(find.text('Your device is offline'), findsNothing);
+          expect(find.textContaining('Unable to sync'), findsNothing);
+          expect(find.textContaining('Pending changes'), findsNothing);
+          expect(find.byType(SizedBox), findsWidgets);
+        });
+      });
 
-          await tester.pump(const Duration(milliseconds: 2600));
-          await tester.pump(const Duration(milliseconds: 250));
-          expect(find.text('Back online • All changes synced'), findsNothing);
+      testWidgets('3d. GlobalSyncStatusBar & OfflineStatusBanner hide completely when online with pending outbox rows', (tester) async {
+        await withUxHarness(tester, ({
+          required db,
+          required storage,
+          required flags,
+          required syncService,
+          required p2pService,
+          required offlineApi,
+          required connectivity,
+          required expenseRepo,
+          required trip,
+          required wrap,
+        }) async {
+          await syncService.enqueueMutation(
+            MutationType.addExpense,
+            {'id': 'exp_online_hide_1', 'tripId': trip.id, 'title': 'Coffee', 'amountInPaise': 15000},
+          );
+          connectivity.setOnlineForTesting(true);
+
+          await tester.pumpWidget(
+            wrap(
+              const Scaffold(
+                body: Column(
+                  children: [
+                    GlobalSyncStatusBar(),
+                    OfflineStatusBanner(),
+                  ],
+                ),
+              ),
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 260));
+
+          expect(find.text('Your device is offline'), findsNothing);
+          expect(find.textContaining('Unable to sync'), findsNothing);
+          expect(find.textContaining('Pending changes'), findsNothing);
+          expect(find.textContaining('Syncing'), findsNothing);
+          expect(find.text('Review'), findsNothing);
+
+          // Drop offline -> both banners display strictly "Your device is offline"
+          connectivity.setOnlineForTesting(false);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 260));
+          expect(find.text('Your device is offline'), findsNWidgets(2));
         });
       });
 
@@ -1407,32 +1452,25 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.textContaining('Offline'), findsOneWidget);
+      expect(find.text('Your device is offline'), findsOneWidget);
 
       // Reconnect triggers rapid pending -> syncing -> 401 error inside < 50ms
       await tester.runAsync(() async {
         connectivity.setOnlineForTesting(true);
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
-      await tester.pump();
+      await tester.pumpAndSettle();
 
-      // Debounce suppressed intermediate "Saving & syncing" / "Syncing changes" flicker;
-      // settles calmly onto a single steady "Your session has expired..." banner.
+      // When online, GlobalSyncStatusBar hides completely without transient or error banners.
       expect(find.text('Saving & syncing automatically...'), findsNothing);
       expect(find.text('Syncing changes with cloud...'), findsNothing);
-      expect(
-        find.text('Your session has expired. Sign in again to synchronize your changes.'),
-        findsOneWidget,
-      );
+      expect(find.text('Your device is offline'), findsNothing);
+      expect(find.textContaining('Unable to sync'), findsNothing);
 
-      // Re-flapping connectivity does not resurrect transient banners while auth-paused
+      // Re-flapping connectivity keeps banner calm
       syncService.handleConnectivityChange(false);
       syncService.handleConnectivityChange(true);
       await tester.pump(const Duration(milliseconds: 350));
-      expect(
-        find.text('Your session has expired. Sign in again to synchronize your changes.'),
-        findsOneWidget,
-      );
       expect(find.text('Syncing changes with cloud...'), findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1643,8 +1681,9 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(find.textContaining('could not be synced'), findsOneWidget);
-        expect(find.text('Review'), findsOneWidget);
+        // Online with failed/quarantined rows: GlobalSyncStatusBar stays hidden (no noisy error banner)
+        expect(find.textContaining('could not be synced'), findsNothing);
+        expect(find.text('Review'), findsNothing);
 
         // Device comes online -> auto-healing retries quarantined & failed rows in topological order
         await tester.runAsync(() async {

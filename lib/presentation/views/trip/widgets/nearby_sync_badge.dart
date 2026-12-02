@@ -34,23 +34,7 @@ class NearbySyncBadge extends StatelessWidget {
             final pendingMutations = syncService.getPendingMutationsForTrip(tripId);
             final p2pSharedCount = pendingMutations.where((m) => m.syncState == SyncState.p2pShared).length;
 
-            if (peerCount == 0 && pendingMutations.isEmpty) {
-              return const SizedBox.shrink();
-            }
-
-            // Check if this trip contains other registered members (non-virtual friends)
-            final hasOtherRegisteredMembers = trip?.members.any(
-                  (m) =>
-                      !m.isVirtual &&
-                      !m.isMerged &&
-                      m.userId != trip?.creatorId &&
-                      !m.isCreator,
-                ) ??
-                false;
-
-            // If all other members are virtual/unclaimed and no peer is nearby, hide the badge.
-            // Virtual-only trips have authoritative local state and background sync handles cloud reconciliation silently.
-            if (peerCount == 0 && !hasOtherRegisteredMembers) {
+            if (peerCount == 0) {
               return const SizedBox.shrink();
             }
 
@@ -66,14 +50,10 @@ class NearbySyncBadge extends StatelessWidget {
               label = '$p2pSharedCount shared nearby';
               icon = Icons.wifi_tethering_rounded;
               color = const Color(0xFF10B981);
-            } else if (peerCount > 0) {
+            } else {
               label = '$peerCount friend${peerCount > 1 ? "s" : ""} nearby';
               icon = Icons.wifi_tethering_rounded;
-              color = const Color(0xFF3B82F6);
-            } else {
-              label = '${pendingMutations.length} pending offline';
-              icon = Icons.cloud_queue_rounded;
-              color = const Color(0xFFF59E0B);
+              color = const Color(0xFF0D9488);
             }
 
             return AnimatedContainer(

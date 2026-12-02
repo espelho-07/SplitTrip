@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/design_system/kith_motion.dart';
 import '../../../../core/design_system/kith_responsive.dart';
 import '../../../../core/localization/app_localizations.dart';
+import '../../../../core/services/connectivity_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/date_formatter.dart';
@@ -131,20 +132,21 @@ class ActiveTripHeroCard extends StatelessWidget {
                                 ],
                               ),
                             ),
-                            if (hasPendingSync) ...[
+                            if (hasPendingSync &&
+                                !(ConnectivityService.maybeOf(context)?.isOnline ?? true)) ...[
                               const SizedBox(height: 4),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                                 decoration: BoxDecoration(
-                                  color: Colors.orange.withValues(alpha: 0.85),
+                                  color: const Color(0xFF0F172A).withValues(alpha: 0.72),
                                   borderRadius: BorderRadius.circular(6),
                                 ),
-                                child: Text(
-                                  l10n.tripCardSyncing,
-                                  style: const TextStyle(
+                                child: const Text(
+                                  'Your device is offline',
+                                  style: TextStyle(
                                     fontSize: 9,
                                     fontWeight: FontWeight.w700,
-                                    color: Colors.white,
+                                    color: Color(0xFFF8FAFC),
                                   ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,

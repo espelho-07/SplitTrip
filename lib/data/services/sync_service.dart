@@ -2770,9 +2770,10 @@ class SyncService {
           if (completedMutationIds.isNotEmpty) {
             _setStatus(SyncStatus.pending);
           } else if (force || blockedTripIds.isNotEmpty || remainingActionable.any((m) => m.retryCount > 0)) {
-            _setStatus(SyncStatus.error);
-            _lastErrorMessage = _lastErrorMessage ??
-                'Unable to sync ${remainingActionable.length} change${remainingActionable.length > 1 ? "s" : ""}. Tap to review.';
+            // Keep retrying/pruning stale outbox rows silently in the background
+            // without surfacing noisy error banners when online.
+            _lastErrorMessage = null;
+            _setStatus(SyncStatus.pending);
           } else {
             _setStatus(SyncStatus.pending);
           }
