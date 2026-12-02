@@ -2412,7 +2412,7 @@ class _AddExpenseViewState extends State<AddExpenseView> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                '${l10n.expenseSplitOptionHeader} ($count / ${trip.members.length})',
+                '${l10n.expenseSplitOptionHeader} ($count / ${trip.members.where((m) => !m.isMerged).length})',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w800,
@@ -2426,7 +2426,9 @@ class _AddExpenseViewState extends State<AddExpenseView> {
                   if (count > 0) {
                     addVm.unselectAllParticipants();
                   } else {
-                    addVm.selectAllParticipants(trip.members.map((m) => m.id).toList());
+                    addVm.selectAllParticipants(
+                      trip.members.where((m) => !m.isMerged).map((m) => m.id).toList(),
+                    );
                   }
                 },
                 child: Text(

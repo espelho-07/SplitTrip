@@ -2329,7 +2329,7 @@ class _TripDetailViewState extends State<TripDetailView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSpendingSubSwitcher(isDark, vm.expenses.length, trip.members.length, l10n),
+        _buildSpendingSubSwitcher(isDark, vm.expenses.length, trip.members.where((m) => !m.isMerged).length, l10n),
         const SizedBox(height: AppSpacing.md),
         if (_spendingSubTab == 0)
           _buildExpensesTab(vm, trip, isDark, currentUserId, l10n)
@@ -3164,10 +3164,11 @@ class _TripDetailViewState extends State<TripDetailView> {
         ListView.separated(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          itemCount: trip.members.length,
+          itemCount: trip.members.where((m) => !m.isMerged).length,
           separatorBuilder: (context, index) => const SizedBox(height: AppSpacing.sm),
           itemBuilder: (context, index) {
-            final member = trip.members[index];
+            final activeMembers = trip.members.where((m) => !m.isMerged).toList();
+            final member = activeMembers[index];
             final net = balanceSummary.memberNetBalances[member.id] ?? 0;
             final isSelf = member.userId == currentUserId;
 
@@ -3412,10 +3413,11 @@ class _TripDetailViewState extends State<TripDetailView> {
         ListView.separated(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          itemCount: trip.members.length,
+          itemCount: trip.members.where((m) => !m.isMerged).length,
           separatorBuilder: (context, index) => const SizedBox(height: AppSpacing.sm),
           itemBuilder: (context, index) {
-            final member = trip.members[index];
+            final activeMembers = trip.members.where((m) => !m.isMerged).toList();
+            final member = activeMembers[index];
             final isSelf = member.userId == currentUserId;
 
             // Calculate member's total consumed share from non-deleted expenses
@@ -3543,7 +3545,7 @@ class _TripDetailViewState extends State<TripDetailView> {
     bool isDark,
     String currentUserId,
   ) {
-    final otherMembers = trip.members.where((m) => m.userId != currentUserId).toList();
+    final otherMembers = trip.members.where((m) => !m.isMerged && m.userId != currentUserId).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

@@ -447,63 +447,92 @@ class _TripPreviewViewState extends State<TripPreviewView> {
                               ),
                             ),
                             const SizedBox(height: 12),
-                            for (final member in _preview!.unclaimedMembers)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 8.0),
-                                child: InkWell(
-                                  onTap: () {
-                                    HapticHelper.medium();
-                                    _executeJoin(
-                                      claimMemberId: member.id,
-                                      claimToken: member.claimToken,
-                                    );
-                                  },
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                    decoration: BoxDecoration(
-                                      color: isDark ? const Color(0xFF1B2B28) : Colors.white,
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: AppColors.emeraldLight.withValues(alpha: 0.4),
-                                        width: 1,
+                            ...() {
+                              final currentName = context
+                                      .read<AuthViewModel?>()
+                                      ?.currentUser
+                                      ?.displayName
+                                      .trim()
+                                      .toLowerCase() ??
+                                  '';
+                              bool matchesUser(dynamic m) {
+                                if (currentName.isEmpty) return false;
+                                final n = (m.displayName as String).trim().toLowerCase();
+                                return n.isNotEmpty && n == currentName;
+                              }
+
+                              final ordered = List.of(_preview!.unclaimedMembers)
+                                ..sort((a, b) =>
+                                    (matchesUser(b) ? 1 : 0).compareTo(matchesUser(a) ? 1 : 0));
+
+                              return ordered.map((member) {
+                                final isMatch = matchesUser(member);
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 8.0),
+                                  child: InkWell(
+                                    onTap: () {
+                                      HapticHelper.medium();
+                                      _executeJoin(
+                                        claimMemberId: member.id,
+                                        claimToken: member.claimToken,
+                                      );
+                                    },
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: isMatch
+                                            ? (isDark ? const Color(0xFF14302C) : const Color(0xFFD1FAE5))
+                                            : (isDark ? const Color(0xFF1B2B28) : Colors.white),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: isMatch
+                                              ? AppColors.emeraldPrimary
+                                              : AppColors.emeraldLight.withValues(alpha: 0.4),
+                                          width: isMatch ? 1.5 : 1,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          CircleAvatar(
+                                            radius: 15,
+                                            backgroundColor: isMatch
+                                                ? AppColors.emeraldPrimary.withValues(alpha: 0.25)
+                                                : AppColors.emeraldLight.withValues(alpha: 0.2),
+                                            child: Text(
+                                              member.displayName.isNotEmpty ? member.displayName[0].toUpperCase() : '?',
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700,
+                                                color: isMatch ? AppColors.emeraldPrimary : AppColors.emeraldLight,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              isMatch
+                                                  ? 'Claim your spot: Join as ${member.displayName}'
+                                                  : 'Join as ${member.displayName}',
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w700,
+                                                color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                          Icon(
+                                            isMatch ? Icons.verified_user_rounded : Icons.arrow_forward_ios_rounded,
+                                            size: isMatch ? 16 : 13,
+                                            color: isMatch ? AppColors.emeraldPrimary : AppColors.emeraldLight,
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                    child: Row(
-                                      children: [
-                                        CircleAvatar(
-                                          radius: 15,
-                                          backgroundColor: AppColors.emeraldLight.withValues(alpha: 0.2),
-                                          child: Text(
-                                            member.displayName.isNotEmpty ? member.displayName[0].toUpperCase() : '?',
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w700,
-                                              color: AppColors.emeraldLight,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Text(
-                                            'Join as ${member.displayName}',
-                                            style: TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w700,
-                                              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                                            ),
-                                          ),
-                                        ),
-                                        const Icon(
-                                          Icons.arrow_forward_ios_rounded,
-                                          size: 13,
-                                          color: AppColors.emeraldLight,
-                                        ),
-                                      ],
-                                    ),
                                   ),
-                                ),
-                              ),
+                                );
+                              });
+                            }(),
                           ],
                         ),
                       ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../../../../core/design_system/motion.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -7,6 +8,7 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/utils/haptic_feedback_helper.dart';
 import '../../../../core/widgets/kith_brand.dart';
 import '../../../../core/widgets/surface_card.dart';
+import '../../../../data/services/local_storage_service.dart';
 import '../../../../domain/models/trip_preview.dart';
 
 /// Master Trip Invitation Preview Sheet
@@ -236,97 +238,130 @@ class JoinPreviewSheet extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  for (final member in unclaimed)
-                    Builder(
-                      builder: (context) {
-                        final isInvitedSpot = initialClaimMemberId == member.id &&
-                            initialClaimToken != null &&
-                            initialClaimToken!.isNotEmpty;
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 8.0),
-                          child: InkWell(
-                            onTap: isJoining
-                                ? null
-                                : () {
-                                    HapticHelper.medium();
-                                    final tokenToPass = (initialClaimMemberId == member.id &&
-                                            initialClaimToken != null &&
-                                            initialClaimToken!.isNotEmpty)
-                                        ? initialClaimToken
-                                        : member.claimToken;
-                                    onConfirmJoin(
-                                      claimMemberId: member.id,
-                                      claimToken: tokenToPass,
-                                    );
-                                  },
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              decoration: BoxDecoration(
-                                color: isInvitedSpot
-                                    ? (isDark ? const Color(0xFF14302C) : const Color(0xFFD1FAE5))
-                                    : (isDark ? const Color(0xFF1B2B28) : Colors.white),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: isInvitedSpot
-                                      ? AppColors.emeraldPrimary
-                                      : AppColors.emeraldLight.withValues(alpha: 0.4),
-                                  width: isInvitedSpot ? 1.5 : 1,
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  CircleAvatar(
-                                    radius: 15,
-                                    backgroundColor: isInvitedSpot
-                                        ? AppColors.emeraldPrimary.withValues(alpha: 0.25)
-                                        : AppColors.emeraldLight.withValues(alpha: 0.2),
-                                    child: Text(
-                                      member.displayName.isNotEmpty ? member.displayName[0].toUpperCase() : '?',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: isInvitedSpot ? AppColors.emeraldPrimary : AppColors.emeraldLight,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Join as ${member.displayName}',
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                                          ),
-                                        ),
-                                        if (isInvitedSpot)
-                                          const Text(
-                                            'Personal Claim Link Verified ✓',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color: AppColors.emeraldPrimary,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  Icon(
-                                    isInvitedSpot ? Icons.verified_user_rounded : Icons.arrow_forward_ios_rounded,
-                                    size: isInvitedSpot ? 16 : 13,
-                                    color: isInvitedSpot ? AppColors.emeraldPrimary : AppColors.emeraldLight,
-                                  ),
-                                ],
+                  ...() {
+                    String? currentUserName;
+                    try {
+                      currentUserName = Provider.of<LocalStorageService?>(
+                        context,
+                        listen: false,
+                      )?.getSavedUser()?['displayName']?.toString().trim().toLowerCase();
+                    } catch (_) {}
+
+                    bool matchesCurrentUser(dynamic m) {
+                      if (currentUserName == null || currentUserName.isEmpty) return false;
+                      final n = (m.displayName as String).trim().toLowerCase();
+                      return n.isNotEmpty && n == currentUserName;
+                    }
+
+                    final orderedUnclaimed = List.of(unclaimed)
+                      ..sort((a, b) {
+                        final aScore = (initialClaimMemberId == a.id ? 2 : 0) +
+                            (matchesCurrentUser(a) ? 1 : 0);
+                        final bScore = (initialClaimMemberId == b.id ? 2 : 0) +
+                            (matchesCurrentUser(b) ? 1 : 0);
+                        return bScore.compareTo(aScore);
+                      });
+
+                    return orderedUnclaimed.map((member) {
+                      final isInvitedSpot = initialClaimMemberId == member.id &&
+                          initialClaimToken != null &&
+                          initialClaimToken!.isNotEmpty;
+                      final isNameMatch = matchesCurrentUser(member);
+                      final isHighlighted = isInvitedSpot || isNameMatch;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8.0),
+                        child: InkWell(
+                          onTap: isJoining
+                              ? null
+                              : () {
+                                  HapticHelper.medium();
+                                  final tokenToPass = isInvitedSpot
+                                      ? initialClaimToken
+                                      : member.claimToken;
+                                  onConfirmJoin(
+                                    claimMemberId: member.id,
+                                    claimToken: tokenToPass,
+                                  );
+                                },
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: isHighlighted
+                                  ? (isDark ? const Color(0xFF14302C) : const Color(0xFFD1FAE5))
+                                  : (isDark ? const Color(0xFF1B2B28) : Colors.white),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isHighlighted
+                                    ? AppColors.emeraldPrimary
+                                    : AppColors.emeraldLight.withValues(alpha: 0.4),
+                                width: isHighlighted ? 1.5 : 1,
                               ),
                             ),
+                            child: Row(
+                              children: [
+                                CircleAvatar(
+                                  radius: 15,
+                                  backgroundColor: isHighlighted
+                                      ? AppColors.emeraldPrimary.withValues(alpha: 0.25)
+                                      : AppColors.emeraldLight.withValues(alpha: 0.2),
+                                  child: Text(
+                                    member.displayName.isNotEmpty ? member.displayName[0].toUpperCase() : '?',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: isHighlighted ? AppColors.emeraldPrimary : AppColors.emeraldLight,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        isHighlighted
+                                            ? 'Claim your spot: Join as ${member.displayName}'
+                                            : 'Join as ${member.displayName}',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                                        ),
+                                      ),
+                                      if (isInvitedSpot)
+                                        const Text(
+                                          'Personal Claim Link Verified ✓',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.emeraldPrimary,
+                                          ),
+                                        )
+                                      else if (isNameMatch)
+                                        const Text(
+                                          'Matches your profile name • Recommended',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.emeraldPrimary,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                Icon(
+                                  isHighlighted ? Icons.verified_user_rounded : Icons.arrow_forward_ios_rounded,
+                                  size: isHighlighted ? 16 : 13,
+                                  color: isHighlighted ? AppColors.emeraldPrimary : AppColors.emeraldLight,
+                                ),
+                              ],
+                            ),
                           ),
-                        );
-                      },
-                    ),
+                        ),
+                      );
+                    });
+                  }(),
                 ],
               ),
             ),

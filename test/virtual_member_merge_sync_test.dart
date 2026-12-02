@@ -2,21 +2,42 @@
 
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:kith_app/core/config/app_config.dart';
+import 'package:kith_app/core/events/app_event_bus.dart';
+import 'package:kith_app/core/localization/app_localizations.dart';
 import 'package:kith_app/core/network/api_client.dart';
+import 'package:kith_app/core/payment/payment_service.dart';
+import 'package:kith_app/core/services/connectivity_service.dart';
+import 'package:kith_app/core/services/kith_widget_service.dart';
+import 'package:kith_app/core/services/security_lock_service.dart';
+import 'package:kith_app/core/theme/app_theme.dart';
+import 'package:kith_app/data/repositories/expense_repository.dart';
 import 'package:kith_app/data/repositories/trip_repository.dart';
+import 'package:kith_app/data/repositories/user_repository.dart';
+import 'package:kith_app/data/services/auth_service.dart';
+import 'package:kith_app/data/services/ble_discovery_service.dart';
 import 'package:kith_app/data/services/local_database_service.dart';
 import 'package:kith_app/data/services/local_storage_service.dart';
+import 'package:kith_app/data/services/p2p_sync_service.dart';
 import 'package:kith_app/data/services/sync_service.dart';
 import 'package:kith_app/data/sync/mutual_qr_reconciliation_service.dart';
 import 'package:kith_app/data/sync/trip_sync_security_guard.dart';
 import 'package:kith_app/domain/engine/settlement_engine.dart';
 import 'package:kith_app/domain/models/expense.dart';
 import 'package:kith_app/domain/models/trip.dart';
+import 'package:kith_app/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:kith_app/presentation/viewmodels/currency_viewmodel.dart';
+import 'package:kith_app/presentation/viewmodels/theme_viewmodel.dart';
+import 'package:kith_app/presentation/viewmodels/trip_detail_viewmodel.dart';
+import 'package:kith_app/presentation/views/trip/trip_detail_view.dart';
 
 class _IsolatedPrefs implements SharedPreferences {
   final Map<String, Object> _store = {};
@@ -413,6 +434,119 @@ void main() {
       syncB.dispose();
       dbA.dispose();
       dbB.dispose();
+    },
+  );
+
+  testWidgets(
+    '4. TripDetailView immediately removes Rand VIRTUAL and updates Members (3) -> Members (2) after merge',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final db = LocalDatabaseService.inMemory();
+      final storage = await LocalStorageService.init(dbService: db);
+      await storage.saveDeviceId('dev-dp-ui');
+      await storage.saveUser({'id': 'u_dp', 'displayName': 'Dp'});
+      await storage.saveTrips([_buildThreeMemberTripJson()]);
+      await storage.saveExpenses('trip-vma-1', [_buildThreeWayExpenseJson()]);
+
+      final eventBus = AppEventBus();
+      final syncService = SyncService(storage);
+      final offlineApi = ApiClient(
+        httpClient: MockClient((_) async => http.Response('offline', 503)),
+      );
+      final p2pService = P2PSyncService(
+        storage,
+        syncService,
+        bleService: BleDiscoveryService(),
+      );
+      final tripRepo = TripRepository(
+        apiClient: offlineApi,
+        storage: storage,
+        syncService: syncService,
+        eventBus: eventBus,
+      );
+      final expenseRepo = ExpenseRepository(
+        apiClient: offlineApi,
+        storage: storage,
+        syncService: syncService,
+        eventBus: eventBus,
+      );
+      final authService = AuthService(apiClient: offlineApi, storage: storage);
+      final userRepo = UserRepository(authService: authService);
+      final authVm = AuthViewModel(userRepo: userRepo);
+      final connectivity = ConnectivityService(
+        apiClient: offlineApi,
+        syncService: syncService,
+        overrideOnlineForTesting: false,
+        enableNativeNetworkEvents: false,
+      );
+      final tripDetailVm = TripDetailViewModel(
+        tripRepo: tripRepo,
+        expenseRepo: expenseRepo,
+        eventBus: eventBus,
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<LocalStorageService>.value(value: storage),
+            Provider<ApiClient>.value(value: offlineApi),
+            Provider<SyncService>.value(value: syncService),
+            Provider<P2PSyncService>.value(value: p2pService),
+            Provider<AppEventBus>.value(value: eventBus),
+            Provider<TripRepository>.value(value: tripRepo),
+            Provider<ExpenseRepository>.value(value: expenseRepo),
+            ChangeNotifierProvider<PaymentService>.value(value: PaymentService()),
+            ChangeNotifierProvider<SecurityLockService>.value(
+              value: SecurityLockService(storage),
+            ),
+            ChangeNotifierProvider<KithWidgetService>.value(
+              value: KithWidgetService(storage: storage),
+            ),
+            ChangeNotifierProvider<ConnectivityService>.value(value: connectivity),
+            ChangeNotifierProvider<ThemeViewModel>.value(value: ThemeViewModel(storage: storage)),
+            ChangeNotifierProvider<CurrencyViewModel>.value(
+              value: CurrencyViewModel(storage: storage),
+            ),
+            ChangeNotifierProvider<AuthViewModel>.value(value: authVm),
+            ChangeNotifierProvider<TripDetailViewModel>.value(value: tripDetailVm),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            supportedLocales: const [Locale('en'), Locale('hi')],
+            home: const TripDetailView(tripId: 'trip-vma-1'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Members (3)'), findsOneWidget);
+      expect(find.text('Rand'), findsOneWidget);
+      expect(find.text('VIRTUAL'), findsOneWidget);
+
+      await tripDetailVm.mergeMembers(
+        sourceMemberId: 'mbr_rand',
+        canonicalMemberId: 'mbr_neel',
+        currentUserId: 'u_dp',
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Members (2)'), findsOneWidget);
+      expect(find.text('Members (3)'), findsNothing);
+      expect(find.text('Rand'), findsNothing);
+      expect(find.text('VIRTUAL'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      tripDetailVm.dispose();
+      connectivity.dispose();
+      syncService.dispose();
+      await p2pService.stop();
+      db.dispose();
     },
   );
 }

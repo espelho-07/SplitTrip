@@ -1448,7 +1448,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
     final curUid = _effectiveCurrentUserId;
 
     // Sort members so Current User is always first, followed by others sorted by name
-    final sortedMembers = List<TripMember>.from(widget.trip.members)
+    final sortedMembers = widget.trip.members.where((m) => !m.isMerged).toList()
       ..sort((a, b) {
         final aIsMe = (curMember != null && a.id == curMember.id) || a.userId == curUid;
         final bIsMe = (curMember != null && b.id == curMember.id) || b.userId == curUid;

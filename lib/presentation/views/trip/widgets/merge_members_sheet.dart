@@ -562,6 +562,33 @@ class _MergeMembersSheetState extends State<MergeMembersSheet> {
     final canon = _canonicalMember;
     if (src == null || canon == null) return;
 
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) {
+        return AlertDialog(
+          title: Text('Merge ${src.displayName} into ${canon.displayName}?'),
+          content: Text(
+            'All expenses and splits for ${src.displayName} will be combined into ${canon.displayName} across everyone\'s phones.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.emeraldPrimary,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Merge'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+
     setState(() {
       _isExecuting = true;
       _errorMessage = null;

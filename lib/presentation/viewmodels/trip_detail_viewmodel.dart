@@ -88,6 +88,7 @@ class TripDetailViewModel extends ChangeNotifier {
         isMatch = true;
       } else if (event is TripUpdatedEvent && event.trip.id == _trip!.id) {
         _trip = event.trip;
+        _expenses = expenseRepo.getCachedExpenses(_trip!.id);
         final cachedSettlements = expenseRepo.getCachedSettlements(_trip!.id);
         _balanceSummary = BalanceEngine.calculateBalances(
           members: _trip!.members,
@@ -399,7 +400,9 @@ class TripDetailViewModel extends ChangeNotifier {
           event.type == 'member_added' ||
           event.type == 'member_renamed' ||
           event.type == 'member_removed' ||
-          event.type == 'members_merged') {
+          event.type == 'members_merged' ||
+          event.type == 'MEMBER_MERGED' ||
+          event.type == 'trip_updated') {
         if (event.data['trip'] is Map<String, dynamic>) {
           _trip = Trip.fromJson(event.data['trip'] as Map<String, dynamic>);
         } else if (_trip != null) {
