@@ -59,6 +59,7 @@ import 'widgets/member_spend_breakdown_sheet.dart';
 import 'widgets/nearby_sync_badge.dart';
 import 'widgets/nearby_trip_friends_radar_sheet.dart';
 import 'widgets/offline_qr_sync_sheet.dart';
+import 'widgets/partial_payment_ledger_sheet.dart';
 import 'widgets/trip_completion_sheet.dart';
 import 'widgets/trip_sync_sheet.dart';
 import 'widgets/settlement_sheet.dart';
@@ -2243,6 +2244,22 @@ class _TripDetailViewState extends State<TripDetailView> {
                     color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
                   ),
                 ),
+                if (PartialLedgerPill.shouldShow(expense)) ...[
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: PartialLedgerPill(
+                      expense: expense,
+                      currencyCode: trip.currencyCode,
+                      onTap: () => PartialPaymentLedgerSheet.show(
+                        context,
+                        expense: expense,
+                        trip: trip,
+                        currentUserId: currentUserId,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -3097,6 +3114,19 @@ class _TripDetailViewState extends State<TripDetailView> {
                               style: TextStyle(
                                 fontSize: 11,
                                 color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                              ),
+                            ),
+                          ],
+                          if (PartialLedgerPill.shouldShow(expense)) ...[
+                            const SizedBox(height: 6),
+                            PartialLedgerPill(
+                              expense: expense,
+                              currencyCode: trip.currencyCode,
+                              onTap: () => PartialPaymentLedgerSheet.show(
+                                context,
+                                expense: expense,
+                                trip: trip,
+                                currentUserId: currentUserId,
                               ),
                             ),
                           ],

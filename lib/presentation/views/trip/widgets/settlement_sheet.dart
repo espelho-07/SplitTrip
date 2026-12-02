@@ -22,12 +22,14 @@ import '../../../../data/repositories/user_repository.dart';
 import '../../../../data/services/local_storage_service.dart';
 import '../../../../domain/engine/hisab_reconciliation.dart';
 import '../../../../domain/models/balance_summary.dart';
+import '../../../../domain/models/expense.dart';
 import '../../../../domain/models/payment_verification_request.dart';
 import '../../../../domain/models/trip.dart';
 import '../../../../domain/models/trip_member.dart';
 import '../../../widgets/progress/progress.dart';
 import '../../payment/payment_verification_dialog.dart';
 import '../../payment/upi_payment_dialog.dart';
+import 'partial_payment_ledger_sheet.dart';
 import '../../../../domain/services/notification_service.dart';
 import '../../../viewmodels/trip_detail_viewmodel.dart';
 
@@ -678,6 +680,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
       if (exp.paidById == fromMemberId && bSplit != null) {
         totalAPaidForB += bSplit.amountInPaise;
         aPaidItems.add({
+          'expense': exp,
           'title': exp.title,
           'date': exp.createdAt,
           'totalAmount': exp.amountInPaise,
@@ -689,6 +692,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
       } else if (exp.paidById == toMemberId && aSplit != null) {
         totalBPaidForA += aSplit.amountInPaise;
         bPaidItems.add({
+          'expense': exp,
           'title': exp.title,
           'date': exp.createdAt,
           'totalAmount': exp.amountInPaise,
@@ -700,6 +704,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
       } else if (aSplit != null && bSplit != null) {
         final payer = _findMember(exp.paidById);
         sharedGroupItems.add({
+          'expense': exp,
           'title': exp.title,
           'date': exp.createdAt,
           'totalAmount': exp.amountInPaise,
@@ -864,14 +869,27 @@ class _SettlementSheetState extends State<SettlementSheet> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      for (final item in aPaidItems)
-                        _buildHisabItemRow(
-                          isDark: isDark,
-                          title: item['title'] as String,
-                          subtitle: '$fromName paid ${CurrencyFormatter.formatPaise(item['totalAmount'] as int, currencyCode: widget.trip.currencyCode)}',
-                          shareText: '+${CurrencyFormatter.formatPaise(item['shareAmount'] as int, currencyCode: widget.trip.currencyCode)}',
-                          isPositive: true,
-                        ),
+                      for (final item in aPaidItems) ...[
+                        () {
+                          final exp = item['expense'] as Expense?;
+                          final isPartial = exp != null && PartialLedgerPill.shouldShow(exp);
+                          return _buildHisabItemRow(
+                            isDark: isDark,
+                            title: item['title'] as String,
+                            subtitle: '$fromName paid ${CurrencyFormatter.formatPaise(item['totalAmount'] as int, currencyCode: widget.trip.currencyCode)}${isPartial ? ' • Partial Ledger ▸' : ''}',
+                            shareText: '+${CurrencyFormatter.formatPaise(item['shareAmount'] as int, currencyCode: widget.trip.currencyCode)}',
+                            isPositive: true,
+                            onTap: isPartial
+                                ? () => PartialPaymentLedgerSheet.show(
+                                      context,
+                                      expense: exp,
+                                      trip: widget.trip,
+                                      currentUserId: widget.currentUserId,
+                                    )
+                                : null,
+                          );
+                        }(),
+                      ],
                       const SizedBox(height: 14),
                     ],
 
@@ -886,14 +904,27 @@ class _SettlementSheetState extends State<SettlementSheet> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      for (final item in bPaidItems)
-                        _buildHisabItemRow(
-                          isDark: isDark,
-                          title: item['title'] as String,
-                          subtitle: '$toName paid ${CurrencyFormatter.formatPaise(item['totalAmount'] as int, currencyCode: widget.trip.currencyCode)}',
-                          shareText: '-${CurrencyFormatter.formatPaise(item['shareAmount'] as int, currencyCode: widget.trip.currencyCode)}',
-                          isPositive: false,
-                        ),
+                      for (final item in bPaidItems) ...[
+                        () {
+                          final exp = item['expense'] as Expense?;
+                          final isPartial = exp != null && PartialLedgerPill.shouldShow(exp);
+                          return _buildHisabItemRow(
+                            isDark: isDark,
+                            title: item['title'] as String,
+                            subtitle: '$toName paid ${CurrencyFormatter.formatPaise(item['totalAmount'] as int, currencyCode: widget.trip.currencyCode)}${isPartial ? ' • Partial Ledger ▸' : ''}',
+                            shareText: '-${CurrencyFormatter.formatPaise(item['shareAmount'] as int, currencyCode: widget.trip.currencyCode)}',
+                            isPositive: false,
+                            onTap: isPartial
+                                ? () => PartialPaymentLedgerSheet.show(
+                                      context,
+                                      expense: exp,
+                                      trip: widget.trip,
+                                      currentUserId: widget.currentUserId,
+                                    )
+                                : null,
+                          );
+                        }(),
+                      ],
                       const SizedBox(height: 14),
                     ],
 
@@ -938,15 +969,28 @@ class _SettlementSheetState extends State<SettlementSheet> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      for (final item in sharedGroupItems)
-                        _buildHisabItemRow(
-                          isDark: isDark,
-                          title: item['title'] as String,
-                          subtitle: '${item['payerName']} paid • $fromName: ${CurrencyFormatter.formatPaise(item['aShare'] as int, currencyCode: widget.trip.currencyCode)} • $toName: ${CurrencyFormatter.formatPaise(item['bShare'] as int, currencyCode: widget.trip.currencyCode)}',
-                          shareText: 'Shared',
-                          isPositive: true,
-                          neutralTag: true,
-                        ),
+                      for (final item in sharedGroupItems) ...[
+                        () {
+                          final exp = item['expense'] as Expense?;
+                          final isPartial = exp != null && PartialLedgerPill.shouldShow(exp);
+                          return _buildHisabItemRow(
+                            isDark: isDark,
+                            title: item['title'] as String,
+                            subtitle: '${item['payerName']} paid • $fromName: ${CurrencyFormatter.formatPaise(item['aShare'] as int, currencyCode: widget.trip.currencyCode)} • $toName: ${CurrencyFormatter.formatPaise(item['bShare'] as int, currencyCode: widget.trip.currencyCode)}${isPartial ? ' • Partial Ledger ▸' : ''}',
+                            shareText: 'Shared',
+                            isPositive: true,
+                            neutralTag: true,
+                            onTap: isPartial
+                                ? () => PartialPaymentLedgerSheet.show(
+                                      context,
+                                      expense: exp,
+                                      trip: widget.trip,
+                                      currentUserId: widget.currentUserId,
+                                    )
+                                : null,
+                          );
+                        }(),
+                      ],
                       const SizedBox(height: 14),
                     ],
 
@@ -995,35 +1039,51 @@ class _SettlementSheetState extends State<SettlementSheet> {
                             ),
                             const SizedBox(height: 6),
                             for (final line in hisab.partialPaymentLines) ...[
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        '${line.expenseTitle} • ${line.note}',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
+                              () {
+                                final matchedExp = allExpenses
+                                    .where((e) => e.id == line.expenseId)
+                                    .firstOrNull;
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: matchedExp == null
+                                      ? null
+                                      : () => PartialPaymentLedgerSheet.show(
+                                            context,
+                                            expense: matchedExp,
+                                            trip: widget.trip,
+                                            currentUserId: widget.currentUserId,
+                                          ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(bottom: 4),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '${line.expenseTitle} • ${line.note}${matchedExp != null ? ' ▸' : ''}',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: isDark ? AppColors.darkTextSecondary : AppColors.inkMuted,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
                                         ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          '-${CurrencyFormatter.formatPaise(line.amountInPaise, currencyCode: widget.trip.currencyCode)}',
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF0D9488),
+                                            fontFeatures: [FontFeature.tabularFigures()],
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '-${CurrencyFormatter.formatPaise(line.amountInPaise, currencyCode: widget.trip.currencyCode)}',
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFF0D9488),
-                                        fontFeatures: [FontFeature.tabularFigures()],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                                  ),
+                                );
+                              }(),
                             ],
                             const SizedBox(height: 2),
                             Row(
@@ -1119,40 +1179,46 @@ class _SettlementSheetState extends State<SettlementSheet> {
     required String shareText,
     required bool isPositive,
     bool neutralTag = false,
+    VoidCallback? onTap,
   }) {
     final successColor = isDark ? AppColors.positiveGreenDark : AppColors.airbnbSuccess;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
+            borderRadius: BorderRadius.circular(12),
           ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
           const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1177,6 +1243,8 @@ class _SettlementSheetState extends State<SettlementSheet> {
           ),
         ],
       ),
+    ),
+    ),
     );
   }
 

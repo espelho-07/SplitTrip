@@ -20,6 +20,7 @@ import '../../../../domain/models/expense.dart';
 import '../../../../domain/models/trip.dart';
 import '../../../../domain/models/trip_member.dart';
 import 'partial_payment_dialog.dart';
+import 'partial_payment_ledger_sheet.dart';
 
 typedef PartialPaymentRecorder = Future<Expense?> Function({
   required String paidByMemberId,
@@ -303,9 +304,28 @@ class _ExpenseDetailSheetState extends State<ExpenseDetailSheet> {
               ),
 
               if (showPartialUi &&
-                  (expense.isPartialPaymentEnabled ||
-                      expense.remainingAmountInPaise > 0)) ...[
+                  PartialLedgerPill.shouldShow(expense)) ...[
                 const SizedBox(height: 14),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: PartialLedgerPill(
+                    expense: expense,
+                    currencyCode: trip.currencyCode,
+                    onTap: () async {
+                      final updated = await PartialPaymentLedgerSheet.show(
+                        context,
+                        expense: expense,
+                        trip: trip,
+                        currentUserId: currentUserId,
+                        onRecordPartialPayment: widget.onRecordPartialPayment,
+                      );
+                      if (updated != null && mounted) {
+                        setState(() => _expense = updated);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(height: 10),
                 _buildPartialProgressCard(
                   context,
                   isDark,
