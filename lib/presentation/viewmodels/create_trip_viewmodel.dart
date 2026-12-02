@@ -10,9 +10,12 @@ class CreateTripViewModel extends ChangeNotifier {
   String _name = '';
   String? _description;
   String _emoji = '✈️';
+  bool _userPickedEmoji = false;
   int _coverGradientIndex = 0;
   String _currencyCode = 'INR';
   String _tripMode = 'split_only'; // 'split_only' or 'split_and_journey'
+  DateTime? _startDate;
+  DateTime? _endDate;
   final List<String> _friendNames = [];
   bool _isCreating = false;
   String? _errorMessage;
@@ -25,14 +28,51 @@ class CreateTripViewModel extends ChangeNotifier {
   int get coverGradientIndex => _coverGradientIndex;
   String get currencyCode => _currencyCode;
   String get tripMode => _tripMode;
+  DateTime? get startDate => _startDate;
+  DateTime? get endDate => _endDate;
   List<String> get friendNames => List.unmodifiable(_friendNames);
   bool get isCreating => _isCreating;
   String? get errorMessage => _errorMessage;
 
   bool get isValid => _name.trim().isNotEmpty;
 
+  /// Suggests a destination emoji based on the trip title keywords.
+  static String suggestEmojiForName(String rawName) {
+    final lower = rawName.trim().toLowerCase();
+    if (lower.isEmpty) return '✈️';
+    if (_containsAny(lower, const ['goa', 'beach', 'sea', 'island', 'bali', 'phuket', 'coast', 'andaman'])) {
+      return '🏖️';
+    }
+    if (_containsAny(lower, const ['manali', 'trek', 'mountain', 'hill', 'ladakh', 'spiti', 'shimla', 'kasol', 'leh', 'ski'])) {
+      return '🏔️';
+    }
+    if (_containsAny(lower, const ['jaipur', 'city', 'delhi', 'mumbai', 'udaipur', 'palace', 'rome', 'paris', 'london', 'weekend'])) {
+      return '🏛️';
+    }
+    if (_containsAny(lower, const ['coorg', 'camp', 'forest', 'jungle', 'wayanad', 'munnar', 'getaway'])) {
+      return '🏕️';
+    }
+    if (_containsAny(lower, const ['road', 'drive', 'bike', 'car'])) {
+      return '🚗';
+    }
+    if (_containsAny(lower, const ['birthday', 'party', 'dinner', 'food'])) {
+      return '🎉';
+    }
+    return '✈️';
+  }
+
+  static bool _containsAny(String haystack, List<String> needles) {
+    for (final needle in needles) {
+      if (haystack.contains(needle)) return true;
+    }
+    return false;
+  }
+
   void setName(String val) {
     _name = val;
+    if (!_userPickedEmoji) {
+      _emoji = suggestEmojiForName(val);
+    }
     notifyListeners();
   }
 
@@ -41,8 +81,9 @@ class CreateTripViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setEmoji(String val) {
+  void setEmoji(String val, {bool userPicked = true}) {
     _emoji = val;
+    _userPickedEmoji = userPicked;
     notifyListeners();
   }
 
@@ -61,9 +102,22 @@ class CreateTripViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setDateRange(DateTime? start, DateTime? end) {
+    _startDate = start;
+    _endDate = end;
+    notifyListeners();
+  }
+
+  void clearDateRange() {
+    _startDate = null;
+    _endDate = null;
+    notifyListeners();
+  }
+
   void addFriendName(String name) {
-    if (name.trim().isNotEmpty && !_friendNames.contains(name.trim())) {
-      _friendNames.add(name.trim());
+    final trimmed = name.trim();
+    if (trimmed.isNotEmpty && !_friendNames.contains(trimmed)) {
+      _friendNames.add(trimmed);
       notifyListeners();
     }
   }
@@ -77,9 +131,12 @@ class CreateTripViewModel extends ChangeNotifier {
     _name = '';
     _description = null;
     _emoji = '✈️';
+    _userPickedEmoji = false;
     _coverGradientIndex = 0;
     _currencyCode = 'INR';
     _tripMode = 'split_only';
+    _startDate = null;
+    _endDate = null;
     _friendNames.clear();
     _isCreating = false;
     _errorMessage = null;
@@ -104,6 +161,8 @@ class CreateTripViewModel extends ChangeNotifier {
         creator: creator,
         initialFriendNames: _friendNames,
         tripMode: _tripMode,
+        startedAt: _startDate,
+        endDate: _endDate,
       );
       resetForm();
       return trip;

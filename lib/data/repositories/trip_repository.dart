@@ -293,6 +293,8 @@ class TripRepository {
     required GuestUser creator,
     List<String> initialFriendNames = const [],
     String tripMode = 'split_only',
+    DateTime? startedAt,
+    DateTime? endDate,
   }) async {
     final tripId = 'trip_${_uuid.v4().replaceAll('-', '').substring(0, 12)}';
     final inviteCode = _generateInviteCode();
@@ -353,6 +355,8 @@ class TripRepository {
       'currencyCode': currencyCode,
       'initialFriendNames': initialFriendNames,
       'tripMode': tripMode,
+      if (startedAt != null) 'startedAt': startedAt.toIso8601String(),
+      if (endDate != null) 'endDate': endDate.toIso8601String(),
       'members': members.map((m) => m.toJson()).toList(),
     };
 
@@ -369,6 +373,7 @@ class TripRepository {
       members: members,
       lifecycleState: TripLifecycle.active,
       tripMode: tripMode,
+      startedAt: startedAt ?? DateTime.now(),
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),
     );

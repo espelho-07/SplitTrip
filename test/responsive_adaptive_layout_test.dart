@@ -363,7 +363,8 @@ void main() {
         );
       });
 
-      testWidgets('CreateTripView renders with zero overflow on ${vp.label}',
+      testWidgets(
+          'CreateTripView renders cleanly, updates destination icon & manages crew chips on ${vp.label}',
           (tester) async {
         await pumpAndAssertNoOverflow(
           tester,
@@ -371,6 +372,64 @@ void main() {
           const CreateTripView(),
           CreateTripView,
         );
+
+        // Re-pump CreateTripView to verify interactive destination icon & crew chips
+        tester.view.physicalSize = vp.size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        await tester.pumpWidget(
+          wrapApp(const CreateTripView(), textScaleFactor: vp.textScaleFactor),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Manali Trek'), findsOneWidget);
+        expect(find.text('TRIP DATES (OPTIONAL)'), findsOneWidget);
+
+        // Dynamic destination icon updates as user types
+        final nameField = find.byKey(const Key('create_trip_name_field'));
+        await tester.enterText(nameField, 'Manali Trek');
+        await tester.pumpAndSettle();
+        expect(createTripVm.emoji, '🏔️');
+
+        await tester.enterText(nameField, 'Goa Trip');
+        await tester.pumpAndSettle();
+        expect(createTripVm.emoji, '🏖️');
+
+        // Add & remove crew member chips
+        final friendField = find.byKey(const Key('create_trip_friend_field'));
+        final addBtn = find.byKey(const Key('create_trip_add_friend_btn'));
+
+        await tester.ensureVisible(addBtn);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(friendField, 'Neel');
+        await tester.tap(addBtn);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(friendField, 'Rahul');
+        await tester.tap(addBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('3 crew'), findsOneWidget);
+        expect(find.text('Neel'), findsOneWidget);
+        expect(find.text('Rahul'), findsOneWidget);
+
+        // Remove Neel
+        final neelChip = find.ancestor(
+          of: find.text('Neel'),
+          matching: find.byType(Container),
+        ).first;
+        await tester.tap(
+          find.descendant(of: neelChip, matching: find.byIcon(Icons.close_rounded)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Neel'), findsNothing);
+        expect(find.text('2 crew'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       });
 
       testWidgets('TripDetailView renders with zero overflow on ${vp.label}',
