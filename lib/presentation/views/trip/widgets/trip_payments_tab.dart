@@ -19,11 +19,19 @@ Future<void> showPaymentProofViewer(
 }) {
   Widget imageWidget;
   if (proofImageUrl.startsWith('data:image')) {
-    final commaIdx = proofImageUrl.indexOf(',');
-    final bytes = commaIdx != -1
-        ? base64Decode(proofImageUrl.substring(commaIdx + 1))
-        : base64Decode(proofImageUrl);
-    imageWidget = Image.memory(bytes, fit: BoxFit.contain);
+    try {
+      final commaIdx = proofImageUrl.indexOf(',');
+      final bytes = commaIdx != -1
+          ? base64Decode(proofImageUrl.substring(commaIdx + 1))
+          : base64Decode(proofImageUrl);
+      imageWidget = Image.memory(
+        bytes,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => const _ProofFallbackPlaceholder(),
+      );
+    } catch (_) {
+      imageWidget = const _ProofFallbackPlaceholder();
+    }
   } else if (proofImageUrl.startsWith('http://') ||
       proofImageUrl.startsWith('https://')) {
     imageWidget = Image.network(
@@ -34,7 +42,11 @@ Future<void> showPaymentProofViewer(
   } else {
     final file = File(proofImageUrl);
     imageWidget = file.existsSync()
-        ? Image.file(file, fit: BoxFit.contain)
+        ? Image.file(
+            file,
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => const _ProofFallbackPlaceholder(),
+          )
         : const _ProofFallbackPlaceholder();
   }
 
@@ -240,6 +252,15 @@ class _MarkPaidProofSheetState extends State<MarkPaidProofSheet> {
         return;
       }
       paise = (parsed * 100).round();
+      if (widget.defaultAmountInPaise > 0 &&
+          paise > widget.defaultAmountInPaise) {
+        final maxStr = CurrencyFormatter.formatPaise(
+          widget.defaultAmountInPaise,
+          currencyCode: widget.currencyCode,
+        );
+        setState(() => _error = 'Amount cannot exceed $maxStr owed');
+        return;
+      }
     }
     Navigator.of(context).pop(
       MarkPaidSubmission(
@@ -364,7 +385,7 @@ class _MarkPaidProofSheetState extends State<MarkPaidProofSheet> {
 /// 2. Outgoing pending/disputed cards (`Sent ₹X to [Member] • Awaiting confirmation`)
 /// 3. Payable action cards (`You owe [Member] ₹X`)
 /// 4. Celebratory empty state (`All payments settled • Inbox zero`)
-class TripPaymentsTab extends StatelessWidget {
+class TripPaymentsTab extends StatefulWidget {
   final Trip trip;
   final String currentUserId;
   final List<SettlementTransaction> simplifiedSettlements;
@@ -396,6 +417,32 @@ class TripPaymentsTab extends StatelessWidget {
     this.onPickProofImage,
   });
 
+  static List<SettlementTransaction> _computeRemainingPayables({
+    required Set<String> myMemberIds,
+    required List<SettlementTransaction> activeInFlight,
+    required List<SettlementTransaction> simplifiedSettlements,
+  }) {
+    final inFlightSumByPair = <String, int>{};
+    for (final s in activeInFlight) {
+      final pairKey = '${s.fromMemberId}->${s.toMemberId}';
+      inFlightSumByPair[pairKey] =
+          (inFlightSumByPair[pairKey] ?? 0) + s.amountInPaise;
+    }
+
+    final payables = <SettlementTransaction>[];
+    for (final s in simplifiedSettlements) {
+      if (s.amountInPaise <= 0) continue;
+      if (!myMemberIds.contains(s.fromMemberId)) continue;
+      final inFlightSum =
+          inFlightSumByPair['${s.fromMemberId}->${s.toMemberId}'] ?? 0;
+      final remaining = s.amountInPaise - inFlightSum;
+      if (remaining > 0) {
+        payables.add(s.copyWith(amountInPaise: remaining));
+      }
+    }
+    return payables;
+  }
+
   /// Returns the count of actionable/pending items for badge display.
   static int countActionableItems({
     required Trip trip,
@@ -414,31 +461,48 @@ class TripPaymentsTab extends StatelessWidget {
           myMemberIds.contains(s.toMemberId);
     }).toList();
 
-    final coveredPairs = activeInFlight
-        .map((s) => '${s.fromMemberId}->${s.toMemberId}')
-        .toSet();
+    final payables = _computeRemainingPayables(
+      myMemberIds: myMemberIds,
+      activeInFlight: activeInFlight,
+      simplifiedSettlements: simplifiedSettlements,
+    );
 
-    final payables = simplifiedSettlements.where((s) {
-      if (s.amountInPaise <= 0) return false;
-      if (!myMemberIds.contains(s.fromMemberId)) return false;
-      return !coveredPairs.contains('${s.fromMemberId}->${s.toMemberId}');
-    }).length;
+    return activeInFlight.length + payables.length;
+  }
 
-    return activeInFlight.length + payables;
+  @override
+  State<TripPaymentsTab> createState() => _TripPaymentsTabState();
+}
+
+class _TripPaymentsTabState extends State<TripPaymentsTab> {
+  final Set<String> _busyKeys = {};
+
+  Future<void> _runLocked(String key, Future<void> Function() action) async {
+    if (_busyKeys.contains(key)) return;
+    setState(() => _busyKeys.add(key));
+    try {
+      await action();
+    } finally {
+      if (mounted) {
+        setState(() => _busyKeys.remove(key));
+      }
+    }
   }
 
   TripMember? _findMember(String memberId) {
-    return trip.members.where((m) => m.id == memberId).firstOrNull;
+    return widget.trip.members.where((m) => m.id == memberId).firstOrNull;
   }
 
   @override
   Widget build(BuildContext context) {
-    final myMemberIds = trip.members
-        .where((m) => m.userId == currentUserId || m.id == currentUserId)
+    final myMemberIds = widget.trip.members
+        .where(
+          (m) => m.userId == widget.currentUserId || m.id == widget.currentUserId,
+        )
         .map((m) => m.id)
         .toSet();
 
-    final activeInFlight = inFlightSettlements.where((s) {
+    final activeInFlight = widget.inFlightSettlements.where((s) {
       if (s.isSettled || s.status == PaymentStatus.confirmed) return false;
       return myMemberIds.contains(s.fromMemberId) ||
           myMemberIds.contains(s.toMemberId);
@@ -451,15 +515,11 @@ class TripPaymentsTab extends StatelessWidget {
         .where((s) => myMemberIds.contains(s.fromMemberId))
         .toList();
 
-    final coveredPairs = activeInFlight
-        .map((s) => '${s.fromMemberId}->${s.toMemberId}')
-        .toSet();
-
-    final payables = simplifiedSettlements.where((s) {
-      if (s.amountInPaise <= 0) return false;
-      if (!myMemberIds.contains(s.fromMemberId)) return false;
-      return !coveredPairs.contains('${s.fromMemberId}->${s.toMemberId}');
-    }).toList();
+    final payables = TripPaymentsTab._computeRemainingPayables(
+      myMemberIds: myMemberIds,
+      activeInFlight: activeInFlight,
+      simplifiedSettlements: widget.simplifiedSettlements,
+    );
 
     if (incoming.isEmpty && outgoingPending.isEmpty && payables.isEmpty) {
       return _buildInboxZeroCard();
@@ -506,8 +566,10 @@ class TripPaymentsTab extends StatelessWidget {
     final receiverName = s.recipientName ?? receiver?.displayName ?? 'Member';
     final formatted = CurrencyFormatter.formatPaise(
       s.amountInPaise,
-      currencyCode: trip.currencyCode,
+      currencyCode: widget.trip.currencyCode,
     );
+    final busyKey = 'outgoing_${s.id ?? s.toMemberId}';
+    final isBusy = _busyKeys.contains(busyKey);
 
     return Container(
       key: ValueKey('payable_card_${s.fromMemberId}_${s.toMemberId}'),
@@ -552,7 +614,7 @@ class TripPaymentsTab extends StatelessWidget {
               Expanded(
                 child: FilledButton(
                   key: ValueKey('pay_upi_btn_${s.toMemberId}'),
-                  onPressed: () => onPayViaUpi(s),
+                  onPressed: isBusy ? null : () => _runLocked(busyKey, () => widget.onPayViaUpi(s)),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF0D9488),
                     shape: const StadiumBorder(),
@@ -570,18 +632,20 @@ class TripPaymentsTab extends StatelessWidget {
               Expanded(
                 child: OutlinedButton(
                   key: ValueKey('mark_paid_btn_${s.toMemberId}'),
-                  onPressed: () async {
-                    final submission = await MarkPaidProofSheet.show(
-                      context,
-                      receiverName: receiverName,
-                      defaultAmountInPaise: s.amountInPaise,
-                      currencyCode: trip.currencyCode,
-                      onPickProofImage: onPickProofImage,
-                    );
-                    if (submission != null) {
-                      await onMarkPaid(s, submission);
-                    }
-                  },
+                  onPressed: isBusy
+                      ? null
+                      : () => _runLocked(busyKey, () async {
+                          final submission = await MarkPaidProofSheet.show(
+                            context,
+                            receiverName: receiverName,
+                            defaultAmountInPaise: s.amountInPaise,
+                            currencyCode: widget.trip.currencyCode,
+                            onPickProofImage: widget.onPickProofImage,
+                          );
+                          if (submission != null) {
+                            await widget.onMarkPaid(s, submission);
+                          }
+                        }),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFF0F172A),
                     side: const BorderSide(color: Color(0xFFE2E8F0)),
@@ -608,12 +672,14 @@ class TripPaymentsTab extends StatelessWidget {
     final payerName = s.payerName ?? payer?.displayName ?? 'Member';
     final formatted = CurrencyFormatter.formatPaise(
       s.amountInPaise,
-      currencyCode: trip.currencyCode,
+      currencyCode: widget.trip.currencyCode,
     );
     final isDisputed =
         s.status == PaymentStatus.disputed ||
         s.status == PaymentStatus.notReceived;
     final hasProof = s.proofImageUrl != null && s.proofImageUrl!.isNotEmpty;
+    final busyKey = 'incoming_${s.id ?? s.fromMemberId}';
+    final isBusy = _busyKeys.contains(busyKey);
 
     return Container(
       key: ValueKey('incoming_card_${s.id ?? s.fromMemberId}'),
@@ -694,7 +760,12 @@ class TripPaymentsTab extends StatelessWidget {
               Expanded(
                 child: FilledButton(
                   key: ValueKey('received_btn_${s.id ?? s.fromMemberId}'),
-                  onPressed: () => onConfirmReceived(s),
+                  onPressed: isBusy
+                      ? null
+                      : () => _runLocked(
+                          busyKey,
+                          () => widget.onConfirmReceived(s),
+                        ),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF16A34A),
                     shape: const StadiumBorder(),
@@ -712,7 +783,12 @@ class TripPaymentsTab extends StatelessWidget {
               Expanded(
                 child: OutlinedButton(
                   key: ValueKey('not_received_btn_${s.id ?? s.fromMemberId}'),
-                  onPressed: isDisputed ? null : () => onMarkNotReceived(s),
+                  onPressed: (isDisputed || isBusy)
+                      ? null
+                      : () => _runLocked(
+                          busyKey,
+                          () => widget.onMarkNotReceived(s),
+                        ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFFDC2626),
                     side: const BorderSide(color: Color(0xFFFCA5A5)),
@@ -739,8 +815,10 @@ class TripPaymentsTab extends StatelessWidget {
     final receiverName = s.recipientName ?? receiver?.displayName ?? 'Member';
     final formatted = CurrencyFormatter.formatPaise(
       s.amountInPaise,
-      currencyCode: trip.currencyCode,
+      currencyCode: widget.trip.currencyCode,
     );
+    final busyKey = 'outgoing_${s.id ?? s.toMemberId}';
+    final isBusy = _busyKeys.contains(busyKey);
     final isDisputed =
         s.status == PaymentStatus.disputed ||
         s.status == PaymentStatus.notReceived;
@@ -811,19 +889,21 @@ class TripPaymentsTab extends StatelessWidget {
                 ),
               OutlinedButton.icon(
                 key: ValueKey('attach_update_proof_${s.id ?? s.toMemberId}'),
-                onPressed: () async {
-                  final submission = await MarkPaidProofSheet.show(
-                    context,
-                    receiverName: receiverName,
-                    defaultAmountInPaise: s.amountInPaise,
-                    currencyCode: trip.currencyCode,
-                    isProofUpdateOnly: true,
-                    onPickProofImage: onPickProofImage,
-                  );
-                  if (submission != null) {
-                    await onSubmitProof(s, submission);
-                  }
-                },
+                onPressed: isBusy
+                    ? null
+                    : () => _runLocked(busyKey, () async {
+                        final submission = await MarkPaidProofSheet.show(
+                          context,
+                          receiverName: receiverName,
+                          defaultAmountInPaise: s.amountInPaise,
+                          currencyCode: widget.trip.currencyCode,
+                          isProofUpdateOnly: true,
+                          onPickProofImage: widget.onPickProofImage,
+                        );
+                        if (submission != null) {
+                          await widget.onSubmitProof(s, submission);
+                        }
+                      }),
                 icon: const Icon(Icons.upload_file_rounded, size: 16),
                 label: Text(hasProof ? 'Update Proof' : 'Attach Proof'),
                 style: OutlinedButton.styleFrom(

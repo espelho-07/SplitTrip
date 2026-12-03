@@ -2528,6 +2528,10 @@ class _TripDetailViewState extends State<TripDetailView> {
               final toMember = trip.members
                   .where((m) => m.id == payable.toMemberId)
                   .firstOrNull;
+              final isVirtualRecipient =
+                  toMember == null ||
+                  toMember.isVirtualMember ||
+                  toMember.userId.isEmpty;
               final newId = 'stl_${DateTime.now().millisecondsSinceEpoch}';
               await expenseRepo.recordSettlement(
                 tripId: trip.id,
@@ -2542,7 +2546,7 @@ class _TripDetailViewState extends State<TripDetailView> {
                 tripName: trip.name,
                 fromUserId: fromMember?.userId,
                 toUserId: toMember?.userId,
-                paymentStatus: 'marked_paid',
+                paymentStatus: isVirtualRecipient ? 'confirmed' : 'marked_paid',
               );
               if (submission.proofImagePath != null &&
                   submission.proofImagePath!.isNotEmpty) {
