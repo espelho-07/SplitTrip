@@ -11,6 +11,10 @@
 -keep class com.simonbinder.sqlite3.** { *; }
 -dontwarn org.sqlite.**
 
+# Flutter Secure Storage & AndroidX Crypto
+-keep class com.it_nomads.fluttersecurestorage.** { *; }
+-keep class androidx.security.crypto.** { *; }
+
 # Supabase / GoTrue Models
 -keepattributes *Annotation*,EnclosingMethod,Signature,InnerClasses
 -dontwarn okio.**
