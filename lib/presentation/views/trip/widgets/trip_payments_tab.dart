@@ -1,0 +1,890 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../../../core/payment/payment_models.dart';
+import '../../../../core/utils/currency_formatter.dart';
+import '../../../../domain/models/settlement_transaction.dart';
+import '../../../../domain/models/trip.dart';
+import '../../../../domain/models/trip_member.dart';
+
+/// Full-screen viewer for a payment proof screenshot (file path, data URI, or network URL).
+Future<void> showPaymentProofViewer(
+  BuildContext context, {
+  required String proofImageUrl,
+  String? title,
+  String? subtitle,
+}) {
+  Widget imageWidget;
+  if (proofImageUrl.startsWith('data:image')) {
+    final commaIdx = proofImageUrl.indexOf(',');
+    final bytes = commaIdx != -1
+        ? base64Decode(proofImageUrl.substring(commaIdx + 1))
+        : base64Decode(proofImageUrl);
+    imageWidget = Image.memory(bytes, fit: BoxFit.contain);
+  } else if (proofImageUrl.startsWith('http://') ||
+      proofImageUrl.startsWith('https://')) {
+    imageWidget = Image.network(
+      proofImageUrl,
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) => const _ProofFallbackPlaceholder(),
+    );
+  } else {
+    final file = File(proofImageUrl);
+    imageWidget = file.existsSync()
+        ? Image.file(file, fit: BoxFit.contain)
+        : const _ProofFallbackPlaceholder();
+  }
+
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => Dialog(
+      backgroundColor: const Color(0xFF0F172A),
+      insetPadding: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.verified_user_outlined,
+                  color: Color(0xFF0D9488),
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title ?? 'Payment Proof Screenshot',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (subtitle != null && subtitle.isNotEmpty)
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF94A3B8),
+                            fontSize: 12,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                ),
+              ],
+            ),
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 420),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: InteractiveViewer(child: imageWidget),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _ProofFallbackPlaceholder extends StatelessWidget {
+  const _ProofFallbackPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 180,
+      width: double.infinity,
+      color: const Color(0xFF1E293B),
+      child: const Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.receipt_long_rounded, color: Color(0xFF94A3B8), size: 36),
+          SizedBox(height: 8),
+          Text(
+            'Payment proof attached',
+            style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Result returned by [MarkPaidProofSheet].
+class MarkPaidSubmission {
+  final int amountInPaise;
+  final String? transactionRef;
+  final String? note;
+  final String? proofImagePath;
+
+  const MarkPaidSubmission({
+    required this.amountInPaise,
+    this.transactionRef,
+    this.note,
+    this.proofImagePath,
+  });
+}
+
+/// Compact bottom sheet to mark a payment as paid or update proof screenshot.
+class MarkPaidProofSheet extends StatefulWidget {
+  final String receiverName;
+  final int defaultAmountInPaise;
+  final String currencyCode;
+  final bool isProofUpdateOnly;
+  final Future<String?> Function()? onPickProofImage;
+
+  const MarkPaidProofSheet({
+    super.key,
+    required this.receiverName,
+    required this.defaultAmountInPaise,
+    required this.currencyCode,
+    this.isProofUpdateOnly = false,
+    this.onPickProofImage,
+  });
+
+  static Future<MarkPaidSubmission?> show(
+    BuildContext context, {
+    required String receiverName,
+    required int defaultAmountInPaise,
+    required String currencyCode,
+    bool isProofUpdateOnly = false,
+    Future<String?> Function()? onPickProofImage,
+  }) {
+    return showModalBottomSheet<MarkPaidSubmission>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => MarkPaidProofSheet(
+        receiverName: receiverName,
+        defaultAmountInPaise: defaultAmountInPaise,
+        currencyCode: currencyCode,
+        isProofUpdateOnly: isProofUpdateOnly,
+        onPickProofImage: onPickProofImage,
+      ),
+    );
+  }
+
+  @override
+  State<MarkPaidProofSheet> createState() => _MarkPaidProofSheetState();
+}
+
+class _MarkPaidProofSheetState extends State<MarkPaidProofSheet> {
+  late final TextEditingController _amountCtrl;
+  final _refCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+  String? _proofPath;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _amountCtrl = TextEditingController(
+      text: (widget.defaultAmountInPaise / 100.0).toStringAsFixed(2),
+    );
+  }
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    _refCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickProof() async {
+    if (widget.onPickProofImage != null) {
+      final path = await widget.onPickProofImage!();
+      if (mounted && path != null && path.isNotEmpty) {
+        setState(() => _proofPath = path);
+      }
+      return;
+    }
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 80,
+      );
+      if (mounted && picked != null) {
+        setState(() => _proofPath = picked.path);
+      }
+    } catch (_) {}
+  }
+
+  void _submit() {
+    int paise = widget.defaultAmountInPaise;
+    if (!widget.isProofUpdateOnly) {
+      final parsed = double.tryParse(_amountCtrl.text.trim());
+      if (parsed == null || parsed <= 0) {
+        setState(() => _error = 'Enter a valid amount greater than 0');
+        return;
+      }
+      paise = (parsed * 100).round();
+    }
+    Navigator.of(context).pop(
+      MarkPaidSubmission(
+        amountInPaise: paise,
+        transactionRef: _refCtrl.text.trim().isEmpty ? null : _refCtrl.text.trim(),
+        note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+        proofImagePath: _proofPath,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    const slateInk = Color(0xFF0F172A);
+    const oceanTeal = Color(0xFF0D9488);
+    const borderColor = Color(0xFFE2E8F0);
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(20, 14, 20, 20 + bottomInset),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: borderColor,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            widget.isProofUpdateOnly
+                ? 'Attach Payment Proof'
+                : 'Mark Paid to ${widget.receiverName}',
+            style: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: slateInk,
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (!widget.isProofUpdateOnly) ...[
+            TextField(
+              key: const ValueKey('mark_paid_amount_field'),
+              controller: _amountCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Amount (${widget.currencyCode})',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                errorText: _error,
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          TextField(
+            key: const ValueKey('mark_paid_ref_field'),
+            controller: _refCtrl,
+            decoration: InputDecoration(
+              labelText: 'UPI Ref / Note (optional)',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const ValueKey('mark_paid_attach_proof_btn'),
+            onPressed: _pickProof,
+            icon: Icon(
+              _proofPath != null
+                  ? Icons.check_circle_rounded
+                  : Icons.add_photo_alternate_outlined,
+              color: _proofPath != null ? const Color(0xFF16A34A) : oceanTeal,
+            ),
+            label: Text(
+              _proofPath != null
+                  ? 'Screenshot Proof Attached'
+                  : 'Attach Payment Screenshot Proof',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: slateInk,
+              side: BorderSide(
+                color: _proofPath != null ? const Color(0xFF16A34A) : borderColor,
+              ),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+            ),
+          ),
+          const SizedBox(height: 16),
+          FilledButton(
+            key: const ValueKey('mark_paid_confirm_btn'),
+            onPressed: _submit,
+            style: FilledButton.styleFrom(
+              backgroundColor: oceanTeal,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+            ),
+            child: Text(
+              widget.isProofUpdateOnly ? 'Submit Proof' : 'Confirm Mark Paid',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Strictly actionable Payments tab (Inbox Zero style).
+///
+/// Shows ONLY:
+/// 1. Incoming verification cards (`[Member] paid you ₹X`)
+/// 2. Outgoing pending/disputed cards (`Sent ₹X to [Member] • Awaiting confirmation`)
+/// 3. Payable action cards (`You owe [Member] ₹X`)
+/// 4. Celebratory empty state (`All payments settled • Inbox zero`)
+class TripPaymentsTab extends StatelessWidget {
+  final Trip trip;
+  final String currentUserId;
+  final List<SettlementTransaction> simplifiedSettlements;
+  final List<SettlementTransaction> inFlightSettlements;
+  final Future<void> Function(SettlementTransaction payable) onPayViaUpi;
+  final Future<void> Function(
+    SettlementTransaction payable,
+    MarkPaidSubmission submission,
+  ) onMarkPaid;
+  final Future<void> Function(SettlementTransaction settlement) onConfirmReceived;
+  final Future<void> Function(SettlementTransaction settlement) onMarkNotReceived;
+  final Future<void> Function(
+    SettlementTransaction settlement,
+    MarkPaidSubmission submission,
+  ) onSubmitProof;
+  final Future<String?> Function()? onPickProofImage;
+
+  const TripPaymentsTab({
+    super.key,
+    required this.trip,
+    required this.currentUserId,
+    required this.simplifiedSettlements,
+    required this.inFlightSettlements,
+    required this.onPayViaUpi,
+    required this.onMarkPaid,
+    required this.onConfirmReceived,
+    required this.onMarkNotReceived,
+    required this.onSubmitProof,
+    this.onPickProofImage,
+  });
+
+  /// Returns the count of actionable/pending items for badge display.
+  static int countActionableItems({
+    required Trip trip,
+    required String currentUserId,
+    required List<SettlementTransaction> simplifiedSettlements,
+    required List<SettlementTransaction> inFlightSettlements,
+  }) {
+    final myMemberIds = trip.members
+        .where((m) => m.userId == currentUserId || m.id == currentUserId)
+        .map((m) => m.id)
+        .toSet();
+
+    final activeInFlight = inFlightSettlements.where((s) {
+      if (s.isSettled || s.status == PaymentStatus.confirmed) return false;
+      return myMemberIds.contains(s.fromMemberId) ||
+          myMemberIds.contains(s.toMemberId);
+    }).toList();
+
+    final coveredPairs = activeInFlight
+        .map((s) => '${s.fromMemberId}->${s.toMemberId}')
+        .toSet();
+
+    final payables = simplifiedSettlements.where((s) {
+      if (s.amountInPaise <= 0) return false;
+      if (!myMemberIds.contains(s.fromMemberId)) return false;
+      return !coveredPairs.contains('${s.fromMemberId}->${s.toMemberId}');
+    }).length;
+
+    return activeInFlight.length + payables;
+  }
+
+  TripMember? _findMember(String memberId) {
+    return trip.members.where((m) => m.id == memberId).firstOrNull;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final myMemberIds = trip.members
+        .where((m) => m.userId == currentUserId || m.id == currentUserId)
+        .map((m) => m.id)
+        .toSet();
+
+    final activeInFlight = inFlightSettlements.where((s) {
+      if (s.isSettled || s.status == PaymentStatus.confirmed) return false;
+      return myMemberIds.contains(s.fromMemberId) ||
+          myMemberIds.contains(s.toMemberId);
+    }).toList();
+
+    final incoming = activeInFlight
+        .where((s) => myMemberIds.contains(s.toMemberId))
+        .toList();
+    final outgoingPending = activeInFlight
+        .where((s) => myMemberIds.contains(s.fromMemberId))
+        .toList();
+
+    final coveredPairs = activeInFlight
+        .map((s) => '${s.fromMemberId}->${s.toMemberId}')
+        .toSet();
+
+    final payables = simplifiedSettlements.where((s) {
+      if (s.amountInPaise <= 0) return false;
+      if (!myMemberIds.contains(s.fromMemberId)) return false;
+      return !coveredPairs.contains('${s.fromMemberId}->${s.toMemberId}');
+    }).toList();
+
+    if (incoming.isEmpty && outgoingPending.isEmpty && payables.isEmpty) {
+      return _buildInboxZeroCard();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (incoming.isNotEmpty) ...[
+          _sectionHeader('Verify Incoming Payments'),
+          const SizedBox(height: 8),
+          ...incoming.map((s) => _buildIncomingCard(context, s)),
+          const SizedBox(height: 16),
+        ],
+        if (payables.isNotEmpty) ...[
+          _sectionHeader('Action Needed • You Owe'),
+          const SizedBox(height: 8),
+          ...payables.map((s) => _buildPayableCard(context, s)),
+          const SizedBox(height: 16),
+        ],
+        if (outgoingPending.isNotEmpty) ...[
+          _sectionHeader('Awaiting Confirmation'),
+          const SizedBox(height: 8),
+          ...outgoingPending.map((s) => _buildOutgoingPendingCard(context, s)),
+        ],
+      ],
+    );
+  }
+
+  Widget _sectionHeader(String title) {
+    return Text(
+      title,
+      style: const TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w800,
+        color: Color(0xFF475569),
+        letterSpacing: 0.2,
+      ),
+    );
+  }
+
+  Widget _buildPayableCard(BuildContext context, SettlementTransaction s) {
+    final receiver = _findMember(s.toMemberId);
+    final receiverName = s.recipientName ?? receiver?.displayName ?? 'Member';
+    final formatted = CurrencyFormatter.formatPaise(
+      s.amountInPaise,
+      currencyCode: trip.currencyCode,
+    );
+
+    return Container(
+      key: ValueKey('payable_card_${s.fromMemberId}_${s.toMemberId}'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'You owe $receiverName',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                formatted,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFFDC2626),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  key: ValueKey('pay_upi_btn_${s.toMemberId}'),
+                  onPressed: () => onPayViaUpi(s),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                  child: const Text(
+                    'Pay via UPI',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  key: ValueKey('mark_paid_btn_${s.toMemberId}'),
+                  onPressed: () async {
+                    final submission = await MarkPaidProofSheet.show(
+                      context,
+                      receiverName: receiverName,
+                      defaultAmountInPaise: s.amountInPaise,
+                      currencyCode: trip.currencyCode,
+                      onPickProofImage: onPickProofImage,
+                    );
+                    if (submission != null) {
+                      await onMarkPaid(s, submission);
+                    }
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF0F172A),
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                  child: const Text(
+                    'Mark Paid',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildIncomingCard(BuildContext context, SettlementTransaction s) {
+    final payer = _findMember(s.fromMemberId);
+    final payerName = s.payerName ?? payer?.displayName ?? 'Member';
+    final formatted = CurrencyFormatter.formatPaise(
+      s.amountInPaise,
+      currencyCode: trip.currencyCode,
+    );
+    final isDisputed =
+        s.status == PaymentStatus.disputed ||
+        s.status == PaymentStatus.notReceived;
+    final hasProof = s.proofImageUrl != null && s.proofImageUrl!.isNotEmpty;
+
+    return Container(
+      key: ValueKey('incoming_card_${s.id ?? s.fromMemberId}'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isDisputed ? const Color(0xFFFCA5A5) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$payerName paid you',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                formatted,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF16A34A),
+                ),
+              ),
+            ],
+          ),
+          if (isDisputed) ...[
+            const SizedBox(height: 6),
+            const Text(
+              'Marked Not Received • Waiting for proof re-check',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFDC2626),
+              ),
+            ),
+          ],
+          if (hasProof) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: ValueKey('view_proof_btn_${s.id ?? s.fromMemberId}'),
+                onPressed: () => showPaymentProofViewer(
+                  context,
+                  proofImageUrl: s.proofImageUrl!,
+                  title: '$payerName paid $formatted',
+                  subtitle: s.transactionRef,
+                ),
+                icon: const Icon(Icons.image_outlined, size: 16),
+                label: const Text('View Proof'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF0D9488),
+                  side: const BorderSide(color: Color(0xFF99F6E4)),
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  key: ValueKey('received_btn_${s.id ?? s.fromMemberId}'),
+                  onPressed: () => onConfirmReceived(s),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF16A34A),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                  child: const Text(
+                    'Received ✓',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  key: ValueKey('not_received_btn_${s.id ?? s.fromMemberId}'),
+                  onPressed: isDisputed ? null : () => onMarkNotReceived(s),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFDC2626),
+                    side: const BorderSide(color: Color(0xFFFCA5A5)),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                  child: const Text(
+                    'Not Received',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOutgoingPendingCard(BuildContext context, SettlementTransaction s) {
+    final receiver = _findMember(s.toMemberId);
+    final receiverName = s.recipientName ?? receiver?.displayName ?? 'Member';
+    final formatted = CurrencyFormatter.formatPaise(
+      s.amountInPaise,
+      currencyCode: trip.currencyCode,
+    );
+    final isDisputed =
+        s.status == PaymentStatus.disputed ||
+        s.status == PaymentStatus.notReceived;
+    final hasProof = s.proofImageUrl != null && s.proofImageUrl!.isNotEmpty;
+
+    return Container(
+      key: ValueKey('outgoing_pending_card_${s.id ?? s.toMemberId}'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isDisputed ? const Color(0xFFFCA5A5) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Sent $formatted to $receiverName',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            isDisputed
+                ? 'Marked Not Received • Waiting for proof re-check'
+                : 'Awaiting confirmation from $receiverName',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: isDisputed ? const Color(0xFFDC2626) : const Color(0xFFD97706),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (hasProof)
+                OutlinedButton.icon(
+                  key: ValueKey('outgoing_view_proof_${s.id ?? s.toMemberId}'),
+                  onPressed: () => showPaymentProofViewer(
+                    context,
+                    proofImageUrl: s.proofImageUrl!,
+                    title: 'Sent $formatted to $receiverName',
+                    subtitle: s.transactionRef,
+                  ),
+                  icon: const Icon(Icons.image_outlined, size: 16),
+                  label: const Text('View Proof'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF0D9488),
+                    side: const BorderSide(color: Color(0xFF99F6E4)),
+                    shape: const StadiumBorder(),
+                  ),
+                ),
+              OutlinedButton.icon(
+                key: ValueKey('attach_update_proof_${s.id ?? s.toMemberId}'),
+                onPressed: () async {
+                  final submission = await MarkPaidProofSheet.show(
+                    context,
+                    receiverName: receiverName,
+                    defaultAmountInPaise: s.amountInPaise,
+                    currencyCode: trip.currencyCode,
+                    isProofUpdateOnly: true,
+                    onPickProofImage: onPickProofImage,
+                  );
+                  if (submission != null) {
+                    await onSubmitProof(s, submission);
+                  }
+                },
+                icon: const Icon(Icons.upload_file_rounded, size: 16),
+                label: Text(hasProof ? 'Update Proof' : 'Attach Proof'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF0F172A),
+                  side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  shape: const StadiumBorder(),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInboxZeroCard() {
+    return Container(
+      key: const ValueKey('payments_inbox_zero_card'),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: const Color(0xFF16A34A).withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.check_circle_rounded,
+              color: Color(0xFF16A34A),
+              size: 28,
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'All payments settled • Inbox zero',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF0F172A),
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'No dues or pending confirmations right now. Completed payments live in History.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              color: Color(0xFF64748B),
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

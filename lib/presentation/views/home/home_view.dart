@@ -24,7 +24,6 @@ import '../profile/profile_home_tab.dart';
 import '../trip/trips_home_tab.dart';
 import '../version/update_available_banner.dart';
 import '../version/kith_update_popup_dialog.dart';
-import '../payment/payment_verification_dialog.dart';
 import '../../widgets/progress/global_sync_status_bar.dart';
 import 'widgets/dashboard_tab.dart';
 
@@ -144,11 +143,15 @@ class _HomeViewState extends State<HomeView> {
             idempotencyKey: '${settlementId}_marked_paid',
           );
 
-          // Prompt the verification sheet in foreground
-          Future.microtask(() {
-            if (mounted) {
-              PaymentVerificationManager.checkAndPrompt(context);
-            }
+          // Sync pending verifications silently for inline Payments tab (zero popup spam)
+          Future.microtask(() async {
+            if (!mounted) return;
+            try {
+              final user = context.read<AuthViewModel>().currentUser;
+              if (user != null) {
+                await context.read<ExpenseRepository>().syncPendingVerifications(user.id);
+              }
+            } catch (_) {}
           });
         }
       } else if (event.type == 'settlement_confirmed') {
@@ -365,10 +368,7 @@ class _HomeViewState extends State<HomeView> {
           await notifService.syncServerNotifications(apiClient);
 
           if (mounted) {
-            await PaymentVerificationManager.checkAndPrompt(context, syncServer: false);
-            if (mounted) {
-              await KithUpdatePopupDialog.showIfAvailable(context);
-            }
+            await KithUpdatePopupDialog.showIfAvailable(context);
           }
         }
       }

@@ -27,6 +27,7 @@ import '../../../domain/models/balance_summary.dart';
 import '../../../domain/models/expense.dart';
 import '../../../domain/models/journey_moment.dart';
 import '../../../domain/models/payment_verification_request.dart';
+import '../../../domain/models/settlement_transaction.dart';
 import '../../../domain/models/trip.dart';
 import '../../../domain/models/trip_member.dart';
 import '../../../domain/services/trip_export_service.dart';
@@ -42,11 +43,11 @@ import '../../../data/services/sync_service.dart';
 import '../../../data/sync/ble_gatt_sync_layer.dart';
 import '../../../data/sync/nearby_lan_auto_layer.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/payment/payment_models.dart';
 import '../../../core/services/connectivity_service.dart';
 import 'dart:async';
 import '../../../core/localization/app_localizations.dart';
 import '../add_expense/add_expense_view.dart';
-import '../payment/payment_verification_dialog.dart';
 import '../payment/payment_verification_view.dart';
 import 'trip_members_view.dart';
 import 'widgets/activity_log_sheet.dart';
@@ -60,6 +61,8 @@ import 'widgets/nearby_sync_badge.dart';
 import 'widgets/nearby_trip_friends_radar_sheet.dart';
 import 'widgets/offline_qr_sync_sheet.dart';
 import 'widgets/partial_payment_ledger_sheet.dart';
+import 'widgets/trip_history_tab.dart';
+import 'widgets/trip_payments_tab.dart';
 import 'widgets/trip_completion_sheet.dart';
 import 'widgets/trip_refresh_dialogs.dart';
 import 'widgets/trip_sync_sheet.dart';
@@ -157,7 +160,6 @@ class _TripDetailViewState extends State<TripDetailView> {
             duration: const Duration(seconds: 4),
           ),
         );
-        await PaymentVerificationManager.checkAndPrompt(context);
       }
     });
 
@@ -666,7 +668,6 @@ class _TripDetailViewState extends State<TripDetailView> {
     final hasSettlementDeepLink = widget.settlementId != null && widget.settlementId!.isNotEmpty;
 
     if (!hasExpenseDeepLink && !hasSettlementDeepLink) {
-      await PaymentVerificationManager.checkAndPrompt(context);
       return;
     }
 
@@ -700,7 +701,6 @@ class _TripDetailViewState extends State<TripDetailView> {
           _showExpenseDetailSheet(targetExpense, currentVm.trip!, effectiveUserId);
         } else {
           debugPrint('[TripDetailView] Target expense ${widget.expenseId} not found or mismatched with trip ${widget.tripId}');
-          await PaymentVerificationManager.checkAndPrompt(context);
         }
       }
     } else if (hasSettlementDeepLink) {
@@ -745,10 +745,7 @@ class _TripDetailViewState extends State<TripDetailView> {
             );
           } else {
             debugPrint('[TripDetailView] Settlement verification ${widget.settlementId} trip mismatch: expected ${widget.tripId}, found ${effectiveReq.tripId}');
-            await PaymentVerificationManager.checkAndPrompt(context);
           }
-        } else {
-          await PaymentVerificationManager.checkAndPrompt(context);
         }
       }
     }
@@ -2416,6 +2413,66 @@ class _TripDetailViewState extends State<TripDetailView> {
     );
   }
 
+  List<SettlementTransaction> _loadSettlementTransactions(
+    Trip trip,
+    ExpenseRepository expenseRepo,
+    LocalStorageService storage,
+  ) {
+    final cached = expenseRepo.getCachedSettlements(trip.id);
+    final byId = <String, SettlementTransaction>{};
+    for (final map in cached) {
+      final tx = SettlementTransaction.fromJson(map);
+      final key = tx.id ?? '${tx.fromMemberId}->${tx.toMemberId}';
+      byId[key] = tx;
+    }
+
+    // Merge verification metadata (proofImageUrl, status, transactionRef) if newer
+    final verifs = storage.getSavedPaymentVerifications();
+    for (final v in verifs) {
+      if (v['tripId'] != trip.id) continue;
+      final sid = (v['settlementId'] ?? v['id'])?.toString();
+      if (sid == null || sid.isEmpty) continue;
+      final existing = byId[sid];
+      final vStatus = SettlementTransaction.fromJson({
+        'status': v['status'],
+        'fromMemberId': '',
+        'toMemberId': '',
+        'amountInPaise': 0,
+      }).status;
+      final vProof = v['proofImageUrl']?.toString();
+      final vRef = v['transactionRef']?.toString();
+      if (existing != null) {
+        byId[sid] = existing.copyWith(
+          status: vStatus,
+          isSettled: vStatus == PaymentStatus.confirmed || existing.isSettled,
+          proofImageUrl: (vProof != null && vProof.isNotEmpty)
+              ? vProof
+              : existing.proofImageUrl,
+          transactionRef: (vRef != null && vRef.isNotEmpty)
+              ? vRef
+              : existing.transactionRef,
+        );
+      } else {
+        byId[sid] = SettlementTransaction(
+          id: sid,
+          fromMemberId: v['payerMemberId']?.toString() ?? '',
+          toMemberId: v['receiverMemberId']?.toString() ?? '',
+          payerName: v['payerName']?.toString(),
+          recipientName: v['receiverName']?.toString(),
+          amountInPaise: (v['amountInPaise'] as num?)?.toInt() ?? 0,
+          status: vStatus,
+          isSettled: vStatus == PaymentStatus.confirmed,
+          proofImageUrl: vProof,
+          transactionRef: vRef,
+          markedPaidAt: DateTime.tryParse(v['createdAt']?.toString() ?? ''),
+          confirmedAt: DateTime.tryParse(v['confirmedAt']?.toString() ?? ''),
+          disputedAt: DateTime.tryParse(v['disputedAt']?.toString() ?? ''),
+        );
+      }
+    }
+    return byId.values.toList();
+  }
+
   Widget _buildSpendingSection(
     TripDetailViewModel vm,
     Trip trip,
@@ -2424,26 +2481,204 @@ class _TripDetailViewState extends State<TripDetailView> {
     String currentUserId,
     AppLocalizations l10n,
   ) {
+    final expenseRepo = context.read<ExpenseRepository>();
+    final storage = context.read<LocalStorageService>();
+    final allSettlements = _loadSettlementTransactions(trip, expenseRepo, storage);
+    final actionableCount = TripPaymentsTab.countActionableItems(
+      trip: trip,
+      currentUserId: currentUserId,
+      simplifiedSettlements: balanceSummary.simplifiedSettlements,
+      inFlightSettlements: allSettlements,
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSpendingSubSwitcher(isDark, vm.expenses.length, trip.members.where((m) => !m.isMerged).length, l10n),
+        _buildSpendingSubSwitcher(
+          isDark,
+          vm.expenses.length,
+          actionableCount,
+          l10n,
+        ),
         const SizedBox(height: AppSpacing.md),
         if (_spendingSubTab == 0)
           _buildExpensesTab(vm, trip, isDark, currentUserId, l10n)
         else if (_spendingSubTab == 1)
-          _buildBalancesAndPeopleTab(trip, balanceSummary, vm.expenses, isDark, currentUserId)
+          TripPaymentsTab(
+            trip: trip,
+            currentUserId: currentUserId,
+            simplifiedSettlements: balanceSummary.simplifiedSettlements,
+            inFlightSettlements: allSettlements,
+            onPayViaUpi: (_) async => _showSettlementSheet(),
+            onMarkPaid: (payable, submission) async {
+              final fromMember = trip.members
+                  .where((m) => m.id == payable.fromMemberId)
+                  .firstOrNull;
+              final toMember = trip.members
+                  .where((m) => m.id == payable.toMemberId)
+                  .firstOrNull;
+              final newId = 'stl_${DateTime.now().millisecondsSinceEpoch}';
+              await expenseRepo.recordSettlement(
+                tripId: trip.id,
+                settlementId: newId,
+                fromMemberId: payable.fromMemberId,
+                toMemberId: payable.toMemberId,
+                amountInPaise: submission.amountInPaise,
+                paymentReference: submission.transactionRef,
+                note: submission.note,
+                fromName: fromMember?.displayName ?? payable.payerName,
+                toName: toMember?.displayName ?? payable.recipientName,
+                tripName: trip.name,
+                fromUserId: fromMember?.userId,
+                toUserId: toMember?.userId,
+                paymentStatus: 'marked_paid',
+              );
+              if (submission.proofImagePath != null &&
+                  submission.proofImagePath!.isNotEmpty) {
+                await expenseRepo.submitSettlementProof(
+                  tripId: trip.id,
+                  verificationId: newId,
+                  settlementId: newId,
+                  payerName: fromMember?.displayName ?? payable.payerName,
+                  receiverName: toMember?.displayName ?? payable.recipientName,
+                  amountInPaise: submission.amountInPaise,
+                  transactionRef: submission.transactionRef,
+                  proofImageUrl: submission.proofImagePath,
+                  proofNote: submission.note,
+                );
+              }
+              await vm.refresh(currentUserId);
+            },
+            onConfirmReceived: (s) async {
+              final sid = s.id ?? '${s.fromMemberId}_${s.toMemberId}';
+              await expenseRepo.confirmSettlementVerification(
+                tripId: trip.id,
+                verificationId: sid,
+                settlementId: sid,
+                payerName: s.payerName,
+                receiverName: s.recipientName,
+                amountInPaise: s.amountInPaise,
+              );
+              await vm.refresh(currentUserId);
+            },
+            onMarkNotReceived: (s) async {
+              final sid = s.id ?? '${s.fromMemberId}_${s.toMemberId}';
+              await expenseRepo.disputeSettlementVerification(
+                tripId: trip.id,
+                verificationId: sid,
+                settlementId: sid,
+                payerName: s.payerName,
+                receiverName: s.recipientName,
+                amountInPaise: s.amountInPaise,
+                reason: 'Marked not received by receiver',
+              );
+              await vm.refresh(currentUserId);
+            },
+            onSubmitProof: (s, submission) async {
+              final sid = s.id ?? '${s.fromMemberId}_${s.toMemberId}';
+              await expenseRepo.submitSettlementProof(
+                tripId: trip.id,
+                verificationId: sid,
+                settlementId: sid,
+                payerName: s.payerName,
+                receiverName: s.recipientName,
+                amountInPaise: s.amountInPaise,
+                transactionRef: submission.transactionRef,
+                proofImageUrl: submission.proofImagePath,
+                proofNote: submission.note,
+              );
+              await vm.refresh(currentUserId);
+            },
+          )
         else
-          _buildCategoriesBreakdownTab(trip, vm.expenses, isDark),
+          TripHistoryTab(
+            trip: trip,
+            settlements: allSettlements,
+            expenses: vm.expenses,
+            onViewDetailedHisab: (_, _) => _showSettlementSheet(),
+            onTapExpense: (exp) =>
+                _showExpenseDetailSheet(exp, trip, currentUserId),
+          ),
+        const SizedBox(height: AppSpacing.md),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: isDark
+                      ? AppColors.darkSurfaceCard
+                      : AppColors.lightSurfaceCard,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                  ),
+                  builder: (_) => SafeArea(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: _buildBalancesAndPeopleTab(
+                        trip,
+                        balanceSummary,
+                        vm.expenses,
+                        isDark,
+                        currentUserId,
+                      ),
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.people_outline_rounded, size: 16),
+                label: const Text('Member Balances', maxLines: 1, overflow: TextOverflow.ellipsis),
+                style: OutlinedButton.styleFrom(
+                  shape: const StadiumBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: isDark
+                      ? AppColors.darkSurfaceCard
+                      : AppColors.lightSurfaceCard,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                  ),
+                  builder: (_) => SafeArea(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: _buildCategoriesBreakdownTab(
+                        trip,
+                        vm.expenses,
+                        isDark,
+                      ),
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.pie_chart_outline_rounded, size: 16),
+                label: const Text('Categories', maxLines: 1, overflow: TextOverflow.ellipsis),
+                style: OutlinedButton.styleFrom(
+                  shape: const StadiumBorder(),
+                ),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
 
-  Widget _buildSpendingSubSwitcher(bool isDark, int expenseCount, int memberCount, AppLocalizations l10n) {
+  Widget _buildSpendingSubSwitcher(
+    bool isDark,
+    int expenseCount,
+    int actionablePaymentsCount,
+    AppLocalizations l10n,
+  ) {
     final subTabs = [
       {'label': l10n.tripDetailTabExpenses, 'index': 0, 'count': expenseCount},
-      {'label': l10n.tripDetailTabPeople, 'index': 1, 'count': memberCount},
-      {'label': l10n.tripDetailTabCategories, 'index': 2, 'count': 0},
+      {'label': 'Payments', 'index': 1, 'count': actionablePaymentsCount},
+      {'label': 'History', 'index': 2, 'count': 0},
     ];
 
     return KithSegmentedControl<int>(

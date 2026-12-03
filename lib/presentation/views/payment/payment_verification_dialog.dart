@@ -12,7 +12,6 @@ import '../../../domain/models/payment_verification_request.dart';
 import '../../../domain/services/notification_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/trip_detail_viewmodel.dart';
-import 'payment_verification_view.dart';
 import 'upi_payment_dialog.dart';
 
 /// Modal bottom sheet shown to the Receiver (Payee) when a Payer marks payment as done.
@@ -944,47 +943,15 @@ class PaymentVerificationManager {
   PaymentVerificationManager._();
 
   static Future<void> checkAndPrompt(BuildContext context, {bool syncServer = true}) async {
+    // Blocking modal popups removed: pending/disputed payments are now handled inline
+    // inside the action-only Payments tab without interrupting the user.
+    if (!syncServer) return;
     try {
-      final storage = context.read<LocalStorageService>();
       final authVm = Provider.of<AuthViewModel?>(context, listen: false);
       final currentUser = authVm?.currentUser;
       if (currentUser == null) return;
-
-      if (syncServer) {
-        try {
-          final expenseRepo = context.read<ExpenseRepository>();
-          await expenseRepo.syncPendingVerifications(currentUser.id);
-        } catch (_) {}
-      }
-
-      if (!context.mounted) return;
-
-      // 1. Check for incoming pending verifications where current user is the Receiver (Payee)
-      final pendingReceiver = storage.getPendingVerificationsForReceiver(
-        userId: currentUser.id,
-        name: currentUser.displayName,
-      );
-
-      if (pendingReceiver.isNotEmpty) {
-        final req = PaymentVerificationRequest.fromJson(pendingReceiver.first);
-        if (context.mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
-          await PaymentVerificationView.show(context, request: req);
-          return;
-        }
-      }
-
-      // 2. Check for dispute alerts where current user is the Payer
-      final disputedPayer = storage.getDisputedVerificationsForPayer(
-        userId: currentUser.id,
-        name: currentUser.displayName,
-      );
-
-      if (disputedPayer.isNotEmpty) {
-        final req = PaymentVerificationRequest.fromJson(disputedPayer.first);
-        if (context.mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
-          await PaymentDisputeAlertSheet.show(context, request: req);
-        }
-      }
+      final expenseRepo = context.read<ExpenseRepository>();
+      await expenseRepo.syncPendingVerifications(currentUser.id);
     } catch (_) {}
   }
 }

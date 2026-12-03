@@ -252,30 +252,7 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
       return;
     }
 
-    // Confirm dialog before raising dispute
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Mark as Not Received?'),
-        content: Text(
-          '${widget.request.payerName} will be notified that you have not received this payment yet.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.negativeRedLight),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text("I Didn't Receive It"),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true || !mounted) return;
+    if (!mounted) return;
 
     setState(() {
       _isProcessing = true;
