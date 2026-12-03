@@ -124,12 +124,16 @@ android {
         resources {
             excludes += listOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/LICENSE*",
+                "/META-INF/NOTICE*",
+                "/META-INF/DEPENDENCIES",
                 "/META-INF/*.kotlin_module",
                 "DebugProbesKt.bin",
                 "kotlin-tooling-metadata.json",
             )
         }
         jniLibs {
+            useLegacyPackaging = false
             excludes += "/META-INF/**"
         }
     }
