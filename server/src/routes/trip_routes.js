@@ -53,11 +53,26 @@ router.post('/', (req, res, next) => {
   }
 });
 
+// GET /api/trips/code/:code - Preview trip by invite code (legacy & modern)
+router.get('/code/:code', (req, res, next) => {
+  try {
+    const preview = tripService.getTripPreviewByCode(req.params.code);
+    res.status(200).json({ data: preview });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // POST /api/trips/join - Join trip by invite code
 router.post('/join', (req, res, next) => {
   try {
-    const { inviteCode, claimMemberId, claimToken } = req.body;
-    const trip = tripService.joinTripByCode(req.user, inviteCode, { claimMemberId, claimToken }, realtimeHub);
+    const { inviteCode, code, tripCode, claimMemberId, claimToken } = req.body || {};
+    const trip = tripService.joinTripByCode(
+      req.user,
+      inviteCode || code || tripCode,
+      { claimMemberId, claimToken },
+      realtimeHub
+    );
     res.status(200).json({ data: trip });
   } catch (e) {
     next(e);

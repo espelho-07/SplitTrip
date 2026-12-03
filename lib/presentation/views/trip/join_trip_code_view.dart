@@ -79,8 +79,12 @@ class _JoinTripCodeViewState extends State<JoinTripCodeView>
 
   Future<void> _submitCode() async {
     if (_isSubmitting) return;
-    final raw = _codeController.text.trim().toUpperCase();
-    final cleanCode = QrCodeParser.extractInviteCode(raw);
+    final raw = _codeController.text
+        .trim()
+        .toUpperCase()
+        .replaceAll(RegExp(r'[\s\-]'), '');
+    final cleanCode = QrCodeParser.extractInviteCode(raw) ??
+        (RegExp(r'^[A-Z0-9]{6}$').hasMatch(raw) ? raw : null);
     if (cleanCode == null || cleanCode.length != 6) {
       setState(() {
         _errorText = 'Enter a valid 6-character trip invite code (e.g. MNL123)';

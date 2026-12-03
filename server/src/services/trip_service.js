@@ -326,16 +326,38 @@ class TripService {
     return trips.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   }
 
+  _normalizeCode(raw) {
+    if (!raw) return '';
+    return raw.toString().trim().toUpperCase().replace(/[\s\-]/g, '');
+  }
+
+  _findTripByAnyCode(cleanCode) {
+    if (!cleanCode) return null;
+    const found = db.findOne('trips', (t) => {
+      const inv = this._normalizeCode(t.inviteCode || t.invite_code);
+      const legacy = this._normalizeCode(t.tripCode || t.trip_code);
+      const idNorm = this._normalizeCode(t.id);
+      const shortId = idNorm.startsWith('TRIP_') ? idNorm.substring(5) : idNorm;
+      return (
+        (inv && inv === cleanCode) ||
+        (legacy && legacy === cleanCode) ||
+        (idNorm && idNorm === cleanCode) ||
+        (shortId && shortId.startsWith(cleanCode))
+      );
+    });
+    if (found && !found.inviteCode) {
+      return db.update('trips', found.id, { inviteCode: cleanCode });
+    }
+    return found;
+  }
+
   getTripPreviewByCode(inviteCode) {
     if (!inviteCode || !inviteCode.toString().trim()) {
       throw AppError.badRequest('Join code is required');
     }
 
-    const cleanCode = inviteCode.toString().trim().toUpperCase().replace(/[\s\-]/g, '');
-    const trip = db.findOne('trips', (t) =>
-      (t.inviteCode && t.inviteCode.toUpperCase() === cleanCode) ||
-      (t.id && t.id.toUpperCase() === cleanCode)
-    );
+    const cleanCode = this._normalizeCode(inviteCode);
+    const trip = this._findTripByAnyCode(cleanCode);
 
     if (!trip) {
       throw AppError.notFound('No trip found for this invite code');
@@ -372,11 +394,8 @@ class TripService {
       throw AppError.badRequest('Join code is required');
     }
 
-    const cleanCode = inviteCode.toString().trim().toUpperCase().replace(/[\s\-]/g, '');
-    const trip = db.findOne('trips', (t) =>
-      (t.inviteCode && t.inviteCode.toUpperCase() === cleanCode) ||
-      (t.id && t.id.toUpperCase() === cleanCode)
-    );
+    const cleanCode = this._normalizeCode(inviteCode);
+    const trip = this._findTripByAnyCode(cleanCode);
 
     if (!trip) {
       throw AppError.notFound('No trip found with this code. Please check and try again.');

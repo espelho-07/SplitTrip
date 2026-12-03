@@ -193,11 +193,40 @@ class TripRepository {
         await _saveTripsAndCache(currentTrips.map((t) => t.toJson()).toList());
         return finalTrip;
       }
+    } on NotFoundException {
+      final cachedLocal = getCachedTripById(tripId);
+      if (cachedLocal != null) {
+        await ensureTripPublished(cachedLocal);
+      }
     } catch (_) {
       // Offline fallback
     }
 
     return getCachedTripById(tripId);
+  }
+
+  /// Ensures a locally created / legacy trip is registered on the backend with its inviteCode.
+  Future<void> ensureTripPublished(Trip trip) async {
+    try {
+      await apiClient.post(
+        '/trips',
+        body: {
+          'id': trip.id,
+          'inviteCode': trip.inviteCode,
+          'name': trip.name,
+          'description': trip.description,
+          'emoji': trip.emoji,
+          'coverGradientIndex': trip.coverGradientIndex,
+          'currencyCode': trip.currencyCode,
+          'members': trip.members.map((m) => m.toJson()).toList(),
+        },
+      );
+      final accountId =
+          storage.getSavedUser()?['id']?.toString() ?? trip.creatorId;
+      syncService.cloudSync.syncTrip(trip.toJson(), accountId: accountId);
+    } catch (_) {
+      // Non-fatal: keep local trip intact for offline use
+    }
   }
 
   /// Fetches a non-sensitive preview of a trip by invite code before joining.
@@ -565,7 +594,7 @@ class TripRepository {
       }
       throw NotFoundException(
         message:
-            'No trip found for invite code "$cleanCode". Check the code and try again.',
+            'Trip code "$cleanCode" not found or not synced by host yet — ask the host to open the trip while online.',
       );
     } on NetworkException {
       // Check if trip was previously cached on this device
