@@ -91,6 +91,7 @@ class TripDetailView extends StatefulWidget {
 class _TripDetailViewState extends State<TripDetailView> {
   int _topLevelTab = 0; // 0 = Spending, 1 = Journey, 2 = Memories
   int _spendingSubTab = 0; // 0 = Expenses, 1 = People, 2 = Categories
+  int _paymentsSubTab = 0; // 0 = Payments, 1 = History
   final TextEditingController _searchController = TextEditingController();
   bool _dismissedLocationPrompt = false;
   bool _initialLoading = true;
@@ -1304,6 +1305,17 @@ class _TripDetailViewState extends State<TripDetailView> {
 
                   const SizedBox(height: AppSpacing.md),
 
+                  // Actionable Payments & History directly below Settle Up
+                  _buildPaymentsAndHistorySection(
+                    tripDetailVm,
+                    trip,
+                    tripDetailVm.balanceSummary,
+                    isDark,
+                    user?.id ?? '',
+                  ),
+
+                  const SizedBox(height: AppSpacing.md),
+
                   // Participant-aware sync status: CloudBackupStatusPill (solo/virtual)
                   // or Layer 3 InlineNearbySyncCard (multi-device offline fallback)
                   _buildParticipantAwareSyncSection(context, trip, user?.id, isDark),
@@ -2473,13 +2485,12 @@ class _TripDetailViewState extends State<TripDetailView> {
     return byId.values.toList();
   }
 
-  Widget _buildSpendingSection(
+  Widget _buildPaymentsAndHistorySection(
     TripDetailViewModel vm,
     Trip trip,
     BalanceSummary balanceSummary,
     bool isDark,
     String currentUserId,
-    AppLocalizations l10n,
   ) {
     final expenseRepo = context.read<ExpenseRepository>();
     final storage = context.read<LocalStorageService>();
@@ -2494,16 +2505,16 @@ class _TripDetailViewState extends State<TripDetailView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSpendingSubSwitcher(
-          isDark,
-          vm.expenses.length,
-          actionableCount,
-          l10n,
+        KithSegmentedControl<int>(
+          items: const [0, 1],
+          selectedItem: _paymentsSubTab,
+          labelBuilder: (idx) => idx == 0 ? 'Payments' : 'History',
+          badgeBuilder: (idx) =>
+              idx == 0 && actionableCount > 0 ? actionableCount : null,
+          onSelected: (idx) => setState(() => _paymentsSubTab = idx),
         ),
         const SizedBox(height: AppSpacing.md),
-        if (_spendingSubTab == 0)
-          _buildExpensesTab(vm, trip, isDark, currentUserId, l10n)
-        else if (_spendingSubTab == 1)
+        if (_paymentsSubTab == 0)
           TripPaymentsTab(
             trip: trip,
             currentUserId: currentUserId,
@@ -2599,72 +2610,40 @@ class _TripDetailViewState extends State<TripDetailView> {
             onTapExpense: (exp) =>
                 _showExpenseDetailSheet(exp, trip, currentUserId),
           ),
-        const SizedBox(height: AppSpacing.md),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => showModalBottomSheet<void>(
-                  context: context,
-                  isScrollControlled: true,
-                  backgroundColor: isDark
-                      ? AppColors.darkSurfaceCard
-                      : AppColors.lightSurfaceCard,
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                  ),
-                  builder: (_) => SafeArea(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(16),
-                      child: _buildBalancesAndPeopleTab(
-                        trip,
-                        balanceSummary,
-                        vm.expenses,
-                        isDark,
-                        currentUserId,
-                      ),
-                    ),
-                  ),
-                ),
-                icon: const Icon(Icons.people_outline_rounded, size: 16),
-                label: const Text('Member Balances', maxLines: 1, overflow: TextOverflow.ellipsis),
-                style: OutlinedButton.styleFrom(
-                  shape: const StadiumBorder(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => showModalBottomSheet<void>(
-                  context: context,
-                  isScrollControlled: true,
-                  backgroundColor: isDark
-                      ? AppColors.darkSurfaceCard
-                      : AppColors.lightSurfaceCard,
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                  ),
-                  builder: (_) => SafeArea(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(16),
-                      child: _buildCategoriesBreakdownTab(
-                        trip,
-                        vm.expenses,
-                        isDark,
-                      ),
-                    ),
-                  ),
-                ),
-                icon: const Icon(Icons.pie_chart_outline_rounded, size: 16),
-                label: const Text('Categories', maxLines: 1, overflow: TextOverflow.ellipsis),
-                style: OutlinedButton.styleFrom(
-                  shape: const StadiumBorder(),
-                ),
-              ),
-            ),
-          ],
+      ],
+    );
+  }
+
+  Widget _buildSpendingSection(
+    TripDetailViewModel vm,
+    Trip trip,
+    BalanceSummary balanceSummary,
+    bool isDark,
+    String currentUserId,
+    AppLocalizations l10n,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSpendingSubSwitcher(
+          isDark,
+          vm.expenses.length,
+          trip.members.where((m) => !m.isMerged).length,
+          l10n,
         ),
+        const SizedBox(height: AppSpacing.md),
+        if (_spendingSubTab == 0)
+          _buildExpensesTab(vm, trip, isDark, currentUserId, l10n)
+        else if (_spendingSubTab == 1)
+          _buildBalancesAndPeopleTab(
+            trip,
+            balanceSummary,
+            vm.expenses,
+            isDark,
+            currentUserId,
+          )
+        else
+          _buildCategoriesBreakdownTab(trip, vm.expenses, isDark),
       ],
     );
   }
@@ -2672,13 +2651,13 @@ class _TripDetailViewState extends State<TripDetailView> {
   Widget _buildSpendingSubSwitcher(
     bool isDark,
     int expenseCount,
-    int actionablePaymentsCount,
+    int memberCount,
     AppLocalizations l10n,
   ) {
     final subTabs = [
       {'label': l10n.tripDetailTabExpenses, 'index': 0, 'count': expenseCount},
-      {'label': 'Payments', 'index': 1, 'count': actionablePaymentsCount},
-      {'label': 'History', 'index': 2, 'count': 0},
+      {'label': l10n.tripDetailTabPeople, 'index': 1, 'count': memberCount},
+      {'label': l10n.tripDetailTabCategories, 'index': 2, 'count': 0},
     ];
 
     return KithSegmentedControl<int>(
