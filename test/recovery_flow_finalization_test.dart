@@ -92,8 +92,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      // Since the mock key does not exist on a fresh empty mock DB, it should safely transition to error state with Retry button
-      expect(find.text('Recovery Error'), findsOneWidget);
+      // Since the mock key does not exist on a fresh empty mock DB, it should safely transition to Account Not Found state with Retry button
+      expect(find.text('Account Not Found'), findsOneWidget);
       expect(find.text('Retry with Different Key'), findsOneWidget);
       expect(find.text('Create New Account'), findsOneWidget);
     });
