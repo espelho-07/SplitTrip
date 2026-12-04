@@ -177,7 +177,6 @@ class PaymentVerificationView extends StatefulWidget {
 
 class _PaymentVerificationViewState extends State<PaymentVerificationView> {
   bool _isProcessing = false;
-  bool _isProofExpanded = false;
   String? _errorMessage;
   String? _localResolvedStatus;
   String? _resolvedProofUrl;
@@ -667,17 +666,25 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
                                   ),
                                 ),
                                 const Spacer(),
-                                GestureDetector(
-                                  onTap: () => setState(() => _isProofExpanded = !_isProofExpanded),
-                                  child: Text(
-                                    _isProofExpanded ? 'Hide' : 'View Proof',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13,
-                                      color: AppColors.emeraldLight,
+                                if (_effectiveProofUrl != null &&
+                                    _effectiveProofUrl!.isNotEmpty)
+                                  GestureDetector(
+                                    key: const Key('verification_view_proof_btn'),
+                                    onTap: () => showPaymentProofViewer(
+                                      context,
+                                      proofImageUrl: _effectiveProofUrl!,
+                                      title: '${widget.request.payerName} paid $formattedAmount',
+                                      subtitle: widget.request.transactionRef,
+                                    ),
+                                    child: const Text(
+                                      'View Proof',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                        color: Color(0xFF0D9488),
+                                      ),
                                     ),
                                   ),
-                                ),
                               ],
                             ),
                             if (widget.request.proofNote != null &&
@@ -689,24 +696,6 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
                                   fontStyle: FontStyle.italic,
                                   fontSize: 13,
                                   color: isDark ? Colors.white70 : Colors.black87,
-                                ),
-                              ),
-                            ],
-                            if (_isProofExpanded && widget.request.proofImageUrl != null) ...[
-                              const SizedBox(height: 12),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(12),
-                                child: Image.network(
-                                  widget.request.proofImageUrl!,
-                                  height: 180,
-                                  width: double.infinity,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (context, error, stackTrace) => Container(
-                                    height: 100,
-                                    color: Colors.black12,
-                                    alignment: Alignment.center,
-                                    child: const Text('Image preview unavailable'),
-                                  ),
                                 ),
                               ),
                             ],

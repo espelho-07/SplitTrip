@@ -16,6 +16,7 @@ import 'package:kith_app/domain/models/trip.dart';
 import 'package:kith_app/domain/services/notification_service.dart';
 import 'package:kith_app/presentation/views/payment/payment_verification_view.dart';
 import 'package:kith_app/presentation/views/payment/widgets/verification_locked_cartoon.dart';
+import 'package:kith_app/presentation/views/trip/widgets/trip_history_tab.dart';
 import 'package:kith_app/presentation/views/trip/widgets/trip_payments_tab.dart';
 
 void main() {
@@ -256,6 +257,127 @@ void main() {
         expect(find.text('I RECEIVED IT'), findsNothing);
         expect(find.text("I DIDN'T RECEIVE IT"), findsNothing);
         expect(find.text('Back to Trip'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Pending PaymentVerificationView shows View Proof and opens full-screen viewer with missing-file placeholder',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final storage = LocalStorageService(prefs);
+        final apiClient = ApiClient();
+        final syncService = SyncService(storage);
+        final expenseRepo = ExpenseRepository(
+          storage: storage,
+          syncService: syncService,
+          apiClient: apiClient,
+        );
+        final notifService = NotificationService(storage);
+
+        final req = PaymentVerificationRequest(
+          id: 'pvr_stl_pending_proof',
+          settlementId: 'stl_pending_proof',
+          tripId: 'trip_proof_pending',
+          tripName: 'Goa Trip',
+          payerMemberId: 'm_neel',
+          payerName: 'Neel',
+          receiverMemberId: 'm_me',
+          receiverName: 'Darpan',
+          amountInPaise: 50000,
+          status: 'pending_verification',
+          proofImageUrl: '/tmp/non_existent_proof.png',
+          markedAt: DateTime.now(),
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              Provider<LocalStorageService>.value(value: storage),
+              Provider<ExpenseRepository>.value(value: expenseRepo),
+              Provider<NotificationService>.value(value: notifService),
+            ],
+            child: MaterialApp(
+              home: Scaffold(body: PaymentVerificationView(request: req)),
+            ),
+          ),
+        );
+
+        await tester.pumpAndSettle();
+        final viewProofBtn = find.byKey(const Key('verification_view_proof_btn'));
+        expect(viewProofBtn, findsOneWidget);
+
+        await tester.tap(viewProofBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Neel paid ₹500'), findsOneWidget);
+        expect(find.text('Payment proof attached'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'History tab completed settlement card displays View Proof and opens viewer cleanly',
+      (tester) async {
+        final now = DateTime.now();
+        final trip = Trip(
+          id: 'trip_hist_proof',
+          name: 'Goa Trip',
+          creatorId: 'usr_me',
+          inviteCode: 'GOA123',
+          createdAt: now,
+          updatedAt: now,
+          members: [
+            TripMember(
+              id: 'm_me',
+              userId: 'usr_me',
+              displayName: 'Darpan',
+              joinedAt: now,
+            ),
+            TripMember(
+              id: 'm_neel',
+              userId: 'usr_neel',
+              displayName: 'Neel',
+              joinedAt: now,
+            ),
+          ],
+        );
+
+        final confirmed = SettlementTransaction.fromJson({
+          'id': 'stl_hist_1',
+          'fromMemberId': 'm_neel',
+          'toMemberId': 'm_me',
+          'payerName': 'Neel',
+          'recipientName': 'Darpan',
+          'amountInPaise': 75000,
+          'status': 'confirmed',
+          'isSettled': true,
+          'proofUrl': '/tmp/missing_hist_proof.png',
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: TripHistoryTab(
+                  trip: trip,
+                  settlements: [confirmed],
+                  expenses: const [],
+                  onViewDetailedHisab: (_, _) {},
+                  onTapExpense: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.pumpAndSettle();
+        expect(find.text('View Proof'), findsOneWidget);
+
+        await tester.tap(find.text('View Proof'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Neel'), findsWidgets);
+        expect(find.text('Payment proof attached'), findsOneWidget);
       },
     );
   });
