@@ -608,6 +608,12 @@ class TripService {
     if (trip.lifecycleState === 'settled') {
       throw AppError.badRequest('Cannot add members to a settled trip');
     }
+
+    const addingVirtual = Boolean(isVirtual) || !explicitUserId || String(explicitUserId).startsWith('unclaimed_');
+    const isCreator = trip.creatorId === currentUserId || authMember.role === 'creator';
+    if (addingVirtual && !isCreator) {
+      throw AppError.forbidden('Only the trip creator can add virtual members');
+    }
     const finalId = memberId || `mbr_${crypto.randomUUID().replace(/-/g, '').substring(0, 10)}`;
 
     // Check if member already exists by ID (idempotency)
@@ -728,6 +734,118 @@ class TripService {
     });
   }
 
+  /**
+   * Leave a trip without deleting expenses/splits/settlements.
+   * Converts the user's trip_members row into an unclaimed VIRTUAL member (zero ledger loss).
+   */
+  leaveTrip(tripId, currentUserId, { clientMutationId = null } = {}, realtimeHub = null) {
+    return db.runInTransaction(() => {
+      const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
+      if (cleanMutationId) {
+        const processed = db.getProcessedMutation(cleanMutationId);
+        if (processed) {
+          return {
+            left: true,
+            tripId,
+            memberId: processed.entityId || null,
+            convertedToVirtual: true,
+            idempotent: true,
+          };
+        }
+      }
+
+      const trip = db.get('trips', tripId);
+      if (!trip) throw AppError.notFound('Trip not found');
+
+      const member = db.findOne(
+        'trip_members',
+        (m) => m.tripId === tripId && m.userId === currentUserId && !m.isMerged
+      );
+      if (!member) {
+        throw AppError.forbidden('You are not an active member of this trip');
+      }
+
+      const now = new Date().toISOString();
+
+      // If the creator is leaving, transfer ownership to another real Kith member if available
+      if (trip.creatorId === currentUserId || member.role === 'creator') {
+        const otherRealMembers = db.findAll(
+          'trip_members',
+          (m) =>
+            m.tripId === tripId &&
+            m.id !== member.id &&
+            !m.isMerged &&
+            m.userId &&
+            !String(m.userId).startsWith('unclaimed_') &&
+            m.isVirtual !== true &&
+            m.isVirtualMember !== true
+        );
+        if (otherRealMembers.length === 0) {
+          throw AppError.badRequest(
+            'As the sole active member, please complete or delete the trip instead of leaving.'
+          );
+        }
+        const nextHost = otherRealMembers[0];
+        db.update('trips', tripId, {
+          ...trip,
+          creatorId: nextHost.userId,
+          updatedAt: now,
+        });
+        db.update('trip_members', nextHost.id, {
+          ...nextHost,
+          role: 'creator',
+        });
+      }
+
+      // Convert leaving user's member record in-place to VIRTUAL_CONVERTED (preserves member.id & displayName)
+      const updatedMember = {
+        ...member,
+        userId: null,
+        kithId: null,
+        avatarUrl: null,
+        upiId: null,
+        role: 'member',
+        status: 'VIRTUAL_CONVERTED',
+        isClaimed: false,
+        isVirtual: true,
+        isVirtualMember: true,
+        leftAt: now,
+      };
+      db.update('trip_members', member.id, updatedMember);
+
+      if (cleanMutationId) {
+        db.recordProcessedMutation({
+          clientMutationId: cleanMutationId,
+          tripId,
+          entityId: member.id,
+          entityType: 'trip_member',
+          operationType: 'leaveTrip',
+          actorUserId: currentUserId,
+          result: { memberId: member.id, convertedToVirtual: true },
+        });
+      }
+
+      const enriched = this._enrichTrip(db.get('trips', tripId));
+
+      if (realtimeHub) {
+        realtimeHub.broadcastToTrip(tripId, 'member_converted_to_virtual', {
+          tripId,
+          memberId: member.id,
+          displayName: member.displayName,
+          trip: enriched,
+        });
+      }
+
+      return {
+        left: true,
+        tripId,
+        memberId: member.id,
+        convertedToVirtual: true,
+        trip: enriched,
+      };
+    });
+  }
+
   renameMember(tripId, currentUserId, memberId, newDisplayName, realtimeHub = null, { clientMutationId = null } = {}) {
     return db.runInTransaction(() => {
     const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
@@ -804,6 +922,118 @@ class TripService {
     }
 
     return enriched;
+    });
+  }
+
+  /**
+   * Leave a trip without deleting expenses/splits/settlements.
+   * Converts the user's trip_members row into an unclaimed VIRTUAL member (zero ledger loss).
+   */
+  leaveTrip(tripId, currentUserId, { clientMutationId = null } = {}, realtimeHub = null) {
+    return db.runInTransaction(() => {
+      const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
+      if (cleanMutationId) {
+        const processed = db.getProcessedMutation(cleanMutationId);
+        if (processed) {
+          return {
+            left: true,
+            tripId,
+            memberId: processed.entityId || null,
+            convertedToVirtual: true,
+            idempotent: true,
+          };
+        }
+      }
+
+      const trip = db.get('trips', tripId);
+      if (!trip) throw AppError.notFound('Trip not found');
+
+      const member = db.findOne(
+        'trip_members',
+        (m) => m.tripId === tripId && m.userId === currentUserId && !m.isMerged
+      );
+      if (!member) {
+        throw AppError.forbidden('You are not an active member of this trip');
+      }
+
+      const now = new Date().toISOString();
+
+      // If the creator is leaving, transfer ownership to another real Kith member if available
+      if (trip.creatorId === currentUserId || member.role === 'creator') {
+        const otherRealMembers = db.findAll(
+          'trip_members',
+          (m) =>
+            m.tripId === tripId &&
+            m.id !== member.id &&
+            !m.isMerged &&
+            m.userId &&
+            !String(m.userId).startsWith('unclaimed_') &&
+            m.isVirtual !== true &&
+            m.isVirtualMember !== true
+        );
+        if (otherRealMembers.length === 0) {
+          throw AppError.badRequest(
+            'As the sole active member, please complete or delete the trip instead of leaving.'
+          );
+        }
+        const nextHost = otherRealMembers[0];
+        db.update('trips', tripId, {
+          ...trip,
+          creatorId: nextHost.userId,
+          updatedAt: now,
+        });
+        db.update('trip_members', nextHost.id, {
+          ...nextHost,
+          role: 'creator',
+        });
+      }
+
+      // Convert leaving user's member record in-place to VIRTUAL_CONVERTED (preserves member.id & displayName)
+      const updatedMember = {
+        ...member,
+        userId: null,
+        kithId: null,
+        avatarUrl: null,
+        upiId: null,
+        role: 'member',
+        status: 'VIRTUAL_CONVERTED',
+        isClaimed: false,
+        isVirtual: true,
+        isVirtualMember: true,
+        leftAt: now,
+      };
+      db.update('trip_members', member.id, updatedMember);
+
+      if (cleanMutationId) {
+        db.recordProcessedMutation({
+          clientMutationId: cleanMutationId,
+          tripId,
+          entityId: member.id,
+          entityType: 'trip_member',
+          operationType: 'leaveTrip',
+          actorUserId: currentUserId,
+          result: { memberId: member.id, convertedToVirtual: true },
+        });
+      }
+
+      const enriched = this._enrichTrip(db.get('trips', tripId));
+
+      if (realtimeHub) {
+        realtimeHub.broadcastToTrip(tripId, 'member_converted_to_virtual', {
+          tripId,
+          memberId: member.id,
+          displayName: member.displayName,
+          trip: enriched,
+        });
+      }
+
+      return {
+        left: true,
+        tripId,
+        memberId: member.id,
+        convertedToVirtual: true,
+        trip: enriched,
+      };
     });
   }
 

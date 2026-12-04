@@ -78,11 +78,12 @@ class _ManageMembersViewState extends State<ManageMembersView> {
         ),
         title: Text('Manage Members', style: AppTypography.titleMedium(isDark: isDark)),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.person_add_alt_1_rounded, color: AppColors.rauschPrimary),
-            tooltip: 'Add Member',
-            onPressed: isCreator ? () => _showAddMemberDialog(context, tripDetailVm, currentUserId) : null,
-          ),
+          if (isCreator)
+            IconButton(
+              icon: const Icon(Icons.person_add_alt_1_rounded, color: Color(0xFF0D9488)),
+              tooltip: 'Add Member',
+              onPressed: () => _showAddMemberDialog(context, tripDetailVm, currentUserId),
+            ),
         ],
       ),
       body: ListView(

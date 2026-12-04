@@ -3651,6 +3651,16 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
 
       case MutationType.convertMemberToVirtual:
         final tripId = mutation.payload['tripId'] as String;
+        if (mutation.payload['isLeaveTrip'] == true) {
+          await apiClient.post(
+            '/trips/$tripId/leave',
+            body: {
+              'clientMutationId': mutation.clientMutationId,
+              'client_mutation_id': mutation.clientMutationId,
+            },
+          );
+          break;
+        }
         final memberId = payload['memberId']?.toString() ?? '';
         await apiClient.post('/trips/$tripId/members/$memberId/convert-virtual');
         break;

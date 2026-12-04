@@ -350,6 +350,24 @@ router.post('/:id/members', (req, res, next) => {
   }
 });
 
+// POST /api/trips/:id/leave - Leave trip and convert member to VIRTUAL (zero ledger loss)
+router.post('/:id/leave', (req, res, next) => {
+  try {
+    const { clientMutationId, client_mutation_id } = req.body || {};
+    const effectiveClientMutationId =
+      clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
+    const result = tripService.leaveTrip(
+      req.params.id,
+      req.user.id,
+      { clientMutationId: effectiveClientMutationId },
+      realtimeHub
+    );
+    res.status(200).json({ data: result });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // PATCH /api/trips/:id/members/:memberId - Rename an unclaimed member
 router.patch('/:id/members/:memberId', (req, res, next) => {
   try {

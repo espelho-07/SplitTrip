@@ -69,6 +69,7 @@ import 'widgets/trip_sync_sheet.dart';
 import 'widgets/settlement_sheet.dart';
 import 'widgets/trip_reopen_sheet.dart';
 import 'widgets/trip_qr_sheet.dart';
+import 'widgets/leave_trip_sheet.dart';
 import '../../../data/sync/cascade_offline_sync_orchestrator.dart';
 import '../../../data/sync/sync_cascade_stage.dart';
 
@@ -542,6 +543,14 @@ class _TripDetailViewState extends State<TripDetailView> {
           },
         );
       },
+    );
+  }
+
+  void _showLeaveTripConfirmation(Trip trip, String currentUserId) {
+    LeaveTripSheet.show(
+      context,
+      trip: trip,
+      currentUserId: currentUserId,
     );
   }
 
@@ -1236,6 +1245,8 @@ class _TripDetailViewState extends State<TripDetailView> {
                 _showActivityLogsSheet();
               } else if (val == 'export') {
                 _showExportSheet(trip, tripDetailVm.expenses, balanceSummary);
+              } else if (val == 'leave_trip') {
+                _showLeaveTripConfirmation(trip, user?.id ?? '');
               }
             },
             itemBuilder: (ctx) => [
@@ -1260,16 +1271,17 @@ class _TripDetailViewState extends State<TripDetailView> {
                   ],
                 ),
               ),
-              const PopupMenuItem(
-                value: 'friend',
-                child: Row(
-                  children: [
-                    Icon(Icons.person_add_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Text('Add Friend', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  ],
+              if (isCreator)
+                const PopupMenuItem(
+                  value: 'friend',
+                  child: Row(
+                    children: [
+                      Icon(Icons.person_add_outlined, size: 18),
+                      SizedBox(width: 10),
+                      Text('Add Virtual Member', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    ],
+                  ),
                 ),
-              ),
               const PopupMenuItem(
                 value: 'activity',
                 child: Row(
@@ -1287,6 +1299,23 @@ class _TripDetailViewState extends State<TripDetailView> {
                     Icon(Icons.file_download_outlined, size: 18),
                     SizedBox(width: 10),
                     Text('Export Financials', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'leave_trip',
+                child: Row(
+                  children: [
+                    Icon(Icons.logout_rounded, size: 18, color: Color(0xFFDC2626)),
+                    SizedBox(width: 10),
+                    Text(
+                      'Leave Trip',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFDC2626),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -2004,32 +2033,34 @@ class _TripDetailViewState extends State<TripDetailView> {
                             ),
                             const SizedBox(width: 6),
                           ],
-                          InkWell(
-                            onTap: _showAddFriendDialog,
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.person_add_alt_1_rounded, size: 13, color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    '+ Add',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                          if (isCreator)
+                            InkWell(
+                              key: const ValueKey('people_add_virtual_btn'),
+                              onTap: _showAddFriendDialog,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.person_add_alt_1_rounded, size: 13, color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      '+ Add',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
                         ],
                       ),
                     ),

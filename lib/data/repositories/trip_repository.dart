@@ -1267,6 +1267,125 @@ class TripRepository {
   }
 
   /// Adds an additional member to a trip (virtual or unclaimed participant).
+  /// Leaves [tripId] without deleting expenses, splits, or settlements.
+  /// Converts [currentUserId]'s `TripMember` record in-place into an unclaimed
+  /// `VIRTUAL_CONVERTED` member (`isVirtualMember: true`, `userId: ''`) and
+  /// removes the trip from the leaving user's active local trips list.
+  Future<Trip> leaveTrip({
+    required String tripId,
+    required String currentUserId,
+  }) async {
+    final trips = getCachedTrips();
+    final index = trips.indexWhere((t) => t.id == tripId);
+    if (index == -1) throw StateError('Trip not found');
+
+    final trip = trips[index];
+    final activeMember = trip.members
+        .where((m) => m.userId == currentUserId && !m.isMerged)
+        .firstOrNull;
+    if (activeMember == null) {
+      throw StateError('You are not an active member of this trip');
+    }
+
+    final isCreatorLeaving =
+        trip.creatorId == currentUserId || activeMember.role == 'creator';
+    String nextCreatorId = trip.creatorId;
+    String? nextCreatorMemberId;
+    if (isCreatorLeaving) {
+      final otherRealMembers = trip.members
+          .where(
+            (m) =>
+                m.id != activeMember.id &&
+                !m.isMerged &&
+                m.userId.isNotEmpty &&
+                !m.userId.startsWith('unclaimed_') &&
+                !m.isVirtualMember,
+          )
+          .toList();
+      if (otherRealMembers.isEmpty) {
+        throw StateError(
+          'As the sole active member, please complete or delete the trip instead of leaving.',
+        );
+      }
+      nextCreatorId = otherRealMembers.first.userId;
+      nextCreatorMemberId = otherRealMembers.first.id;
+    }
+
+    final now = DateTime.now();
+    final updatedMembers = trip.members.map((m) {
+      if (m.id == activeMember.id) {
+        return m.copyWith(
+          userId: '',
+          role: 'member',
+          status: 'VIRTUAL_CONVERTED',
+          isClaimed: false,
+          isVirtualMember: true,
+        );
+      }
+      if (nextCreatorMemberId != null && m.id == nextCreatorMemberId) {
+        return m.copyWith(role: 'creator');
+      }
+      return m;
+    }).toList();
+
+    final convertedTrip = trip.copyWith(
+      creatorId: nextCreatorId,
+      members: updatedMembers,
+      updatedAt: now,
+    );
+
+    final clientMutationId = SyncMutation.computeClientMutationId(
+      tripId: tripId,
+      entityId: activeMember.id,
+      operationType: 'leaveTrip',
+      logicalTimestampMs: now.millisecondsSinceEpoch,
+    );
+
+    final mutationPayload = {
+      'tripId': tripId,
+      'memberId': activeMember.id,
+      'isLeaveTrip': true,
+      'clientMutationId': clientMutationId,
+      'client_mutation_id': clientMutationId,
+    };
+
+    final queue = syncService.getAllMutations();
+    final mutation = SyncMutation(
+      id: _uuid.v4(),
+      clientMutationId: clientMutationId,
+      idempotencyKey: clientMutationId,
+      userId: currentUserId,
+      type: MutationType.convertMemberToVirtual,
+      payload: mutationPayload,
+      createdAt: now,
+      syncState: SyncState.localPending,
+      outboxStatus: OutboxStatus.pending,
+      originDeviceId: storage.getDeviceId(),
+    );
+    queue.add(mutation);
+
+    // Remove trip from leaving user's active local trips list
+    final remainingTrips = trips.where((t) => t.id != tripId).toList();
+    await storage.commitAtomicMutationBatch(
+      updatedTrips: remainingTrips.map((t) => t.toJson()).toList(),
+      updatedOutbox: queue.map((m) => m.toJson()).toList(),
+    );
+    _cachedTripsInMemory = remainingTrips;
+
+    try {
+      await apiClient.post(
+        '/trips/$tripId/leave',
+        body: mutationPayload,
+      );
+      await syncService.markMutationAcked(mutation);
+    } catch (_) {
+      // Offline / transient network failure remains safely queued in outbox
+    }
+
+    eventBus?.emit(TripUpdatedEvent(trip: convertedTrip));
+    return convertedTrip;
+  }
+
   Future<Trip> addMember({
     required String tripId,
     required String displayName,

@@ -18,6 +18,7 @@ import '../../../domain/models/trip_member.dart';
 import '../../router/app_router.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/trip_detail_viewmodel.dart';
+import 'widgets/leave_trip_sheet.dart';
 
 /// Complete participant experience view with distinct categorization:
 /// - All Participants
@@ -159,6 +160,16 @@ class _TripMembersViewState extends State<TripMembersView> {
             trip: trip,
             isDark: isDark,
             currentUserId: currentUserId,
+          ),
+
+          const SizedBox(height: AppSpacing.lg),
+
+          // 5. Leave Trip (converts leaving user into VIRTUAL member with 0 ledger loss)
+          _buildLeaveTripCard(
+            context: context,
+            trip: trip,
+            currentUserId: currentUserId,
+            isDark: isDark,
           ),
 
           const SizedBox(height: 32),
@@ -767,43 +778,46 @@ class _TripMembersViewState extends State<TripMembersView> {
               color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
             ),
           ),
-          const SizedBox(height: 12),
-          TactilePressable(
-            pressedScale: 0.98,
-            onTap: () => _showQuickAddFriendSheet(context, trip, currentUserId),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              decoration: BoxDecoration(
-                color: isDark ? AppColors.darkSurfaceSubtle : AppColors.canvasBackground,
-                borderRadius: BorderRadius.circular(100),
-                border: Border.all(
-                  color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFEBEBEB),
+          if (trip.isCreator(currentUserId)) ...[
+            const SizedBox(height: 12),
+            TactilePressable(
+              key: const ValueKey('add_virtual_member_btn'),
+              pressedScale: 0.98,
+              onTap: () => _showQuickAddFriendSheet(context, trip, currentUserId),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.darkSurfaceSubtle : const Color(0xFFF0FDFA),
+                  borderRadius: BorderRadius.circular(100),
+                  border: Border.all(
+                    color: isDark ? AppColors.darkBorderSubtle : const Color(0xFF99F6E4),
+                  ),
                 ),
-              ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.person_add_alt_1_rounded, size: 16, color: AppColors.rauschPrimary),
-                  SizedBox(width: 8),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        'Add Virtual Friend',
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.rauschPrimary,
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.person_add_alt_1_rounded, size: 16, color: Color(0xFF0D9488)),
+                    SizedBox(width: 8),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'Add Virtual Member',
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF0D9488),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -866,6 +880,42 @@ class _TripMembersViewState extends State<TripMembersView> {
         SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
       );
     }
+  }
+
+  Widget _buildLeaveTripCard({
+    required BuildContext context,
+    required Trip trip,
+    required String currentUserId,
+    required bool isDark,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        key: const ValueKey('members_leave_trip_btn'),
+        onPressed: () => LeaveTripSheet.show(
+          context,
+          trip: trip,
+          currentUserId: currentUserId,
+        ),
+        icon: const Icon(Icons.logout_rounded, size: 18, color: Color(0xFFDC2626)),
+        label: const Text(
+          'Leave Trip',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFFDC2626),
+          ),
+        ),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: isDark ? AppColors.darkSurfaceCard : Colors.white,
+          side: BorderSide(
+            color: const Color(0xFFDC2626).withValues(alpha: 0.35),
+          ),
+          shape: const StadiumBorder(),
+          padding: const EdgeInsets.symmetric(vertical: 14),
+        ),
+      ),
+    );
   }
 }
 
