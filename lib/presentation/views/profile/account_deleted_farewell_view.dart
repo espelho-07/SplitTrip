@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 import '../../router/app_router.dart';
+import '../../viewmodels/auth_viewmodel.dart';
 import '../onboarding/onboarding_view.dart';
 
 /// Bittersweet Emotional-Smiling Cartoon Farewell Screen shown immediately after
@@ -39,6 +41,9 @@ class _AccountDeletedFarewellViewState extends State<AccountDeletedFarewellView>
   }
 
   void _handleContinue() {
+    try {
+      context.read<AuthViewModel>().clearAccountDeletedFarewellFlag();
+    } catch (_) {}
     if (widget.onContinue != null) {
       widget.onContinue!();
       return;

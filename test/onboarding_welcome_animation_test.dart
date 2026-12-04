@@ -39,7 +39,7 @@ void main() {
   );
 
   testWidgets(
-    'OnboardingWelcomeView auto-transitions to HomeShell after 1,700ms with zero pending timer leaks',
+    'OnboardingWelcomeView stays visible until Let\'s Go is tapped (no auto-dismiss)',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -54,10 +54,11 @@ void main() {
         ),
       );
 
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(seconds: 5));
       expect(find.byKey(const ValueKey('onboarding_welcome_view')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home_shell_destination')), findsNothing);
 
-      await tester.pump(const Duration(milliseconds: 1250));
+      await tester.tap(find.byKey(const ValueKey('welcome_lets_go_btn')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('home_shell_destination')), findsOneWidget);

@@ -22,6 +22,7 @@ class AuthViewModel extends ChangeNotifier {
   KithAppMode _primaryAppMode = KithAppMode.trip;
   AuthState _authState = AuthState.uninitialized;
   bool _isLoading = false;
+  bool _accountDeletedFarewellActive = false;
   String? _errorMessage;
 
   StreamSubscription? _accountDeletedSub;
@@ -47,7 +48,11 @@ class AuthViewModel extends ChangeNotifier {
       _errorMessage = reason;
       notifyListeners();
       try {
-        AppRouter.router.go('/onboarding');
+        final currentPath =
+            AppRouter.router.routerDelegate.currentConfiguration.uri.path;
+        if (currentPath != '/account-deleted') {
+          AppRouter.router.go('/onboarding');
+        }
       } catch (_) {}
     });
   }
@@ -66,7 +71,12 @@ class AuthViewModel extends ChangeNotifier {
   bool get isAuthenticated => currentUser != null;
   bool get isInitialized => _authState != AuthState.uninitialized;
   bool get isLoading => _isLoading;
+  bool get isAccountDeletedFarewellActive => _accountDeletedFarewellActive;
   String? get errorMessage => _errorMessage;
+
+  void clearAccountDeletedFarewellFlag() {
+    _accountDeletedFarewellActive = false;
+  }
 
   Future<void> initSession() async {
     _isLoading = true;
@@ -380,10 +390,12 @@ class AuthViewModel extends ChangeNotifier {
 
     try {
       await userRepo.purgeAllUserData();
+      _accountDeletedFarewellActive = true;
       _currentUser = null;
       _authState = AuthState.signedOut;
       return true;
     } catch (e) {
+      _accountDeletedFarewellActive = false;
       _errorMessage = e.toString().replaceFirst('Bad state: ', '');
       return false;
     } finally {

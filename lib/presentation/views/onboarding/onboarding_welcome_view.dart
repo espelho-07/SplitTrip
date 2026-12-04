@@ -169,7 +169,7 @@ class OnboardingWelcomeView extends StatefulWidget {
   final String kithId;
   final VoidCallback? onComplete;
   final WidgetBuilder? destinationBuilder;
-  final Duration autoTransitionDuration;
+  final Duration? autoTransitionDuration;
 
   const OnboardingWelcomeView({
     super.key,
@@ -177,7 +177,7 @@ class OnboardingWelcomeView extends StatefulWidget {
     required this.kithId,
     this.onComplete,
     this.destinationBuilder,
-    this.autoTransitionDuration = const Duration(milliseconds: 1700),
+    this.autoTransitionDuration,
   });
 
   @override
@@ -206,10 +206,12 @@ class _OnboardingWelcomeViewState extends State<OnboardingWelcomeView>
       duration: const Duration(milliseconds: 650),
     )..forward();
 
-    _autoTransitionTimer = Timer(
-      widget.autoTransitionDuration,
-      _completeWelcome,
-    );
+    if (widget.autoTransitionDuration != null) {
+      _autoTransitionTimer = Timer(
+        widget.autoTransitionDuration!,
+        _completeWelcome,
+      );
+    }
   }
 
   @override
@@ -295,144 +297,139 @@ class _OnboardingWelcomeViewState extends State<OnboardingWelcomeView>
       curve: const Interval(0.35, 1.0, curve: Curves.easeOutQuart),
     );
 
-    return GestureDetector(
-      key: const ValueKey('onboarding_welcome_tap_area'),
-      behavior: HitTestBehavior.opaque,
-      onTap: _completeWelcome,
-      child: Scaffold(
-        key: const ValueKey('onboarding_welcome_view'),
-        backgroundColor: pearlCanvas,
-        body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 420),
-                padding: const EdgeInsets.fromLTRB(24, 32, 24, 28),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(28),
-                  border: Border.all(color: hairlineBorder, width: 1),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: 180,
-                      height: 150,
-                      child: AnimatedBuilder(
-                        animation: _mascotController,
-                        builder: (context, _) {
-                          return CustomPaint(
-                            key: const ValueKey('kith_welcome_cartoon_painter'),
-                            painter: KithWelcomeCartoonPainter(
-                              _mascotController.value,
+    return Scaffold(
+      key: const ValueKey('onboarding_welcome_view'),
+      backgroundColor: pearlCanvas,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 420),
+              padding: const EdgeInsets.fromLTRB(24, 32, 24, 28),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(28),
+                border: Border.all(color: hairlineBorder, width: 1),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 180,
+                    height: 150,
+                    child: AnimatedBuilder(
+                      animation: _mascotController,
+                      builder: (context, _) {
+                        return CustomPaint(
+                          key: const ValueKey('kith_welcome_cartoon_painter'),
+                          painter: KithWelcomeCartoonPainter(
+                            _mascotController.value,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FadeTransition(
+                    opacity: headlineAnim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.14),
+                        end: Offset.zero,
+                      ).animate(headlineAnim),
+                      child: Text(
+                        "We're happy to have you on board, $displayName!",
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                          color: slateInk,
+                          letterSpacing: -0.4,
+                          height: 1.2,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FadeTransition(
+                    opacity: subtitleAnim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.14),
+                        end: Offset.zero,
+                      ).animate(subtitleAnim),
+                      child: const Text(
+                        'Your Kith ID is locked in. Ready for effortless trips, clear splits, and zero money drama.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 15,
+                          height: 1.5,
+                          color: bodySlate,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (widget.kithId.trim().isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    FadeTransition(
+                      opacity: badgeAnim,
+                      child: Container(
+                        key: const ValueKey('welcome_kith_id_pill'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: hairlineBorder, width: 1),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.verified_rounded,
+                              size: 16,
+                              color: Color(0xFF16A34A),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    FadeTransition(
-                      opacity: headlineAnim,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: const Offset(0, 0.14),
-                          end: Offset.zero,
-                        ).animate(headlineAnim),
-                        child: Text(
-                          "We're happy to have you on board, $displayName!",
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                            color: slateInk,
-                            letterSpacing: -0.4,
-                            height: 1.2,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    FadeTransition(
-                      opacity: subtitleAnim,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: const Offset(0, 0.14),
-                          end: Offset.zero,
-                        ).animate(subtitleAnim),
-                        child: const Text(
-                          'Your Kith ID is locked in. Ready for effortless trips, clear splits, and zero money drama.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 15,
-                            height: 1.5,
-                            color: bodySlate,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (widget.kithId.trim().isNotEmpty) ...[
-                      const SizedBox(height: 18),
-                      FadeTransition(
-                        opacity: badgeAnim,
-                        child: Container(
-                          key: const ValueKey('welcome_kith_id_pill'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: hairlineBorder, width: 1),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.verified_rounded,
-                                size: 16,
-                                color: Color(0xFF16A34A),
+                            const SizedBox(width: 6),
+                            Text(
+                              widget.kithId.trim(),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: slateInk,
+                                letterSpacing: 0.6,
                               ),
-                              const SizedBox(width: 6),
-                              Text(
-                                widget.kithId.trim(),
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: slateInk,
-                                  letterSpacing: 0.6,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 26),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        key: const ValueKey('welcome_lets_go_btn'),
-                        onPressed: _completeWelcome,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: oceanTeal,
-                          foregroundColor: Colors.white,
-                          shape: const StadiumBorder(),
-                          padding: const EdgeInsets.symmetric(vertical: 15),
-                        ),
-                        child: const Text(
-                          "Let's Go →",
-                          style: TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w700,
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   ],
-                ),
+                  const SizedBox(height: 26),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      key: const ValueKey('welcome_lets_go_btn'),
+                      onPressed: _completeWelcome,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: oceanTeal,
+                        foregroundColor: Colors.white,
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(vertical: 15),
+                      ),
+                      child: const Text(
+                        "Let's Go →",
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

@@ -399,9 +399,14 @@ class _HomeViewState extends State<HomeView> {
       );
     }
 
-    if (!authVm.isAuthenticated || user == null) {
+    if ((!authVm.isAuthenticated || user == null) &&
+        !authVm.isAccountDeletedFarewellActive) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        AppRouter.router.go('/onboarding');
+        final currentPath =
+            AppRouter.router.routerDelegate.currentConfiguration.uri.path;
+        if (currentPath != '/account-deleted') {
+          AppRouter.router.go('/onboarding');
+        }
       });
       return Scaffold(
         backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
