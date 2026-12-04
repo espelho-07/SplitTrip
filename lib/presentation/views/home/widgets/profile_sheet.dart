@@ -14,7 +14,6 @@ import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/member_avatar.dart';
 import '../../../../core/widgets/surface_card.dart';
 import '../../../../core/widgets/wax_seal_button.dart';
-import '../../profile/account_deleted_farewell_view.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../data/services/local_storage_service.dart';
 import '../../../../data/services/sync_service.dart';
@@ -208,12 +207,7 @@ class ProfileSheet extends StatelessWidget {
       }
 
       if (deleted) {
-        rootNav.pushAndRemoveUntil(
-          MaterialPageRoute<void>(
-            builder: (_) => const AccountDeletedFarewellView(),
-          ),
-          (_) => false,
-        );
+        AppRouter.router.go('/account-deleted');
       } else {
         final rootCtx = AppRouter.navigatorKey.currentContext;
         if (rootCtx != null && rootCtx.mounted) {

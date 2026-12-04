@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import '../../router/app_router.dart';
+import '../onboarding/onboarding_view.dart';
 
 /// Bittersweet Emotional-Smiling Cartoon Farewell Screen shown immediately after
 /// permanent cloud + local account deletion succeeds.
@@ -41,7 +43,20 @@ class _AccountDeletedFarewellViewState extends State<AccountDeletedFarewellView>
       widget.onContinue!();
       return;
     }
-    AppRouter.router.go('/onboarding');
+    final goRouter = GoRouter.maybeOf(context);
+    if (goRouter != null) {
+      goRouter.go('/onboarding');
+      return;
+    }
+    try {
+      AppRouter.router.go('/onboarding');
+    } catch (_) {}
+    if (mounted) {
+      Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+        MaterialPageRoute<void>(builder: (_) => const OnboardingView()),
+        (_) => false,
+      );
+    }
   }
 
   @override

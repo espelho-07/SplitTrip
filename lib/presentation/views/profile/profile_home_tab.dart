@@ -26,7 +26,6 @@ import '../language/language_select_sheet.dart';
 import '../onboarding/interactive_tutorial_sheet.dart';
 import '../onboarding/widgets/recovery_key_sheet.dart';
 import '../settings/widgets/beta_feedback_sheet.dart';
-import 'account_deleted_farewell_view.dart';
 
 class ProfileHomeTab extends StatefulWidget {
   const ProfileHomeTab({super.key});
@@ -310,12 +309,7 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
       }
 
       if (deleted) {
-        rootNav.pushAndRemoveUntil(
-          MaterialPageRoute<void>(
-            builder: (_) => const AccountDeletedFarewellView(),
-          ),
-          (_) => false,
-        );
+        AppRouter.router.go('/account-deleted');
       } else if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

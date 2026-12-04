@@ -17,6 +17,7 @@ import '../views/language/language_select_view.dart';
 import '../views/legal/privacy_policy_view.dart';
 import '../views/onboarding/onboarding_view.dart';
 import '../views/onboarding/walkthrough_view.dart';
+import '../views/profile/account_deleted_farewell_view.dart';
 import '../views/splash/splash_view.dart';
 import '../views/trip/create_trip_view.dart';
 import '../views/trip/join_trip_view.dart';
@@ -379,6 +380,13 @@ class AppRouter {
         pageBuilder: (context, state) => _smoothPage(
           state: state,
           child: const OnboardingView(),
+        ),
+      ),
+      GoRoute(
+        path: '/account-deleted',
+        pageBuilder: (context, state) => _smoothPage(
+          state: state,
+          child: const AccountDeletedFarewellView(),
         ),
       ),
       GoRoute(
