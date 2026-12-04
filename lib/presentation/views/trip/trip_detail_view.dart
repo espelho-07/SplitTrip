@@ -94,6 +94,7 @@ class _TripDetailViewState extends State<TripDetailView> {
   int _topLevelTab = 0; // 0 = Spending, 1 = Journey, 2 = Memories
   int _spendingSubTab = 0; // 0 = Expenses, 1 = People, 2 = Categories
   int _paymentsSubTab = 0; // 0 = Payments, 1 = History
+  bool _isPaymentsExpanded = false;
   final GlobalKey _paymentsSectionKey = GlobalKey();
   final TextEditingController _searchController = TextEditingController();
   bool _dismissedLocationPrompt = false;
@@ -122,6 +123,7 @@ class _TripDetailViewState extends State<TripDetailView> {
     if (widget.initialFocusPayments) {
       _topLevelTab = 0;
       _paymentsSubTab = 0;
+      _isPaymentsExpanded = true;
     }
     final hasExpenseDeepLink = widget.expenseId != null && widget.expenseId!.isNotEmpty;
     final hasSettlementDeepLink = widget.settlementId != null && widget.settlementId!.isNotEmpty;
@@ -2525,119 +2527,251 @@ class _TripDetailViewState extends State<TripDetailView> {
       inFlightSettlements: allSettlements,
     );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        KithSegmentedControl<int>(
-          items: const [0, 1],
-          selectedItem: _paymentsSubTab,
-          labelBuilder: (idx) => idx == 0 ? 'Payments' : 'History',
-          badgeBuilder: (idx) =>
-              idx == 0 && actionableCount > 0 ? actionableCount : null,
-          onSelected: (idx) => setState(() => _paymentsSubTab = idx),
-        ),
-        const SizedBox(height: AppSpacing.md),
-        if (_paymentsSubTab == 0)
-          TripPaymentsTab(
-            trip: trip,
-            currentUserId: currentUserId,
-            simplifiedSettlements: balanceSummary.simplifiedSettlements,
-            inFlightSettlements: allSettlements,
-            onPayViaUpi: (_) async => _showSettlementSheet(),
-            onMarkPaid: (payable, submission) async {
-              final fromMember = trip.members
-                  .where((m) => m.id == payable.fromMemberId)
-                  .firstOrNull;
-              final toMember = trip.members
-                  .where((m) => m.id == payable.toMemberId)
-                  .firstOrNull;
-              final isVirtualRecipient =
-                  toMember == null ||
-                  toMember.isVirtualMember ||
-                  toMember.userId.isEmpty;
-              final newId = 'stl_${DateTime.now().millisecondsSinceEpoch}';
-              await expenseRepo.recordSettlement(
-                tripId: trip.id,
-                settlementId: newId,
-                fromMemberId: payable.fromMemberId,
-                toMemberId: payable.toMemberId,
-                amountInPaise: submission.amountInPaise,
-                paymentReference: submission.transactionRef,
-                note: submission.note,
-                fromName: fromMember?.displayName ?? payable.payerName,
-                toName: toMember?.displayName ?? payable.recipientName,
-                tripName: trip.name,
-                fromUserId: fromMember?.userId,
-                toUserId: toMember?.userId,
-                paymentStatus: isVirtualRecipient ? 'confirmed' : 'marked_paid',
-              );
-              if (submission.proofImagePath != null &&
-                  submission.proofImagePath!.isNotEmpty) {
-                await expenseRepo.submitSettlementProof(
-                  tripId: trip.id,
-                  verificationId: newId,
-                  settlementId: newId,
-                  payerName: fromMember?.displayName ?? payable.payerName,
-                  receiverName: toMember?.displayName ?? payable.recipientName,
-                  amountInPaise: submission.amountInPaise,
-                  transactionRef: submission.transactionRef,
-                  proofImageUrl: submission.proofImagePath,
-                  proofNote: submission.note,
-                );
-              }
-              await vm.refresh(currentUserId);
+    final subtitle = actionableCount > 0
+        ? '$actionableCount pending action${actionableCount == 1 ? '' : 's'}'
+        : (allSettlements.isNotEmpty
+            ? 'All settled • ${allSettlements.length} in history'
+            : 'No pending payments');
+
+    return SurfaceCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            key: const ValueKey('payments_collapsible_header'),
+            borderRadius: BorderRadius.circular(20),
+            onTap: () {
+              HapticHelper.selection();
+              setState(() => _isPaymentsExpanded = !_isPaymentsExpanded);
             },
-            onConfirmReceived: (s) async {
-              final sid = s.id ?? '${s.fromMemberId}_${s.toMemberId}';
-              await expenseRepo.confirmSettlementVerification(
-                tripId: trip.id,
-                verificationId: sid,
-                settlementId: sid,
-                payerName: s.payerName,
-                receiverName: s.recipientName,
-                amountInPaise: s.amountInPaise,
-              );
-              await vm.refresh(currentUserId);
-            },
-            onMarkNotReceived: (s) async {
-              final sid = s.id ?? '${s.fromMemberId}_${s.toMemberId}';
-              await expenseRepo.disputeSettlementVerification(
-                tripId: trip.id,
-                verificationId: sid,
-                settlementId: sid,
-                payerName: s.payerName,
-                receiverName: s.recipientName,
-                amountInPaise: s.amountInPaise,
-                reason: 'Marked not received by receiver',
-              );
-              await vm.refresh(currentUserId);
-            },
-            onSubmitProof: (s, submission) async {
-              final sid = s.id ?? '${s.fromMemberId}_${s.toMemberId}';
-              await expenseRepo.submitSettlementProof(
-                tripId: trip.id,
-                verificationId: sid,
-                settlementId: sid,
-                payerName: s.payerName,
-                receiverName: s.recipientName,
-                amountInPaise: s.amountInPaise,
-                transactionRef: submission.transactionRef,
-                proofImageUrl: submission.proofImagePath,
-                proofNote: submission.note,
-              );
-              await vm.refresh(currentUserId);
-            },
-          )
-        else
-          TripHistoryTab(
-            trip: trip,
-            settlements: allSettlements,
-            expenses: vm.expenses,
-            onViewDetailedHisab: (_, _) => _showSettlementSheet(),
-            onTapExpense: (exp) =>
-                _showExpenseDetailSheet(exp, trip, currentUserId),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: 14,
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF0D9488).withValues(alpha: 0.18)
+                          : const Color(0xFFF0FDFA),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Icon(
+                      Icons.payments_rounded,
+                      size: 19,
+                      color: Color(0xFF0D9488),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Payments & History',
+                          style: AppTypography.titleMedium(isDark: isDark)
+                              .copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          style: AppTypography.bodySmall(isDark: isDark),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (actionableCount > 0) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '$actionableCount',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  AnimatedRotation(
+                    turns: _isPaymentsExpanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 22,
+                      color: isDark
+                          ? AppColors.darkTextSecondary
+                          : AppColors.lightTextSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-      ],
+          AnimatedCrossFade(
+            firstChild: const SizedBox(width: double.infinity, height: 0),
+            secondChild: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                0,
+                AppSpacing.md,
+                AppSpacing.md,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Divider(
+                    height: 1,
+                    color: isDark
+                        ? AppColors.darkBorderSubtle
+                        : AppColors.lightBorderSubtle,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  KithSegmentedControl<int>(
+                    items: const [0, 1],
+                    selectedItem: _paymentsSubTab,
+                    labelBuilder: (idx) => idx == 0 ? 'Payments' : 'History',
+                    badgeBuilder: (idx) =>
+                        idx == 0 && actionableCount > 0 ? actionableCount : null,
+                    onSelected: (idx) => setState(() => _paymentsSubTab = idx),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  if (_paymentsSubTab == 0)
+                    TripPaymentsTab(
+                      trip: trip,
+                      currentUserId: currentUserId,
+                      simplifiedSettlements:
+                          balanceSummary.simplifiedSettlements,
+                      inFlightSettlements: allSettlements,
+                      onPayViaUpi: (_) async => _showSettlementSheet(),
+                      onMarkPaid: (payable, submission) async {
+                        final fromMember = trip.members
+                            .where((m) => m.id == payable.fromMemberId)
+                            .firstOrNull;
+                        final toMember = trip.members
+                            .where((m) => m.id == payable.toMemberId)
+                            .firstOrNull;
+                        final isVirtualRecipient =
+                            toMember == null ||
+                            toMember.isVirtualMember ||
+                            toMember.userId.isEmpty;
+                        final newId =
+                            'stl_${DateTime.now().millisecondsSinceEpoch}';
+                        await expenseRepo.recordSettlement(
+                          tripId: trip.id,
+                          settlementId: newId,
+                          fromMemberId: payable.fromMemberId,
+                          toMemberId: payable.toMemberId,
+                          amountInPaise: submission.amountInPaise,
+                          paymentReference: submission.transactionRef,
+                          note: submission.note,
+                          fromName:
+                              fromMember?.displayName ?? payable.payerName,
+                          toName:
+                              toMember?.displayName ?? payable.recipientName,
+                          tripName: trip.name,
+                          fromUserId: fromMember?.userId,
+                          toUserId: toMember?.userId,
+                          paymentStatus:
+                              isVirtualRecipient ? 'confirmed' : 'marked_paid',
+                        );
+                        if (submission.proofImagePath != null &&
+                            submission.proofImagePath!.isNotEmpty) {
+                          await expenseRepo.submitSettlementProof(
+                            tripId: trip.id,
+                            verificationId: newId,
+                            settlementId: newId,
+                            payerName:
+                                fromMember?.displayName ?? payable.payerName,
+                            receiverName:
+                                toMember?.displayName ?? payable.recipientName,
+                            amountInPaise: submission.amountInPaise,
+                            transactionRef: submission.transactionRef,
+                            proofImageUrl: submission.proofImagePath,
+                            proofNote: submission.note,
+                          );
+                        }
+                        await vm.refresh(currentUserId);
+                      },
+                      onConfirmReceived: (s) async {
+                        final sid =
+                            s.id ?? '${s.fromMemberId}_${s.toMemberId}';
+                        await expenseRepo.confirmSettlementVerification(
+                          tripId: trip.id,
+                          verificationId: sid,
+                          settlementId: sid,
+                          payerName: s.payerName,
+                          receiverName: s.recipientName,
+                          amountInPaise: s.amountInPaise,
+                        );
+                        await vm.refresh(currentUserId);
+                      },
+                      onMarkNotReceived: (s) async {
+                        final sid =
+                            s.id ?? '${s.fromMemberId}_${s.toMemberId}';
+                        await expenseRepo.disputeSettlementVerification(
+                          tripId: trip.id,
+                          verificationId: sid,
+                          settlementId: sid,
+                          payerName: s.payerName,
+                          receiverName: s.recipientName,
+                          amountInPaise: s.amountInPaise,
+                          reason: 'Marked not received by receiver',
+                        );
+                        await vm.refresh(currentUserId);
+                      },
+                      onSubmitProof: (s, submission) async {
+                        final sid =
+                            s.id ?? '${s.fromMemberId}_${s.toMemberId}';
+                        await expenseRepo.submitSettlementProof(
+                          tripId: trip.id,
+                          verificationId: sid,
+                          settlementId: sid,
+                          payerName: s.payerName,
+                          receiverName: s.recipientName,
+                          amountInPaise: s.amountInPaise,
+                          transactionRef: submission.transactionRef,
+                          proofImageUrl: submission.proofImagePath,
+                          proofNote: submission.note,
+                        );
+                        await vm.refresh(currentUserId);
+                      },
+                    )
+                  else
+                    TripHistoryTab(
+                      trip: trip,
+                      settlements: allSettlements,
+                      expenses: vm.expenses,
+                      onViewDetailedHisab: (_, _) => _showSettlementSheet(),
+                      onTapExpense: (exp) =>
+                          _showExpenseDetailSheet(exp, trip, currentUserId),
+                    ),
+                ],
+              ),
+            ),
+            crossFadeState: _isPaymentsExpanded
+                ? CrossFadeState.showSecond
+                : CrossFadeState.showFirst,
+            duration: const Duration(milliseconds: 240),
+            sizeCurve: Curves.easeOutCubic,
+          ),
+        ],
+      ),
     );
   }
 
