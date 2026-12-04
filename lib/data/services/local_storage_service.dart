@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/services/secure_id_service.dart';
 import '../../domain/engine/deterministic_ledger_reconciler.dart';
 import 'local_database_service.dart';
 
@@ -81,27 +82,50 @@ class LocalStorageService {
   final SharedPreferences _prefs;
 
   LocalDatabaseService? databaseService;
+  final String? prewarmedKithId;
 
-  LocalStorageService(this._prefs, {this.databaseService});
+  LocalStorageService(
+    this._prefs, {
+    this.databaseService,
+    this.prewarmedKithId,
+  });
 
   static Future<LocalStorageService> init({
     LocalDatabaseService? dbService,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-
+    late final SharedPreferences prefs;
     LocalDatabaseService? db = dbService;
+    String? prewarmedKithId;
 
-    if (db == null) {
+    // Run critical local boot reads concurrently (SharedPreferences, SQLite handle, SecureStorage Kith ID)
+    await Future.wait([
+      SharedPreferences.getInstance().then((p) => prefs = p),
+      if (db == null)
+        LocalDatabaseService.init()
+            .then<LocalDatabaseService?>((opened) => db = opened)
+            .catchError((Object e) {
+              debugPrint('[LocalStorageService] SQLite init notice: $e');
+              return null;
+            }),
+      SecureIdService()
+          .getPersistedKithId()
+          .then((id) => prewarmedKithId = id)
+          .catchError((_) => null),
+    ]);
+
+    if (db != null && !db!.isMigratedFromSharedPreferences()) {
       try {
-        db = await LocalDatabaseService.init();
-
-        await db.migrateFromSharedPreferences(prefs);
+        await db!.migrateFromSharedPreferences(prefs);
       } catch (e) {
-        debugPrint('[LocalStorageService] SQLite init/migration notice: $e');
+        debugPrint('[LocalStorageService] SQLite migration notice: $e');
       }
     }
 
-    return LocalStorageService(prefs, databaseService: db);
+    return LocalStorageService(
+      prefs,
+      databaseService: db,
+      prewarmedKithId: prewarmedKithId,
+    );
   }
 
   // --- Generic Helpers ---

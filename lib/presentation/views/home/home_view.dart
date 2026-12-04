@@ -45,6 +45,15 @@ class _HomeViewState extends State<HomeView> {
     super.initState();
     _currentIndex = widget.initialIndex;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // Hydrate cached trips immediately on first post-frame tick without blocking on network
+      try {
+        if (mounted) {
+          final user = context.read<AuthViewModel>().currentUser;
+          if (user != null) {
+            unawaited(context.read<HomeViewModel>().loadTrips(user.id));
+          }
+        }
+      } catch (_) {}
       try {
         if (!mounted) return;
         final storage = context.read<LocalStorageService>();
@@ -384,96 +393,111 @@ class _HomeViewState extends State<HomeView> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final authVm = context.watch<AuthViewModel>();
-    final versionVm = Provider.of<VersionViewModel?>(context);
-    final user = authVm.currentUser;
     final l10n = context.l10n;
 
-    if (versionVm?.shouldBlockApp == true) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        AppRouter.router.go('/update-required');
-      });
-      return Scaffold(
-        backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
-        body: const SizedBox.shrink(),
-      );
-    }
-
-    if ((!authVm.isAuthenticated || user == null) &&
-        !authVm.isAccountDeletedFarewellActive) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final currentPath =
-            AppRouter.router.routerDelegate.currentConfiguration.uri.path;
-        if (currentPath != '/account-deleted') {
-          AppRouter.router.go('/onboarding');
+    return Selector<VersionViewModel?, bool>(
+      selector: (_, versionVm) => versionVm?.shouldBlockApp == true,
+      builder: (context, shouldBlockApp, _) {
+        if (shouldBlockApp) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            AppRouter.router.go('/update-required');
+          });
+          return Scaffold(
+            backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+            body: const SizedBox.shrink(),
+          );
         }
-      });
-      return Scaffold(
-        backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
-        body: const SizedBox.shrink(),
-      );
-    }
 
-    final pages = const [
-      DashboardTab(),
-      TripsHomeTab(),
-      ProfileHomeTab(),
-    ];
+        return Selector<AuthViewModel, ({bool isAuthenticated, bool hasUser, bool isFarewellActive})>(
+          selector: (_, authVm) => (
+            isAuthenticated: authVm.isAuthenticated,
+            hasUser: authVm.currentUser != null,
+            isFarewellActive: authVm.isAccountDeletedFarewellActive,
+          ),
+          builder: (context, authState, _) {
+            if ((!authState.isAuthenticated || !authState.hasUser) &&
+                !authState.isFarewellActive) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                final currentPath =
+                    AppRouter.router.routerDelegate.currentConfiguration.uri.path;
+                if (currentPath != '/account-deleted') {
+                  AppRouter.router.go('/onboarding');
+                }
+              });
+              return Scaffold(
+                backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+                body: const SizedBox.shrink(),
+              );
+            }
 
-    final activeIndex = _currentIndex.clamp(0, pages.length - 1);
+            const pages = [
+              DashboardTab(),
+              TripsHomeTab(),
+              ProfileHomeTab(),
+            ];
 
-    return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
-      body: SafeArea(
-        child: Column(
-          children: [
-            const GlobalSyncStatusBar(),
-            Expanded(
-              child: Stack(
-                children: [
-                  KithResponsiveShell(
-                    child: IndexedStack(
-                      index: activeIndex,
-                      children: pages,
+            final activeIndex = _currentIndex.clamp(0, pages.length - 1);
+
+            return Scaffold(
+              backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    const GlobalSyncStatusBar(),
+                    Expanded(
+                      child: Stack(
+                        children: [
+                          KithResponsiveShell(
+                            child: RepaintBoundary(
+                              child: IndexedStack(
+                                index: activeIndex,
+                                children: pages,
+                              ),
+                            ),
+                          ),
+                          const Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: UpdateAvailableBanner(),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: UpdateAvailableBanner(),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
-        ),
-      ),
-      bottomNavigationBar: KithBottomNavigationBar(
-        selectedIndex: activeIndex,
-        onDestinationSelected: (index) {
-          if (_currentIndex != index) {
-            setState(() => _currentIndex = index);
-          }
-        },
-        items: [
-          KithNavItem(
-            icon: Icons.home_outlined,
-            activeIcon: Icons.home_rounded,
-            label: l10n.navHome,
-          ),
-          KithNavItem(
-            icon: Icons.flight_takeoff_outlined,
-            activeIcon: Icons.flight_takeoff_rounded,
-            label: l10n.navTrips,
-          ),
-          KithNavItem(
-            icon: Icons.person_outline_rounded,
-            activeIcon: Icons.person_rounded,
-            label: l10n.navProfile,
-          ),
-        ],
-      ),
+              bottomNavigationBar: RepaintBoundary(
+                child: KithBottomNavigationBar(
+                  selectedIndex: activeIndex,
+                  onDestinationSelected: (index) {
+                    if (_currentIndex != index) {
+                      setState(() => _currentIndex = index);
+                    }
+                  },
+                  items: [
+                    KithNavItem(
+                      icon: Icons.home_outlined,
+                      activeIcon: Icons.home_rounded,
+                      label: l10n.navHome,
+                    ),
+                    KithNavItem(
+                      icon: Icons.flight_takeoff_outlined,
+                      activeIcon: Icons.flight_takeoff_rounded,
+                      label: l10n.navTrips,
+                    ),
+                    KithNavItem(
+                      icon: Icons.person_outline_rounded,
+                      activeIcon: Icons.person_rounded,
+                      label: l10n.navProfile,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 

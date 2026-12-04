@@ -39,7 +39,9 @@ class _SplashViewState extends State<SplashView> with SingleTickerProviderStateM
   @override
   void initState() {
     super.initState();
-    _run();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _run();
+    });
   }
 
   @override
@@ -51,37 +53,45 @@ class _SplashViewState extends State<SplashView> with SingleTickerProviderStateM
 
   Future<void> _run() async {
     final authVm = context.read<AuthViewModel>();
-    final stopwatch = Stopwatch()..start();
+    final hasSavedKithUser =
+        authVm.isAuthenticated && (authVm.currentUser?.hasKithId ?? false);
 
-    _statusTimer = Timer(const Duration(milliseconds: _statusTriggerMs), () {
-      if (mounted && authVm.isLoading) {
-        setState(() {
-          _showStatus = true;
-          _statusText = 'Restoring your account…';
-        });
-      }
-    });
+    if (hasSavedKithUser) {
+      // Returning user with saved Kith ID: zero artificial splash delay,
+      // refresh session in the background and route immediately to HomeShell.
+      unawaited(authVm.initSession());
+    } else {
+      final stopwatch = Stopwatch()..start();
 
-    try {
-      await authVm.initSession().timeout(const Duration(seconds: 2));
-    } catch (_) {
-      // Fallback: proceed to onboarding
-    }
-
-    if (!mounted) return;
-
-    final elapsed = stopwatch.elapsedMilliseconds;
-    if (elapsed < _minSplashMs) {
-      final completer = Completer<void>();
-      _delayTimer = Timer(Duration(milliseconds: _minSplashMs - elapsed), () {
-        if (!completer.isCompleted) completer.complete();
+      _statusTimer = Timer(const Duration(milliseconds: _statusTriggerMs), () {
+        if (mounted && authVm.isLoading) {
+          setState(() {
+            _showStatus = true;
+            _statusText = 'Restoring your account…';
+          });
+        }
       });
-      await completer.future;
+
+      try {
+        await authVm.initSession().timeout(const Duration(seconds: 2));
+      } catch (_) {
+        // Fallback: proceed to onboarding
+      }
+
+      if (!mounted) return;
+
+      final elapsed = stopwatch.elapsedMilliseconds;
+      if (elapsed < _minSplashMs) {
+        final completer = Completer<void>();
+        _delayTimer = Timer(Duration(milliseconds: _minSplashMs - elapsed), () {
+          if (!completer.isCompleted) completer.complete();
+        });
+        await completer.future;
+      }
+
+      if (!mounted) return;
+      if (_showStatus) setState(() => _showStatus = false);
     }
-
-    if (!mounted) return;
-
-    if (_showStatus) setState(() => _showStatus = false);
 
     try {
       if (authVm.isAuthenticated) {
@@ -95,7 +105,9 @@ class _SplashViewState extends State<SplashView> with SingleTickerProviderStateM
           if (!mounted) return;
           try {
             final widgetService = context.read<KithWidgetService>();
-            final initialLink = await widgetService.getInitialDeepLink();
+            final initialLink = await widgetService
+                .getInitialDeepLink()
+                .timeout(const Duration(milliseconds: 80), onTimeout: () => null);
             if (initialLink != null && initialLink.isNotEmpty) {
               initialRoute = AppRouter.parseDeepLinkToRoute(initialLink);
             }
