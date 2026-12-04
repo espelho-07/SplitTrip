@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/design_system/relic_primitives.dart';
+import '../../../core/services/connectivity_service.dart';
 import '../../../domain/engine/qr_code_parser.dart';
 import 'qr_scanner_view.dart';
 
@@ -98,6 +99,17 @@ class _JoinTripCodeViewState extends State<JoinTripCodeView>
     });
 
     try {
+      final connectivity = ConnectivityService.maybeOf(context);
+      if (connectivity != null) {
+        final isOnline = await connectivity.ensureOnline(forceProbe: true);
+        if (!isOnline) {
+          if (!mounted) return;
+          setState(() {
+            _errorText = "You're offline — connect to the internet to join a trip.";
+          });
+          return;
+        }
+      }
       if (widget.onSubmitCode != null) {
         await widget.onSubmitCode!(cleanCode);
         return;

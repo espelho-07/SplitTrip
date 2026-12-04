@@ -767,34 +767,43 @@ class TripService {
 
       const now = new Date().toISOString();
 
-      // If the creator is leaving, transfer ownership to another real Kith member if available
+      // If the creator is leaving, transfer ownership to the earliest-joined
+      // remaining real Kith member, or auto-archive if zero real members remain.
       if (trip.creatorId === currentUserId || member.role === 'creator') {
-        const otherRealMembers = db.findAll(
-          'trip_members',
-          (m) =>
-            m.tripId === tripId &&
-            m.id !== member.id &&
-            !m.isMerged &&
-            m.userId &&
-            !String(m.userId).startsWith('unclaimed_') &&
-            m.isVirtual !== true &&
-            m.isVirtualMember !== true
-        );
+        const otherRealMembers = db
+          .find(
+            'trip_members',
+            (m) =>
+              m.tripId === tripId &&
+              m.id !== member.id &&
+              !m.isMerged &&
+              m.userId &&
+              !String(m.userId).startsWith('unclaimed_') &&
+              m.isVirtual !== true &&
+              m.isVirtualMember !== true
+          )
+          .sort((a, b) => new Date(a.joinedAt || 0) - new Date(b.joinedAt || 0));
+
         if (otherRealMembers.length === 0) {
-          throw AppError.badRequest(
-            'As the sole active member, please complete or delete the trip instead of leaving.'
-          );
+          db.update('trips', tripId, {
+            ...trip,
+            lifecycleState: 'settled',
+            isArchived: true,
+            archivedAt: now,
+            updatedAt: now,
+          });
+        } else {
+          const nextHost = otherRealMembers[0];
+          db.update('trips', tripId, {
+            ...trip,
+            creatorId: nextHost.userId,
+            updatedAt: now,
+          });
+          db.update('trip_members', nextHost.id, {
+            ...nextHost,
+            role: 'creator',
+          });
         }
-        const nextHost = otherRealMembers[0];
-        db.update('trips', tripId, {
-          ...trip,
-          creatorId: nextHost.userId,
-          updatedAt: now,
-        });
-        db.update('trip_members', nextHost.id, {
-          ...nextHost,
-          role: 'creator',
-        });
       }
 
       // Convert leaving user's member record in-place to VIRTUAL_CONVERTED (preserves member.id & displayName)
@@ -958,34 +967,43 @@ class TripService {
 
       const now = new Date().toISOString();
 
-      // If the creator is leaving, transfer ownership to another real Kith member if available
+      // If the creator is leaving, transfer ownership to the earliest-joined
+      // remaining real Kith member, or auto-archive if zero real members remain.
       if (trip.creatorId === currentUserId || member.role === 'creator') {
-        const otherRealMembers = db.findAll(
-          'trip_members',
-          (m) =>
-            m.tripId === tripId &&
-            m.id !== member.id &&
-            !m.isMerged &&
-            m.userId &&
-            !String(m.userId).startsWith('unclaimed_') &&
-            m.isVirtual !== true &&
-            m.isVirtualMember !== true
-        );
+        const otherRealMembers = db
+          .find(
+            'trip_members',
+            (m) =>
+              m.tripId === tripId &&
+              m.id !== member.id &&
+              !m.isMerged &&
+              m.userId &&
+              !String(m.userId).startsWith('unclaimed_') &&
+              m.isVirtual !== true &&
+              m.isVirtualMember !== true
+          )
+          .sort((a, b) => new Date(a.joinedAt || 0) - new Date(b.joinedAt || 0));
+
         if (otherRealMembers.length === 0) {
-          throw AppError.badRequest(
-            'As the sole active member, please complete or delete the trip instead of leaving.'
-          );
+          db.update('trips', tripId, {
+            ...trip,
+            lifecycleState: 'settled',
+            isArchived: true,
+            archivedAt: now,
+            updatedAt: now,
+          });
+        } else {
+          const nextHost = otherRealMembers[0];
+          db.update('trips', tripId, {
+            ...trip,
+            creatorId: nextHost.userId,
+            updatedAt: now,
+          });
+          db.update('trip_members', nextHost.id, {
+            ...nextHost,
+            role: 'creator',
+          });
         }
-        const nextHost = otherRealMembers[0];
-        db.update('trips', tripId, {
-          ...trip,
-          creatorId: nextHost.userId,
-          updatedAt: now,
-        });
-        db.update('trip_members', nextHost.id, {
-          ...nextHost,
-          role: 'creator',
-        });
       }
 
       // Convert leaving user's member record in-place to VIRTUAL_CONVERTED (preserves member.id & displayName)

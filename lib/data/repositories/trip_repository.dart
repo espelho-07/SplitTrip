@@ -1291,6 +1291,7 @@ class TripRepository {
         trip.creatorId == currentUserId || activeMember.role == 'creator';
     String nextCreatorId = trip.creatorId;
     String? nextCreatorMemberId;
+    bool shouldAutoArchive = false;
     if (isCreatorLeaving) {
       final otherRealMembers = trip.members
           .where(
@@ -1301,14 +1302,14 @@ class TripRepository {
                 !m.userId.startsWith('unclaimed_') &&
                 !m.isVirtualMember,
           )
-          .toList();
+          .toList()
+        ..sort((a, b) => a.joinedAt.compareTo(b.joinedAt));
       if (otherRealMembers.isEmpty) {
-        throw StateError(
-          'As the sole active member, please complete or delete the trip instead of leaving.',
-        );
+        shouldAutoArchive = true;
+      } else {
+        nextCreatorId = otherRealMembers.first.userId;
+        nextCreatorMemberId = otherRealMembers.first.id;
       }
-      nextCreatorId = otherRealMembers.first.userId;
-      nextCreatorMemberId = otherRealMembers.first.id;
     }
 
     final now = DateTime.now();
@@ -1330,6 +1331,9 @@ class TripRepository {
 
     final convertedTrip = trip.copyWith(
       creatorId: nextCreatorId,
+      lifecycleState: shouldAutoArchive
+          ? TripLifecycle.settled
+          : trip.lifecycleState,
       members: updatedMembers,
       updatedAt: now,
     );

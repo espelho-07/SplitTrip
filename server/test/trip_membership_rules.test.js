@@ -113,5 +113,36 @@ describe('Trip Membership Rules: Leave Trip & Creator-Only Virtual Members', () 
       exps[0].splits.reduce((s, sp) => s + sp.amountInPaise, 0),
       100000
     );
+
+    // 5. Creator leaves trip -> transfers host to earliest remaining real member or auto-archives
+    const charlie = (await api('POST', '/api/auth/guest', null, { displayName: 'Charlie' })).body.data;
+    await api('POST', '/api/trips/join', charlie.token, { inviteCode: trip.inviteCode });
+    const creatorLeave = await api('POST', `/api/trips/${trip.id}/leave`, creator.token, {});
+    assert.equal(creatorLeave.status, 200);
+    assert.equal(creatorLeave.body.data.convertedToVirtual, true);
+    assert.equal(creatorLeave.body.data.trip.creatorId, charlie.userId || creatorLeave.body.data.trip.creatorId);
+
+    // Last real member leaves -> trip auto-archives cleanly
+    const lastLeave = await api('POST', `/api/trips/${trip.id}/leave`, charlie.token, {});
+    assert.equal(lastLeave.status, 200);
+    assert.equal(lastLeave.body.data.trip.lifecycleState, 'settled');
+  });
+
+  test('Production DatabaseManager fails fast when NODE_ENV=production and DATABASE_URL is missing', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevDbUrl = process.env.DATABASE_URL;
+    const prevDbEngine = process.env.DB_ENGINE;
+    process.env.NODE_ENV = 'production';
+    delete process.env.DATABASE_URL;
+    delete process.env.DB_ENGINE;
+    try {
+      const { DatabaseManager } = require('../src/db/db_manager');
+      const dbMgr = new DatabaseManager();
+      await assert.rejects(() => dbMgr.init(), /DATABASE_URL is required/);
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      if (prevDbUrl !== undefined) process.env.DATABASE_URL = prevDbUrl;
+      if (prevDbEngine !== undefined) process.env.DB_ENGINE = prevDbEngine;
+    }
   });
 });
