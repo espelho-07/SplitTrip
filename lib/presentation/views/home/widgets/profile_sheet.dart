@@ -13,7 +13,6 @@ import '../../../../core/utils/haptic_feedback_helper.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/member_avatar.dart';
 import '../../../../core/widgets/surface_card.dart';
-import '../../../../core/widgets/wax_seal_button.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../data/services/local_storage_service.dart';
 import '../../../../data/services/sync_service.dart';
@@ -136,20 +135,19 @@ class ProfileSheet extends StatelessWidget {
       builder: (dCtx) => AlertDialog(
         shape: const RoundedRectangleBorder(borderRadius: AppRadius.lgBorder),
         title: Text(l10n.profileDeleteDialogTitle),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(l10n.profileDeleteDialogDesc),
-            const SizedBox(height: 18),
-            WaxSealButton(
-              onStamped: () => Navigator.pop(dCtx, true),
-            ),
-          ],
-        ),
+        content: Text(l10n.profileDeleteDialogDesc),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dCtx, false),
             child: Text(l10n.actionCancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: Text(l10n.profileDeleteConfirmBtn),
           ),
         ],
       ),
