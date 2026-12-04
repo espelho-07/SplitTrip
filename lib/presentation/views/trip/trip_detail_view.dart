@@ -2469,17 +2469,28 @@ class _TripDetailViewState extends State<TripDetailView> {
       if (v['tripId'] != trip.id) continue;
       final sid = (v['settlementId'] ?? v['id'])?.toString();
       if (sid == null || sid.isEmpty) continue;
-      final existing = byId[sid];
+      final canonicalSid = sid.startsWith('pvr_') && sid.length > 4
+          ? sid.substring(4)
+          : sid;
+      final existing = byId[canonicalSid] ?? byId[sid];
+      final mergeKey = existing != null
+          ? (byId.containsKey(canonicalSid) ? canonicalSid : sid)
+          : canonicalSid;
       final vStatus = SettlementTransaction.fromJson({
         'status': v['status'],
         'fromMemberId': '',
         'toMemberId': '',
         'amountInPaise': 0,
       }).status;
-      final vProof = v['proofImageUrl']?.toString();
+      final vProof =
+          (v['proofImageUrl'] ??
+                  v['proofUrl'] ??
+                  v['proofLocalPath'] ??
+                  v['proof_image_url'])
+              ?.toString();
       final vRef = v['transactionRef']?.toString();
       if (existing != null) {
-        byId[sid] = existing.copyWith(
+        byId[mergeKey] = existing.copyWith(
           status: vStatus,
           isSettled: vStatus == PaymentStatus.confirmed || existing.isSettled,
           proofImageUrl: (vProof != null && vProof.isNotEmpty)
@@ -2490,8 +2501,8 @@ class _TripDetailViewState extends State<TripDetailView> {
               : existing.transactionRef,
         );
       } else {
-        byId[sid] = SettlementTransaction(
-          id: sid,
+        byId[mergeKey] = SettlementTransaction(
+          id: canonicalSid,
           fromMemberId: v['payerMemberId']?.toString() ?? '',
           toMemberId: v['receiverMemberId']?.toString() ?? '',
           payerName: v['payerName']?.toString(),

@@ -12,6 +12,8 @@ import '../../../domain/models/payment_verification_request.dart';
 import '../../../domain/services/notification_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/trip_detail_viewmodel.dart';
+import '../trip/widgets/trip_payments_tab.dart';
+import 'widgets/verification_locked_cartoon.dart';
 
 /// Premium dedicated full-screen modal / bottom sheet for verifying and acknowledging payments.
 /// Designed specifically for Kith's financial trustworthiness.
@@ -29,18 +31,23 @@ class PaymentVerificationView extends StatefulWidget {
   static final Set<String> _handledPaymentEventIds = <String>{};
 
   static bool isResolvedStatus(String? status) {
-    final s = status?.toLowerCase().trim() ?? '';
-    return s == 'confirmed' ||
-        s == 'settled' ||
-        s == 'paid' ||
-        s == 'rejected' ||
-        s == 'disputed' ||
-        s == 'not_received';
+    return isConfirmedPaidStatus(status) || isNotReceivedDisputedStatus(status);
   }
 
   static bool isConfirmedPaidStatus(String? status) {
     final s = status?.toLowerCase().trim() ?? '';
-    return s == 'confirmed' || s == 'settled' || s == 'paid';
+    return s == 'confirmed' ||
+        s == 'settled' ||
+        s == 'paid' ||
+        s == 'confirmed_received';
+  }
+
+  static bool isNotReceivedDisputedStatus(String? status) {
+    final s = status?.toLowerCase().trim() ?? '';
+    return s == 'rejected' ||
+        s == 'disputed' ||
+        s == 'not_received' ||
+        s == 'not_received_disputed';
   }
 
   static Set<String> _canonicalIds(PaymentVerificationRequest req) {
@@ -90,9 +97,28 @@ class PaymentVerificationView extends StatefulWidget {
       if (fallback.tripId.isNotEmpty && fallback.settlementId.isNotEmpty) {
         final settlements = storage.getSavedTripSettlements(fallback.tripId);
         for (final s in settlements) {
-          if (s['id']?.toString() == fallback.settlementId &&
-              isConfirmedPaidStatus(s['status']?.toString())) {
-            return fallback.copyWith(status: 'confirmed');
+          if (s['id']?.toString() == fallback.settlementId) {
+            final st = s['status']?.toString();
+            final sProof = (s['proofImageUrl'] ??
+                    s['proofUrl'] ??
+                    s['proofLocalPath'])
+                ?.toString();
+            if (isConfirmedPaidStatus(st)) {
+              return fallback.copyWith(
+                status: 'confirmed',
+                proofImageUrl: (sProof != null && sProof.isNotEmpty)
+                    ? sProof
+                    : fallback.proofImageUrl,
+              );
+            }
+            if (isNotReceivedDisputedStatus(st)) {
+              return fallback.copyWith(
+                status: 'not_received',
+                proofImageUrl: (sProof != null && sProof.isNotEmpty)
+                    ? sProof
+                    : fallback.proofImageUrl,
+              );
+            }
           }
         }
       }
@@ -154,17 +180,36 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
   bool _isProofExpanded = false;
   String? _errorMessage;
   String? _localResolvedStatus;
+  String? _resolvedProofUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final latest = PaymentVerificationView.resolveLatestRequest(
+      context,
+      widget.request,
+    );
+    if (PaymentVerificationView.isResolvedStatus(latest.status)) {
+      _localResolvedStatus = latest.status;
+    }
+    _resolvedProofUrl = latest.proofImageUrl ?? widget.request.proofImageUrl;
+  }
 
   String get _effectiveStatus => _localResolvedStatus ?? widget.request.status;
+
+  String? get _effectiveProofUrl =>
+      _resolvedProofUrl ?? widget.request.proofImageUrl;
 
   bool get _isAlreadyConfirmed =>
       PaymentVerificationView.isConfirmedPaidStatus(_effectiveStatus);
 
   bool get _isDisputed =>
-      _effectiveStatus == 'disputed' || _effectiveStatus == 'not_received';
+      PaymentVerificationView.isNotReceivedDisputedStatus(_effectiveStatus);
+
+  bool get _isAlreadyResolved => _isAlreadyConfirmed || _isDisputed;
 
   bool get _hasProof =>
-      (widget.request.proofImageUrl != null && widget.request.proofImageUrl!.isNotEmpty) ||
+      (_effectiveProofUrl != null && _effectiveProofUrl!.isNotEmpty) ||
       (widget.request.transactionRef != null && widget.request.transactionRef!.isNotEmpty) ||
       (widget.request.proofNote != null && widget.request.proofNote!.isNotEmpty);
 
@@ -174,7 +219,7 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
   }
 
   Future<void> _handleConfirmReceived() async {
-    if (_isProcessing || _isAlreadyConfirmed) return;
+    if (_isProcessing || _isAlreadyResolved) return;
     setState(() {
       _isProcessing = true;
       _errorMessage = null;
@@ -239,13 +284,15 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
   Future<void> _handleDisputeNotReceived() async {
     final latest = PaymentVerificationView.resolveLatestRequest(context, widget.request);
     if (_isProcessing ||
-        _isAlreadyConfirmed ||
-        PaymentVerificationView.isConfirmedPaidStatus(latest.status) ||
+        _isAlreadyResolved ||
+        PaymentVerificationView.isResolvedStatus(latest.status) ||
         PaymentVerificationView._handledPaymentEventIds
             .any(PaymentVerificationView._canonicalIds(widget.request).contains)) {
       if (mounted) {
         setState(() {
-          _localResolvedStatus = 'confirmed';
+          _localResolvedStatus = PaymentVerificationView.isResolvedStatus(latest.status)
+              ? latest.status
+              : _effectiveStatus;
           _errorMessage = null;
         });
       }
@@ -688,7 +735,7 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
                     const SizedBox(height: 28),
 
                     // Action Buttons (Rule 21, 23)
-                    if (!_isAlreadyConfirmed) ...[
+                    if (!_isAlreadyResolved) ...[
                       Text(
                         'Did you receive this payment?',
                         style: TextStyle(
@@ -734,66 +781,109 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
                         ),
                       ),
                     ] else ...[
-                      if (_isAlreadyConfirmed) ...[
-                        Container(
-                          key: const Key('already_marked_paid_card'),
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF16A34A).withValues(alpha: 0.10),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: const Color(0xFF16A34A).withValues(alpha: 0.35),
-                            ),
-                          ),
-                          child: Column(
-                            children: [
-                              const Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(
-                                    Icons.verified_rounded,
-                                    color: Color(0xFF16A34A),
-                                    size: 20,
-                                  ),
-                                  SizedBox(width: 8),
-                                  Text(
-                                    'Already marked as paid ✓',
-                                    style: TextStyle(
-                                      color: Color(0xFF16A34A),
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                '${widget.request.payerName} • $formattedAmount • ${_formatTimestamp(widget.request.respondedAt ?? widget.request.markedAt)}',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  color: isDark ? Colors.white70 : Colors.black87,
-                                ),
-                              ),
-                            ],
+                      Container(
+                        key: ValueKey(
+                          _isAlreadyConfirmed
+                              ? 'already_marked_paid_card'
+                              : 'already_marked_not_received_card',
+                        ),
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF0F172A) : Colors.white,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: _isAlreadyConfirmed
+                                ? const Color(0xFF16A34A).withValues(alpha: 0.35)
+                                : const Color(0xFFDC2626).withValues(alpha: 0.35),
                           ),
                         ),
-                        const SizedBox(height: 16),
+                        child: Column(
+                          children: [
+                            VerificationLockedCartoon(
+                              isConfirmed: _isAlreadyConfirmed,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              _isAlreadyConfirmed
+                                  ? 'Already Marked as Received ✓'
+                                  : 'Already Marked as Not Received',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: _isAlreadyConfirmed
+                                    ? const Color(0xFF16A34A)
+                                    : const Color(0xFFDC2626),
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _isAlreadyConfirmed
+                                  ? "You've already confirmed this payment. This status is locked and cannot be changed."
+                                  : "You've already flagged this payment as not received. This status is locked and cannot be changed.",
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                height: 1.45,
+                                color: isDark
+                                    ? AppColors.darkTextSecondary
+                                    : const Color(0xFF475569),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '${widget.request.payerName} • $formattedAmount • ${_formatTimestamp(widget.request.respondedAt ?? widget.request.markedAt)}',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? Colors.white54 : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_effectiveProofUrl != null &&
+                          _effectiveProofUrl!.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            key: const Key('locked_view_proof_button'),
+                            onPressed: () => showPaymentProofViewer(
+                              context,
+                              proofImageUrl: _effectiveProofUrl!,
+                              title: '${widget.request.payerName} paid $formattedAmount',
+                              subtitle: widget.request.transactionRef,
+                            ),
+                            icon: const Icon(Icons.image_outlined, size: 18),
+                            label: const Text('View Proof'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF0D9488),
+                              side: const BorderSide(color: Color(0xFF99F6E4)),
+                              shape: const StadiumBorder(),
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                            ),
+                          ),
+                        ),
                       ],
+                      const SizedBox(height: 12),
                       SizedBox(
                         width: double.infinity,
                         child: FilledButton(
                           key: const Key('payment_verification_done_button'),
                           style: FilledButton.styleFrom(
-                            backgroundColor: isDark ? const Color(0xFF1E2430) : const Color(0xFFE2E8F0),
-                            foregroundColor: isDark ? Colors.white : Colors.black87,
+                            backgroundColor: const Color(0xFF0D9488),
+                            foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            shape: const StadiumBorder(),
                           ),
                           onPressed: () => Navigator.pop(context),
-                          child: const Text('Done', style: TextStyle(fontWeight: FontWeight.w600)),
+                          child: const Text(
+                            'Back to Trip',
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                          ),
                         ),
                       ),
                     ],

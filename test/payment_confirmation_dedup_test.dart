@@ -190,11 +190,12 @@ void main() {
             allowReadOnlyIfResolved: true,
           ),
         );
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
 
         expect(find.byType(PaymentVerificationView), findsOneWidget);
         expect(find.byKey(const Key('already_marked_paid_card')), findsOneWidget);
-        expect(find.text('Already marked as paid ✓'), findsOneWidget);
+        expect(find.text('Already Marked as Received ✓'), findsOneWidget);
         expect(find.textContaining('Neel'), findsWidgets);
         expect(find.textContaining('₹1,250'), findsWidgets);
         expect(find.byKey(const Key('payment_verification_done_button')), findsOneWidget);

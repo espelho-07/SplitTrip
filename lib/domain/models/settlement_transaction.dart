@@ -154,7 +154,12 @@ class SettlementTransaction {
       recipientName: json['recipientName'] as String?,
       note: json['note'] as String?,
       transactionRef: json['transactionRef'] as String?,
-      proofImageUrl: json['proofImageUrl'] as String?,
+      proofImageUrl:
+          (json['proofImageUrl'] ??
+                  json['proofUrl'] ??
+                  json['proofLocalPath'] ??
+                  json['proof_image_url'])
+              as String?,
       proofNote: json['proofNote'] as String?,
       disputeReason: json['disputeReason'] as String?,
     );
