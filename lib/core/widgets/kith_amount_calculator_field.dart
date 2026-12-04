@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../theme/app_colors.dart';
 import '../utils/haptic_feedback_helper.dart';
 import '../utils/kith_calculator_engine.dart';
@@ -125,6 +126,10 @@ class _KithAmountCalculatorFieldState extends State<KithAmountCalculatorField> {
     }
 
     final newText = text.replaceRange(start, end, char);
+    if (KithCalculatorEngine.exceedsMaxAmount(newText)) {
+      HapticHelper.error();
+      return;
+    }
     widget.controller.value = TextEditingValue(
       text: newText,
       selection: TextSelection.collapsed(offset: start + char.length),
@@ -199,6 +204,7 @@ class _KithAmountCalculatorFieldState extends State<KithAmountCalculatorField> {
                   constraints: const BoxConstraints(minWidth: 64, maxWidth: 220),
                   child: TextField(
                     controller: widget.controller,
+                    inputFormatters: [KithMaxAmountInputFormatter()],
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                       signed: true,
@@ -356,6 +362,7 @@ class _KithAmountCalculatorFieldState extends State<KithAmountCalculatorField> {
             Expanded(
               child: TextField(
                 controller: widget.controller,
+                inputFormatters: [KithMaxAmountInputFormatter()],
                 // Default to numeric keyboard on Android for fast numeric entry
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
@@ -704,5 +711,25 @@ class _KithAmountCalculatorFieldState extends State<KithAmountCalculatorField> {
         ),
       ),
     );
+  }
+}
+
+/// Blocks adding digits/characters once the evaluated amount exceeds
+/// [KithCalculatorEngine.maxAmount], while always allowing deletions/edits
+/// that shrink or keep the value within the limit.
+class KithMaxAmountInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    if (newValue.text.length <= oldValue.text.length) {
+      return newValue;
+    }
+    if (KithCalculatorEngine.exceedsMaxAmount(newValue.text)) {
+      HapticHelper.error();
+      return oldValue;
+    }
+    return newValue;
   }
 }

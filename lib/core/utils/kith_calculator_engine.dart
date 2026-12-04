@@ -53,6 +53,14 @@ class CalculationException implements Exception {
 /// - Incomplete typing resilience
 /// - Conversion to canonical integer paise without floating-point inaccuracies
 class KithCalculatorEngine {
+  /// Maximum supported single-expense amount (100 Crore / 1,000,000,000).
+  static const double maxAmount = 1000000000;
+
+  /// Returns true if [rawInput] evaluates to an amount strictly greater than [maxAmount].
+  static bool exceedsMaxAmount(String rawInput) {
+    final res = evaluateExpression(rawInput);
+    return res.isError && res.rawValue > maxAmount;
+  }
   /// Evaluates an input string expression and returns the canonical amount in paise.
   ///
   /// Examples:
@@ -203,7 +211,7 @@ class KithCalculatorEngine {
         );
       }
 
-      if (doubleResult > 1000000000) {
+      if (doubleResult > maxAmount) {
         return CalculatorEvaluationResult(
           status: CalculatorEvaluationStatus.error,
           amountInPaise: 0,
