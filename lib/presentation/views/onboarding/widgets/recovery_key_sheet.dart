@@ -63,11 +63,14 @@ class _RecoveryKeySheetState extends State<RecoveryKeySheet> {
     setState(() => _isSubmitting = true);
     HapticHelper.medium();
 
-    final navigator = Navigator.of(context);
-    navigator.pop(); // Dismiss sheet smoothly
+    // Push RecoveryProgressView on top so Retry returns directly to this sheet
+    final result = await RecoveryProgressView.push(context, key);
+    if (!mounted) return;
+    setState(() => _isSubmitting = false);
 
-    // Transition immediately to dedicated recovery progress screen
-    RecoveryProgressView.push(context, key);
+    if (result == 'create_account') {
+      Navigator.of(context).maybePop();
+    }
   }
 
   @override
@@ -122,6 +125,7 @@ class _RecoveryKeySheetState extends State<RecoveryKeySheet> {
               controller: _keyController,
               autofocus: true,
               textCapitalization: TextCapitalization.characters,
+              inputFormatters: [RecoveryKeyInputFormatter()],
               style: const TextStyle(
                 fontFamily: 'monospace',
                 fontWeight: FontWeight.w700,
@@ -154,6 +158,51 @@ class _RecoveryKeySheetState extends State<RecoveryKeySheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Formats recovery keys automatically into 4-character uppercase groups
+/// separated by hyphens (e.g. `KITH-AB12-CD34`).
+class RecoveryKeyInputFormatter extends TextInputFormatter {
+  static String format(String input) {
+    final clean = input.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    final capped = clean.length > 20 ? clean.substring(0, 20) : clean;
+    final buffer = StringBuffer();
+    for (var i = 0; i < capped.length; i++) {
+      if (i > 0 && i % 4 == 0) {
+        buffer.write('-');
+      }
+      buffer.write(capped[i]);
+    }
+    return buffer.toString();
+  }
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final formatted = format(newValue.text);
+    // Count alphanumeric characters before cursor in newValue to place cursor accurately
+    final rawCursor = newValue.selection.end.clamp(0, newValue.text.length);
+    final alnumBeforeCursor = newValue.text
+        .substring(0, rawCursor)
+        .replaceAll(RegExp(r'[^a-zA-Z0-9]'), '')
+        .length;
+
+    var targetOffset = 0;
+    var seenAlnum = 0;
+    while (targetOffset < formatted.length && seenAlnum < alnumBeforeCursor) {
+      if (formatted[targetOffset] != '-') {
+        seenAlnum++;
+      }
+      targetOffset++;
+    }
+
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: targetOffset),
     );
   }
 }

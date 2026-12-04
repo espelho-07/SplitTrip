@@ -42,9 +42,9 @@ class RecoveryProgressView extends StatefulWidget {
     required this.recoveryKey,
   });
 
-  static Future<void> push(BuildContext context, String recoveryKey) {
-    return Navigator.of(context).push(
-      KithPredictiveSlidePage.route<void>(
+  static Future<String?> push(BuildContext context, String recoveryKey) {
+    return Navigator.of(context).push<String?>(
+      KithPredictiveSlidePage.route<String?>(
         builder: (_) => RecoveryProgressView(recoveryKey: recoveryKey),
       ),
     );
@@ -379,11 +379,14 @@ class _RecoveryProgressViewState extends State<RecoveryProgressView> {
           const SizedBox(height: 26),
           RelicTactileScale(
             onTap: () {
+              final nav = Navigator.of(context);
+              if (nav.canPop()) {
+                nav.pop('create_account');
+                return;
+              }
               final goRouter = GoRouter.maybeOf(context);
               if (goRouter != null) {
                 goRouter.go('/onboarding');
-              } else {
-                Navigator.of(context).maybePop();
               }
             },
             child: Container(
@@ -407,7 +410,7 @@ class _RecoveryProgressViewState extends State<RecoveryProgressView> {
           ),
           const SizedBox(height: 12),
           RelicTactileScale(
-            onTap: () => Navigator.of(context).maybePop(),
+            onTap: () => Navigator.of(context).maybePop('retry'),
             child: Container(
               key: const ValueKey('recovery_retry_key_btn'),
               width: double.infinity,
