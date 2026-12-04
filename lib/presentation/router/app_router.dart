@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/config/app_config.dart';
 import '../../core/design_system/kith_motion.dart';
 import '../../core/widgets/morphing_accordion_sheet.dart';
+import '../../data/services/local_storage_service.dart';
 import '../../domain/enums/expense_category.dart';
 import '../../domain/models/trip.dart';
 import '../viewmodels/auth_viewmodel.dart';
@@ -612,15 +613,21 @@ class AppRouter {
       GoRoute(
         path: '/trip/:tripId',
         pageBuilder: (context, state) {
-          final tripId = state.pathParameters['tripId']!;
+          final rawTripId = state.pathParameters['tripId']!;
+          final tripId = _resolveTripId(context, rawTripId);
+          if (tripId == null) {
+            return _smoothPage(state: state, child: const HomeView());
+          }
           final settlementId = state.uri.queryParameters['settlementId'];
           final expenseId = state.uri.queryParameters['expenseId'];
+          final focusPayments = state.uri.queryParameters['tab'] == 'payments';
           return _smoothPage(
             state: state,
             child: TripDetailView(
               tripId: tripId,
               settlementId: settlementId,
               expenseId: expenseId,
+              initialFocusPayments: focusPayments,
             ),
           );
         },
@@ -628,7 +635,11 @@ class AppRouter {
           GoRoute(
             path: 'add-expense',
             pageBuilder: (context, state) {
-              final tripId = state.pathParameters['tripId']!;
+              final rawTripId = state.pathParameters['tripId']!;
+              final tripId = _resolveTripId(context, rawTripId);
+              if (tripId == null) {
+                return _smoothPage(state: state, child: const HomeView());
+              }
               final tabStr = state.uri.queryParameters['tab'];
               final initialTab = tabStr != null ? (int.tryParse(tabStr) ?? 2) : 2;
               final personName = state.uri.queryParameters['person'] ?? state.uri.queryParameters['personName'];
@@ -750,6 +761,25 @@ class AppRouter {
     }
   }
 
+  static String? _resolveTripId(BuildContext context, String rawTripId) {
+    if (rawTripId != 'active') return rawTripId;
+    try {
+      final homeVm = context.read<HomeViewModel>();
+      if (homeVm.trips.isNotEmpty) {
+        return homeVm.trips.first.id;
+      }
+    } catch (_) {}
+    try {
+      final storage = context.read<LocalStorageService>();
+      final saved = storage.getSavedTrips();
+      if (saved.isNotEmpty) {
+        final id = saved.first['id']?.toString();
+        if (id != null && id.isNotEmpty) return id;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   /// Parses any incoming deep link URI (kith://, https://, or relative /path)
   /// into a canonical in-app GoRouter route, preserving subroutes and query parameters.
   static String? parseDeepLinkToRoute(String deepLinkUri) {
@@ -811,11 +841,22 @@ class AppRouter {
               return '/trip/$tripId/add-expense$query';
             } else if (subroute == 'memories') {
               return '/trip/$tripId/memories$query';
+            } else if (subroute == 'payments') {
+              final mergedParams = Map<String, String>.from(uri.queryParameters)
+                ..['tab'] = 'payments';
+              final qs = Uri(queryParameters: mergedParams).query;
+              return '/trip/$tripId?$qs';
             }
           }
           return '/trip/$tripId$query';
         }
         return '/home';
+      }
+
+      if (firstSegment == 'sync' &&
+          segments.length >= 2 &&
+          segments[1].toLowerCase() == 'qr') {
+        return '/qr-scanner';
       }
 
       // 2. Join Trip / Invitation Links (e.g. kith://join?code=..., https://kith.app/join?...)

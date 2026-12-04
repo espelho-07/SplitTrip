@@ -6,7 +6,6 @@ import '../../../core/services/kith_widget_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
-import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/kith_brand.dart';
 import '../../../core/widgets/surface_card.dart';
@@ -137,84 +136,68 @@ class _WidgetGalleryViewState extends State<WidgetGalleryView> {
                       const SizedBox(height: AppSpacing.xl),
 
                       // Section Header
-                      _buildSectionHeader(l10n.widgetsSecAvailable, isDark),
+                      _buildSectionHeader('TRAVEL HOME SCREEN WIDGETS', isDark),
                       const SizedBox(height: 12),
 
-                      // 1. Kith Snapshot (4×2 Hero)
+                      // 1. Active Trip & Balance Card (4×2)
                       _buildWidgetCard(
                         context: context,
-                        title: l10n.widgetsCardSnapshotTitle,
-                        badge: 'HERO',
-                        badgeColor: AppColors.emeraldLight,
-                        sizeLabel: '4 × 2 · Medium',
-                        description: l10n.widgetsCardSnapshotDesc,
-                        previewContent: _buildSnapshotPreview(isDark, widgetService.isPrivacyMode, homeVm),
-                        onPin: () => _handlePinWidget('snapshot', l10n.widgetsCardSnapshotTitle),
+                        title: 'Active Trip & Balance Card',
+                        badge: 'FLAGSHIP',
+                        badgeColor: const Color(0xFF0D9488),
+                        sizeLabel: '4 × 2',
+                        description:
+                            'Live trip balance at a glance with instant + Expense and Payments shortcuts.',
+                        previewContent: _buildTripPreview(
+                          isDark,
+                          widgetService.isPrivacyMode,
+                          homeVm,
+                        ),
+                        onPin: () => _handlePinWidget(
+                          'trip',
+                          'Active Trip & Balance Card',
+                        ),
                       ),
                       const SizedBox(height: AppSpacing.lg),
 
-                      // 2. Quick Add Bar (4×1 VIP)
+                      // 2. Quick Add Expense Tile (2×2)
                       _buildWidgetCard(
                         context: context,
-                        title: l10n.widgetsCardQuickAddTitle,
+                        title: 'Quick Add Expense Tile',
                         badge: 'FASTEST',
-                        badgeColor: AppColors.indigoAccent,
-                        sizeLabel: '4 × 1 · Compact',
-                        description: l10n.widgetsCardQuickAddDesc,
-                        previewContent: _buildQuickAddPreview(isDark),
-                        onPin: () => _handlePinWidget('quick_add', l10n.widgetsCardQuickAddTitle),
+                        badgeColor: const Color(0xFF0D9488),
+                        sizeLabel: '2 × 2',
+                        description:
+                            'Compact 1-tap launcher that opens Add Expense directly for your active trip.',
+                        previewContent: _buildQuickAddPreview(
+                          isDark,
+                          homeVm,
+                        ),
+                        onPin: () => _handlePinWidget(
+                          'quick_add',
+                          'Quick Add Expense Tile',
+                        ),
                       ),
                       const SizedBox(height: AppSpacing.lg),
 
-                      // 3. Budget Health Runway (3×2)
+                      // 3. Trip Quick Bar (4×1)
                       _buildWidgetCard(
                         context: context,
-                        title: l10n.widgetsCardBudgetTitle,
-                        badge: 'ESSENTIAL',
-                        badgeColor: AppColors.amberAccent,
-                        sizeLabel: '3 × 2 · Medium',
-                        description: l10n.widgetsCardBudgetDesc,
-                        previewContent: _buildBudgetPreview(isDark, widgetService.isPrivacyMode),
-                        onPin: () => _handlePinWidget('budget', l10n.widgetsCardBudgetTitle),
-                      ),
-                      const SizedBox(height: AppSpacing.lg),
-
-                      // 4. Debts & Lending Matrix (3×2)
-                      _buildWidgetCard(
-                        context: context,
-                        title: l10n.widgetsCardDebtsTitle,
-                        badge: 'BALANCE',
-                        badgeColor: AppColors.positiveGreenLight,
-                        sizeLabel: '3 × 2 · Medium',
-                        description: l10n.widgetsCardDebtsDesc,
-                        previewContent: _buildDebtsPreview(isDark, widgetService.isPrivacyMode),
-                        onPin: () => _handlePinWidget('debts', l10n.widgetsCardDebtsTitle),
-                      ),
-                      const SizedBox(height: AppSpacing.lg),
-
-                      // 5. Active Trip Card (4×2)
-                      _buildWidgetCard(
-                        context: context,
-                        title: l10n.widgetsCardTripTitle,
-                        badge: 'TRAVEL',
-                        badgeColor: AppColors.indigoAccent,
-                        sizeLabel: '4 × 2 · Medium',
-                        description: l10n.widgetsCardTripDesc,
-                        previewContent: _buildTripPreview(isDark, widgetService.isPrivacyMode, homeVm),
-                        onPin: () => _handlePinWidget('trip', l10n.widgetsCardTripTitle),
-                      ),
-                      const SizedBox(height: AppSpacing.lg),
-
-                      // 6. Smart Kith Adaptive AI (4×2)
-                      _buildWidgetCard(
-                        context: context,
-                        title: l10n.widgetsCardSmartTitle,
-                        badge: 'SIGNATURE',
-                        badgeColor: AppColors.emeraldLight,
-                        sizeLabel: '4 × 2 · Medium',
-                        description: l10n.widgetsCardSmartDesc,
-                        previewContent: _buildSmartPreview(isDark),
-                        onPin: () => _handlePinWidget('smart', l10n.widgetsCardSmartTitle),
+                        title: 'Trip Quick Bar',
+                        badge: 'COMPACT',
+                        badgeColor: const Color(0xFF16A34A),
+                        sizeLabel: '4 × 1',
+                        description:
+                            'Sleek horizontal bar with active trip status, net balance, and 1-tap QR Sync.',
+                        previewContent: _buildSnapshotPreview(
+                          isDark,
+                          widgetService.isPrivacyMode,
+                          homeVm,
+                        ),
+                        onPin: () => _handlePinWidget(
+                          'snapshot',
+                          'Trip Quick Bar',
+                        ),
                       ),
                       const SizedBox(height: AppSpacing.xxl),
 
@@ -511,15 +494,15 @@ class _WidgetGalleryViewState extends State<WidgetGalleryView> {
             width: double.infinity,
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF0F1418) : Colors.white,
-              borderRadius: BorderRadius.circular(20),
+              color: isDark ? const Color(0xFF0F172A) : Colors.white,
+              borderRadius: BorderRadius.circular(22),
               border: Border.all(
-                color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
-                width: 1.2,
+                color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0),
+                width: 1,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.06),
                   blurRadius: 14,
                   offset: const Offset(0, 5),
                 ),
@@ -537,15 +520,11 @@ class _WidgetGalleryViewState extends State<WidgetGalleryView> {
               height: 46,
               width: double.infinity,
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF14B8A6), Color(0xFF0F766E)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(12),
+                color: const Color(0xFF0D9488),
+                borderRadius: BorderRadius.circular(14),
                 boxShadow: [
                   BoxShadow(
-                    color: AppColors.emeraldLight.withValues(alpha: 0.3),
+                    color: const Color(0xFF0D9488).withValues(alpha: 0.25),
                     blurRadius: 10,
                     offset: const Offset(0, 3),
                   ),
@@ -575,423 +554,271 @@ class _WidgetGalleryViewState extends State<WidgetGalleryView> {
   }
 
   Widget _buildSnapshotPreview(bool isDark, bool isPrivacy, HomeViewModel homeVm) {
-    final amountStr = _useLiveData
-        ? (isPrivacy ? '₹••••' : CurrencyFormatter.formatPaise(homeVm.totalSpentOnTripsInPaise, currencyCode: 'INR'))
-        : (isPrivacy ? '₹••••' : '₹12,450');
+    final activeTrip = _useLiveData && homeVm.trips.isNotEmpty ? homeVm.trips.first : null;
+    final emoji = activeTrip?.emoji ?? '🏖️';
+    final title = activeTrip?.name ?? 'Goa Beach Trip';
+    final balanceText = isPrivacy ? '₹••••' : '+₹10,800';
 
-    final progressVal = 0.62;
+    return Row(
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0),
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Text(emoji, style: const TextStyle(fontSize: 17)),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '$balanceText • You are owed',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF16A34A),
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0D9488),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.qr_code_scanner_rounded, size: 15, color: Colors.white),
+              SizedBox(width: 5),
+              Text(
+                'QR Sync',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQuickAddPreview(bool isDark, HomeViewModel homeVm) {
+    final activeTrip = _useLiveData && homeVm.trips.isNotEmpty ? homeVm.trips.first : null;
+    final tripTitle = activeTrip?.name ?? 'Goa Beach Trip';
+
+    return Center(
+      child: Container(
+        width: 152,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: const BoxDecoration(
+                color: Color(0xFF0D9488),
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: const Icon(Icons.add_rounded, size: 20, color: Colors.white),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Add Expense',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              tripTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTripPreview(bool isDark, bool isPrivacy, HomeViewModel homeVm) {
+    final activeTrip = _useLiveData && homeVm.trips.isNotEmpty ? homeVm.trips.first : null;
+    final emoji = activeTrip?.emoji ?? '🏖️';
+    final title = activeTrip?.name ?? 'Goa Beach Trip';
+    final memberCount = activeTrip?.members.length ?? 7;
+    final balanceText = isPrivacy ? '₹••••' : '+₹10,800';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Flexible(
-              child: Row(
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0),
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Text(emoji, style: const TextStyle(fontSize: 18)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const KithLogoMark(size: 14, isDark: true),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      'KITH · THIS MONTH',
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.8,
-                        color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                      ),
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Dec 2–12 • $memberCount members',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.all(5),
-              decoration: const BoxDecoration(
-                color: AppColors.emeraldPrimary,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(Icons.add_rounded, size: 13, color: Colors.white),
-            ),
           ],
         ),
-        const SizedBox(height: 4),
-        Text(
-          amountStr,
-          style: TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.8,
-            fontFeatures: const [FontFeature.tabularFigures()],
-            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-          ),
-        ),
-        Text(
-          '₹820 less than last month · On Track',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-            color: AppColors.emeraldLight,
-          ),
-        ),
-        const SizedBox(height: 10),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(
-            value: progressVal,
-            minHeight: 5,
-            backgroundColor: isDark ? Colors.white10 : Colors.black12,
-            valueColor: const AlwaysStoppedAnimation<Color>(AppColors.emeraldLight),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              isPrivacy ? 'Budget: ₹••••' : 'Budget: ₹20,000',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w500,
-                color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-              ),
-            ),
-            Text(
-              isPrivacy ? '₹•••• left' : '₹7,550 left',
-              style: const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                color: AppColors.emeraldLight,
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQuickAddPreview(bool isDark) {
-    return Row(
-      children: [
-        Expanded(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF14B8A6), Color(0xFF0F766E)],
-              ),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.add_rounded, size: 16, color: Colors.white),
-                SizedBox(width: 4),
-                Text(
-                  'Expense',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
+        const SizedBox(height: 12),
         Container(
-          padding: const EdgeInsets.all(10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF1E2630) : const Color(0xFFF4F4F5),
+            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle),
+            border: Border.all(
+              color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0),
+            ),
           ),
-          child: const Icon(Icons.mic_rounded, size: 18, color: AppColors.emeraldLight),
-        ),
-        const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF1E2630) : const Color(0xFFF4F4F5),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle),
-          ),
-          child: const Icon(Icons.receipt_long_rounded, size: 18, color: AppColors.indigoAccent),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildBudgetPreview(bool isDark, bool isPrivacy) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Flexible(
-              child: Text(
-                'AUGUST BUDGET HEALTH',
-                overflow: TextOverflow.ellipsis,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'YOU ARE OWED',
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 11,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: 0.8,
-                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: AppColors.emeraldLight.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: const Text(
-                '71% USED',
-                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: AppColors.emeraldLight),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          isPrivacy ? '₹•••• / ₹••••' : '₹14,250 / ₹20,000',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.4,
-            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-          ),
-        ),
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(
-            value: 0.71,
-            minHeight: 6,
-            backgroundColor: isDark ? Colors.white10 : Colors.black12,
-            valueColor: const AlwaysStoppedAnimation<Color>(AppColors.emeraldLight),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              isPrivacy ? '₹•••• left' : '₹5,750 left',
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.emeraldLight),
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                isPrivacy ? '₹••••/day' : '₹460/day safe runway',
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDebtsPreview(bool isDark, bool isPrivacy) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'YOU\'RE OWED',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.8,
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-              ),
-            ),
-            Text(
-              isPrivacy ? '₹••••' : '₹1,850',
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.positiveGreenLight),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF161D24) : const Color(0xFFF4F4F5),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Container(
-                      width: 20,
-                      height: 20,
-                      decoration: const BoxDecoration(shape: BoxShape.circle, color: AppColors.indigoAccent),
-                      alignment: Alignment.center,
-                      child: const Text('R', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
-                    ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'Rahul Sharma',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ],
+                  letterSpacing: 0.6,
+                  color: isDark ? AppColors.darkTextSecondary : const Color(0xFF64748B),
                 ),
               ),
               Text(
-                isPrivacy ? '₹••••' : '+₹1,200',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.positiveGreenLight),
+                balanceText,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF16A34A),
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 6),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF161D24) : const Color(0xFFF4F4F5),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Container(
-                      width: 20,
-                      height: 20,
-                      decoration: const BoxDecoration(shape: BoxShape.circle, color: AppColors.roseAccent),
-                      alignment: Alignment.center,
-                      child: const Text('P', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
-                    ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'Priya Patel',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ],
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                height: 36,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0D9488),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                alignment: Alignment.center,
+                child: const Text(
+                  '+ Expense',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
                 ),
               ),
-              Text(
-                isPrivacy ? '₹••••' : '+₹650',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.positiveGreenLight),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTripPreview(bool isDark, bool isPrivacy, HomeViewModel homeVm) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Expanded(
-              child: Text(
-                '🏖️ GOA ESCAPE \'26',
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
-              ),
             ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: const Text(
-                'Day 3 of 5',
-                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Colors.white),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Text(
-          isPrivacy ? '₹•••• total spent' : '₹8,420 total spent',
-          style: TextStyle(fontSize: 11, color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
-        ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF161D24) : const Color(0xFFF4F4F5),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
+            const SizedBox(width: 8),
+            Expanded(
+              child: Container(
+                height: 36,
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                alignment: Alignment.center,
                 child: Text(
-                  'Your Net Balance',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                  'Payments',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                isPrivacy ? '₹••••' : '+₹1,240 (You get)',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.positiveGreenLight),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSmartPreview(bool isDark) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const Icon(Icons.auto_awesome_rounded, size: 13, color: AppColors.emeraldLight),
-            const SizedBox(width: 5),
-            Text(
-              'KITH INTELLIGENCE ENGINE',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.8,
-                color: AppColors.emeraldLight,
               ),
             ),
           ],
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          'Rahul owes you ₹1,200 for Goa Airbnb',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          'Tap widget on home screen to view lending ledger & 1-tap WhatsApp reminder',
-          style: TextStyle(fontSize: 11, color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
         ),
       ],
     );

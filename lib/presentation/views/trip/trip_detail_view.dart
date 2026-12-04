@@ -76,12 +76,14 @@ class TripDetailView extends StatefulWidget {
   final String tripId;
   final String? settlementId;
   final String? expenseId;
+  final bool initialFocusPayments;
 
   const TripDetailView({
     super.key,
     required this.tripId,
     this.settlementId,
     this.expenseId,
+    this.initialFocusPayments = false,
   });
 
   @override
@@ -92,6 +94,7 @@ class _TripDetailViewState extends State<TripDetailView> {
   int _topLevelTab = 0; // 0 = Spending, 1 = Journey, 2 = Memories
   int _spendingSubTab = 0; // 0 = Expenses, 1 = People, 2 = Categories
   int _paymentsSubTab = 0; // 0 = Payments, 1 = History
+  final GlobalKey _paymentsSectionKey = GlobalKey();
   final TextEditingController _searchController = TextEditingController();
   bool _dismissedLocationPrompt = false;
   bool _initialLoading = true;
@@ -116,6 +119,10 @@ class _TripDetailViewState extends State<TripDetailView> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialFocusPayments) {
+      _topLevelTab = 0;
+      _paymentsSubTab = 0;
+    }
     final hasExpenseDeepLink = widget.expenseId != null && widget.expenseId!.isNotEmpty;
     final hasSettlementDeepLink = widget.settlementId != null && widget.settlementId!.isNotEmpty;
     _isOpeningDeepLink = hasExpenseDeepLink || hasSettlementDeepLink;
@@ -182,6 +189,19 @@ class _TripDetailViewState extends State<TripDetailView> {
       tripDetailVm.hydrateLocally(widget.tripId, effectiveUserId);
       if (mounted) {
         setState(() => _initialLoading = false);
+        if (widget.initialFocusPayments) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final ctx = _paymentsSectionKey.currentContext;
+            if (ctx != null && mounted) {
+              Scrollable.ensureVisible(
+                ctx,
+                duration: const Duration(milliseconds: 350),
+                curve: Curves.easeOutCubic,
+                alignment: 0.1,
+              );
+            }
+          });
+        }
       }
 
       // 2. Immediate Deep Link handling (ZERO LAG - does not block on network)
@@ -1306,12 +1326,15 @@ class _TripDetailViewState extends State<TripDetailView> {
                   const SizedBox(height: AppSpacing.md),
 
                   // Actionable Payments & History directly below Settle Up
-                  _buildPaymentsAndHistorySection(
-                    tripDetailVm,
-                    trip,
-                    tripDetailVm.balanceSummary,
-                    isDark,
-                    user?.id ?? '',
+                  KeyedSubtree(
+                    key: _paymentsSectionKey,
+                    child: _buildPaymentsAndHistorySection(
+                      tripDetailVm,
+                      trip,
+                      tripDetailVm.balanceSummary,
+                      isDark,
+                      user?.id ?? '',
+                    ),
                   ),
 
                   const SizedBox(height: AppSpacing.md),

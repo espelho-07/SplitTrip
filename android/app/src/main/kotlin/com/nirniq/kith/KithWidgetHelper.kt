@@ -107,20 +107,38 @@ object KithWidgetHelper {
     fun updateSnapshotWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
         try {
             val views = RemoteViews(context.packageName, R.layout.widget_kith_snapshot)
-            val v3 = getV3Snapshot(context)
-            val citiesCount = v3?.optInt("visitedCitiesCount", 4) ?: 4
-            val tripName = v3?.optString("activeTripName", "Goa Trip") ?: "Goa Trip"
-            val lastSpot = v3?.optString("lastPinnedSpot", "Anjuna Cliff") ?: "Anjuna Cliff"
+            val data = getSnapshot(context)
+            val isPrivacy = data?.optBoolean("isPrivacyMode", false) ?: false
+            val tripTitle = data?.optString("activeTripTitle", "")?.takeIf { it.isNotBlank() }
+                ?: getV3Snapshot(context)?.optString("activeTripName", "Goa Beach Trip")
+                ?: "Goa Beach Trip"
+            val tripEmoji = data?.optString("activeTripEmoji", "")?.takeIf { it.isNotBlank() }
+                ?: getV3Snapshot(context)?.optString("activeTripEmoji", "🏖️")
+                ?: "🏖️"
+            val netPaise = data?.optLong("activeTripUserBalancePaise", 0L) ?: 0L
 
-            views.setTextViewText(R.id.txt_snapshot_amount, "$citiesCount Cities Explored")
-            views.setTextViewText(R.id.txt_snapshot_subtitle, "$tripName • Last pinned: $lastSpot")
+            views.setTextViewText(R.id.txt_quick_bar_emoji, tripEmoji)
+            views.setTextViewText(R.id.txt_snapshot_amount, tripTitle)
+            val subtitleText = when {
+                isPrivacy -> "₹•••• net balance"
+                netPaise > 0L -> "+${formatCurrency(netPaise, false)} owed to you"
+                netPaise < 0L -> "${formatCurrency(Math.abs(netPaise), false)} you owe"
+                else -> "All settled ✓"
+            }
+            val balanceColor = when {
+                netPaise < 0L -> android.graphics.Color.parseColor("#DC2626")
+                else -> android.graphics.Color.parseColor("#16A34A")
+            }
+            views.setTextViewText(R.id.txt_snapshot_subtitle, subtitleText)
+            views.setTextColor(R.id.txt_snapshot_subtitle, balanceColor)
+
             views.setOnClickPendingIntent(
                 R.id.widget_snapshot_root,
-                createDeepLinkPendingIntent(context, "kithv3://profile/footprint", 100)
+                createDeepLinkPendingIntent(context, "kith://trip/active", 100)
             )
             views.setOnClickPendingIntent(
-                R.id.btn_snapshot_quick_add_icon,
-                createDeepLinkPendingIntent(context, "kithv3://profile/footprint", 101)
+                R.id.btn_quick_bar_qr_sync,
+                createDeepLinkPendingIntent(context, "kith://sync/qr", 102)
             )
             appWidgetManager.updateAppWidget(appWidgetId, views)
         } catch (e: Exception) {
@@ -131,16 +149,18 @@ object KithWidgetHelper {
     fun updateQuickAddWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
         try {
             val views = RemoteViews(context.packageName, R.layout.widget_quick_add)
-            val v3 = getV3Snapshot(context)
-            val tripName = v3?.optString("activeTripName", "Goa") ?: "Goa"
-            views.setTextViewText(R.id.txt_quick_add_label, "Drop Moment • $tripName")
+            val data = getSnapshot(context)
+            val tripName = data?.optString("activeTripTitle", "")?.takeIf { it.isNotBlank() }
+                ?: getV3Snapshot(context)?.optString("activeTripName", "Goa Beach Trip")
+                ?: "Goa Beach Trip"
+            views.setTextViewText(R.id.txt_quick_add_label, tripName)
             views.setOnClickPendingIntent(
                 R.id.btn_quick_add_main,
-                createDeepLinkPendingIntent(context, "kithv3://trip/active/add-moment", 201)
+                createDeepLinkPendingIntent(context, "kith://trip/active/add-expense", 201)
             )
             views.setOnClickPendingIntent(
                 R.id.widget_quick_add_root,
-                createDeepLinkPendingIntent(context, "kithv3://trip/active/add-moment", 200)
+                createDeepLinkPendingIntent(context, "kith://trip/active/add-expense", 200)
             )
             appWidgetManager.updateAppWidget(appWidgetId, views)
         } catch (e: Exception) {
@@ -271,35 +291,69 @@ object KithWidgetHelper {
     fun updateTripWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
         try {
             val views = RemoteViews(context.packageName, R.layout.widget_trip)
+            val data = getSnapshot(context)
             val v3 = getV3Snapshot(context)
-            val tripName = v3?.optString("activeTripName", "Goa Trip") ?: "Goa Trip"
-            val tripEmoji = v3?.optString("activeTripEmoji", "🏖️") ?: "🏖️"
-            val tripDates = v3?.optString("activeTripDates", "12–15 Dec") ?: "12–15 Dec"
-            val netPaise = v3?.optLong("netBalanceInPaise", 185000L) ?: 185000L
+            val isPrivacy = data?.optBoolean("isPrivacyMode", false) ?: false
+            val tripId = data?.optString("activeTripId", "") ?: ""
+            val tripName = data?.optString("activeTripTitle", "")?.takeIf { it.isNotBlank() }
+                ?: v3?.optString("activeTripName", "Goa Beach Trip")
+                ?: "Goa Beach Trip"
+            val tripEmoji = data?.optString("activeTripEmoji", "")?.takeIf { it.isNotBlank() }
+                ?: v3?.optString("activeTripEmoji", "🏖️")
+                ?: "🏖️"
+            val memberCount = data?.optInt("activeTripMemberCount", 0) ?: 0
+            val netPaise = data?.optLong("activeTripUserBalancePaise", 0L)
+                ?: v3?.optLong("netBalanceInPaise", 0L)
+                ?: 0L
 
-            views.setViewVisibility(R.id.layout_trip_content, View.VISIBLE)
-            views.setViewVisibility(R.id.layout_trip_empty, View.GONE)
-            views.setTextViewText(R.id.txt_trip_title, "$tripEmoji $tripName • $tripDates")
-
-            val balanceText = if (netPaise >= 0L) {
-                "You're owed ${formatCurrency(netPaise, false)}"
+            if (data != null && tripId.isBlank()) {
+                views.setViewVisibility(R.id.layout_trip_content, View.GONE)
+                views.setViewVisibility(R.id.layout_trip_empty, View.VISIBLE)
+                views.setOnClickPendingIntent(
+                    R.id.btn_trip_create,
+                    createDeepLinkPendingIntent(context, "kith://create-trip", 505)
+                )
             } else {
-                "You owe ${formatCurrency(Math.abs(netPaise), false)}"
-            }
-            views.setTextViewText(R.id.txt_trip_balance_amount, balanceText)
+                views.setViewVisibility(R.id.layout_trip_content, View.VISIBLE)
+                views.setViewVisibility(R.id.layout_trip_empty, View.GONE)
+                views.setTextViewText(R.id.txt_trip_emoji, tripEmoji)
+                views.setTextViewText(R.id.txt_trip_title, tripName)
+                val subtitle = if (memberCount > 0) "$memberCount members • Active trip" else "Active trip"
+                views.setTextViewText(R.id.txt_trip_subtitle, subtitle)
 
-            views.setOnClickPendingIntent(
-                R.id.widget_trip_root,
-                createDeepLinkPendingIntent(context, "kithv3://trip/active", 501)
-            )
-            views.setOnClickPendingIntent(
-                R.id.btn_trip_add_expense,
-                createDeepLinkPendingIntent(context, "kithv3://trip/active/add-expense", 503)
-            )
-            views.setOnClickPendingIntent(
-                R.id.btn_trip_add_moment,
-                createDeepLinkPendingIntent(context, "kithv3://trip/active/add-moment", 504)
-            )
+                val labelText = when {
+                    netPaise > 0L -> "YOU ARE OWED"
+                    netPaise < 0L -> "YOU OWE"
+                    else -> "ALL SETTLED"
+                }
+                val balanceText = when {
+                    isPrivacy -> "₹••••"
+                    netPaise > 0L -> "+${formatCurrency(netPaise, false)}"
+                    netPaise < 0L -> formatCurrency(Math.abs(netPaise), false)
+                    else -> "₹0"
+                }
+                val balanceColor = when {
+                    netPaise < 0L -> android.graphics.Color.parseColor("#DC2626")
+                    else -> android.graphics.Color.parseColor("#16A34A")
+                }
+
+                views.setTextViewText(R.id.txt_trip_balance_label, labelText)
+                views.setTextViewText(R.id.txt_trip_balance_amount, balanceText)
+                views.setTextColor(R.id.txt_trip_balance_amount, balanceColor)
+
+                views.setOnClickPendingIntent(
+                    R.id.widget_trip_root,
+                    createDeepLinkPendingIntent(context, "kith://trip/active", 501)
+                )
+                views.setOnClickPendingIntent(
+                    R.id.btn_trip_add_expense,
+                    createDeepLinkPendingIntent(context, "kith://trip/active/add-expense", 503)
+                )
+                views.setOnClickPendingIntent(
+                    R.id.btn_trip_payments,
+                    createDeepLinkPendingIntent(context, "kith://trip/active/payments", 504)
+                )
+            }
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
         } catch (e: Exception) {
