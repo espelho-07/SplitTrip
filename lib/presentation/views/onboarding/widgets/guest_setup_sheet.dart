@@ -12,7 +12,6 @@ import '../../../../domain/enums/app_experience_mode.dart';
 import '../../../router/app_router.dart';
 import '../../../viewmodels/auth_viewmodel.dart';
 import '../../../viewmodels/locale_viewmodel.dart';
-import '../../../widgets/progress/progress.dart';
 
 /// Compact, focused bottom sheet for configuring a guest user session.
 class GuestSetupSheet extends StatefulWidget {
@@ -67,8 +66,13 @@ class _GuestSetupSheetState extends State<GuestSetupSheet> {
           rootCtx,
           recoveryKey: user.recoveryKey,
           onDismissed: () {
-            rootCtx.go('/home');
-            KithSuccessToast.show(rootCtx, l10n.onboardingWelcomeToast);
+            rootCtx.go(
+              '/onboarding-welcome',
+              extra: {
+                'userName': user.displayName,
+                'kithId': user.kithId,
+              },
+            );
           },
         );
       }

@@ -46,7 +46,14 @@ class _OnboardingViewState extends State<OnboardingView> {
     HapticHelper.medium();
     final success = await AuthProgressDialog.startNirniqSignIn(context);
     if (success == true && mounted) {
-      context.go('/home');
+      final user = authVm.currentUser;
+      context.go(
+        '/onboarding-welcome',
+        extra: {
+          'userName': user?.displayName ?? 'Traveler',
+          'kithId': user?.kithId ?? '',
+        },
+      );
     }
   }
   Future<void> _handleGoogleSignIn() async {
@@ -62,7 +69,14 @@ class _OnboardingViewState extends State<OnboardingView> {
     HapticHelper.medium();
     final success = await AuthProgressDialog.startGoogleSignIn(context);
     if (success == true && mounted) {
-      context.go('/home');
+      final user = authVm.currentUser;
+      context.go(
+        '/onboarding-welcome',
+        extra: {
+          'userName': user?.displayName ?? 'Traveler',
+          'kithId': user?.kithId ?? '',
+        },
+      );
     }
   }
 

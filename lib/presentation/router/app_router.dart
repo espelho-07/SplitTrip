@@ -7,6 +7,7 @@ import '../../core/design_system/kith_motion.dart';
 import '../../core/widgets/morphing_accordion_sheet.dart';
 import '../../domain/enums/expense_category.dart';
 import '../../domain/models/trip.dart';
+import '../viewmodels/auth_viewmodel.dart';
 import '../viewmodels/home_viewmodel.dart';
 import '../views/add_expense/add_expense_view.dart';
 import '../views/cloud/cloud_settings_view.dart';
@@ -16,6 +17,7 @@ import '../views/home/home_view.dart';
 import '../views/language/language_select_view.dart';
 import '../views/legal/privacy_policy_view.dart';
 import '../views/onboarding/onboarding_view.dart';
+import '../views/onboarding/onboarding_welcome_view.dart';
 import '../views/onboarding/walkthrough_view.dart';
 import '../views/profile/account_deleted_farewell_view.dart';
 import '../views/splash/splash_view.dart';
@@ -381,6 +383,30 @@ class AppRouter {
           state: state,
           child: const OnboardingView(),
         ),
+      ),
+      GoRoute(
+        path: '/onboarding-welcome',
+        pageBuilder: (context, state) {
+          final extra = state.extra;
+          String userName = 'Traveler';
+          String kithId = '';
+          if (extra is Map) {
+            userName = extra['userName']?.toString() ?? 'Traveler';
+            kithId = extra['kithId']?.toString() ?? '';
+          }
+          if (kithId.isEmpty) {
+            final authVm = Provider.of<AuthViewModel?>(context, listen: false);
+            userName = authVm?.currentUser?.displayName ?? userName;
+            kithId = authVm?.currentUser?.kithId ?? '';
+          }
+          return _smoothPage(
+            state: state,
+            child: OnboardingWelcomeView(
+              userName: userName,
+              kithId: kithId,
+            ),
+          );
+        },
       ),
       GoRoute(
         path: '/account-deleted',
