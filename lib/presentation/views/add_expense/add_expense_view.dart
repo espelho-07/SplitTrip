@@ -1771,37 +1771,6 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     );
   }
 
-  Widget _buildQuickAddChip(String label, int amount, bool isDark, AddExpenseViewModel addVm) {
-    return GestureDetector(
-      onTap: () {
-        HapticHelper.light();
-        final currentRupees = (addVm.amountInPaise / 100.0).round();
-        final nextRupees = currentRupees + amount;
-        _amountController.text = nextRupees.toString();
-        addVm.setAmountInPaise(nextRupees * 100);
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF18222C) : const Color(0xFFF1F5F9),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: isDark ? const Color(0x1FFFFFFF) : const Color(0xFFE2E8F0),
-            width: 0.8,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w700,
-            color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
-          ),
-        ),
-      ),
-    );
-  }
-
   /// Single, sleek unified card for Amount & Expense Title with 1-tap quick ideas.
   Widget _buildAmountAndTitleCard(
     BuildContext context,
@@ -1852,41 +1821,6 @@ class _AddExpenseViewState extends State<AddExpenseView> {
             onAmountChanged: (evaluatedPaise) {
               addVm.setAmountInPaise(evaluatedPaise);
             },
-          ),
-
-          const SizedBox(height: 8),
-
-          // Quick increment chips (+100, +200, +500, +1000)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _buildQuickAddChip('+100', 100, isDark, addVm),
-                const SizedBox(width: 6),
-                _buildQuickAddChip('+200', 200, isDark, addVm),
-                const SizedBox(width: 6),
-                _buildQuickAddChip('+500', 500, isDark, addVm),
-                const SizedBox(width: 6),
-                _buildQuickAddChip('+1,000', 1000, isDark, addVm),
-                const SizedBox(width: 8),
-                if (_amountController.text.isNotEmpty)
-                  GestureDetector(
-                    onTap: () {
-                      HapticHelper.light();
-                      _amountController.clear();
-                      addVm.setAmountInPaise(0);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.red.withValues(alpha: isDark ? 0.2 : 0.1),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Text('Clear', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.red)),
-                    ),
-                  ),
-              ],
-            ),
           ),
 
           const SizedBox(height: 14),

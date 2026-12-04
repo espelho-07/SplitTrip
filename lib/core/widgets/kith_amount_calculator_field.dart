@@ -269,14 +269,14 @@ class _KithAmountCalculatorFieldState extends State<KithAmountCalculatorField> {
               ),
             ],
           ),
-          if (_evalResult.hasOperators) ...[
+          if (_evalResult.isError || _evalResult.hasOperators) ...[
             const SizedBox(height: 6),
             if (_evalResult.isError)
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE11D48).withValues(alpha: 0.12),
+                  color: const Color(0xFFDC2626).withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(100),
                 ),
                 child: Text(
@@ -284,7 +284,7 @@ class _KithAmountCalculatorFieldState extends State<KithAmountCalculatorField> {
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFFE11D48),
+                    color: Color(0xFFDC2626),
                   ),
                 ),
               )
@@ -415,30 +415,32 @@ class _KithAmountCalculatorFieldState extends State<KithAmountCalculatorField> {
         ),
 
         // Live calculation preview pill (or error validation)
-        if (_evalResult.hasOperators) ...[
+        if (_evalResult.isError || _evalResult.hasOperators) ...[
           const SizedBox(height: 6),
           if (_evalResult.isError)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
-                color: const Color(0xFFE11D48).withValues(alpha: 0.12),
+                color: const Color(0xFFDC2626).withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
-                  color: const Color(0xFFE11D48).withValues(alpha: 0.3),
+                  color: const Color(0xFFDC2626).withValues(alpha: 0.3),
                   width: 0.8,
                 ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.info_outline_rounded, size: 13, color: Color(0xFFE11D48)),
+                  const Icon(Icons.info_outline_rounded, size: 13, color: Color(0xFFDC2626)),
                   const SizedBox(width: 6),
-                  Text(
-                    _evalResult.errorMessage ?? 'Invalid expression',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFFE11D48),
+                  Flexible(
+                    child: Text(
+                      _evalResult.errorMessage ?? 'Invalid expression',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFDC2626),
+                      ),
                     ),
                   ),
                 ],
