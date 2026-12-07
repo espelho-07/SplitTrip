@@ -342,4 +342,222 @@ class SettlementEngine {
 
     return settlements;
   }
+
+  /// Calculates direct person-by-person (pairwise netted) settlements in integer
+  /// paise across all active [expenses] and settled/confirmed [settlements].
+  ///
+  /// Unlike [simplifyDebts], this never introduces third-party transfers
+  /// between members who did not share a direct expense or settlement.
+  static List<SettlementTransaction> calculatePairwiseSettlements({
+    required List<TripMember> members,
+    required List<Expense> expenses,
+    List<dynamic> settlements = const [],
+  }) {
+    if (members.isEmpty) return const [];
+
+    final idToCanonicalMemberMap = <String, String>{};
+    for (final member in members) {
+      idToCanonicalMemberMap[member.id] = member.id;
+      if (member.userId.isNotEmpty) {
+        idToCanonicalMemberMap[member.userId] = member.id;
+      }
+      if (member.mergedIntoMemberId != null &&
+          member.mergedIntoMemberId!.isNotEmpty) {
+        idToCanonicalMemberMap[member.id] = member.mergedIntoMemberId!;
+      }
+    }
+
+    // Keyed by "a\u0000b" where a < b; value > 0 means b owes a, value < 0 means a owes b.
+    final pairNet = <String, int>{};
+
+    void addPairObligation({
+      required String debtorId,
+      required String creditorId,
+      required int amountInPaise,
+    }) {
+      if (amountInPaise <= 0 || debtorId == creditorId) return;
+      if (creditorId.compareTo(debtorId) < 0) {
+        final key = '$creditorId\u0000$debtorId';
+        pairNet[key] = (pairNet[key] ?? 0) + amountInPaise;
+      } else {
+        final key = '$debtorId\u0000$creditorId';
+        pairNet[key] = (pairNet[key] ?? 0) - amountInPaise;
+      }
+    }
+
+    final activeExpenses = expenses.where((e) => !e.isDeleted);
+    for (final expense in activeExpenses) {
+      final effectivePaid = expense.isPartialPaymentEnabled
+          ? expense.paidAmountInPaise
+          : expense.amountInPaise;
+      if (effectivePaid <= 0) continue;
+
+      final expensePaidMap = <String, int>{};
+      if (expense.isPartialPaymentEnabled &&
+          expense.partialPayments.isNotEmpty) {
+        final ledgerSum = expense.partialPayments
+            .fold<int>(0, (sum, p) => sum + p.amountInPaise);
+        if (ledgerSum == effectivePaid) {
+          for (final installment in expense.partialPayments) {
+            if (installment.amountInPaise <= 0) continue;
+            final targetPayerId = resolveCanonicalMemberId(
+              members,
+              idToCanonicalMemberMap,
+              installment.paidByMemberId,
+            );
+            expensePaidMap[targetPayerId] =
+                (expensePaidMap[targetPayerId] ?? 0) +
+                    installment.amountInPaise;
+          }
+        } else {
+          _creditStandardOrMapPayer(
+            expense: expense,
+            effectivePaid: effectivePaid,
+            members: members,
+            idToCanonicalMemberMap: idToCanonicalMemberMap,
+            paidMap: expensePaidMap,
+          );
+        }
+      } else {
+        _creditStandardOrMapPayer(
+          expense: expense,
+          effectivePaid: effectivePaid,
+          members: members,
+          idToCanonicalMemberMap: idToCanonicalMemberMap,
+          paidMap: expensePaidMap,
+        );
+      }
+
+      final effectiveSplits = (expense.isPartialPaymentEnabled &&
+              effectivePaid < expense.amountInPaise)
+          ? MoneyEngine.prorateSplitsForPaidAmount(
+              totalAmountInPaise: expense.amountInPaise,
+              paidAmountInPaise: effectivePaid,
+              splits: expense.splits,
+              priorityMemberId: resolveCanonicalMemberId(
+                members,
+                idToCanonicalMemberMap,
+                expense.paidById,
+              ),
+            )
+          : expense.splits;
+
+      if (expensePaidMap.length == 1) {
+        final payerId = expensePaidMap.keys.first;
+        for (final split in effectiveSplits) {
+          if (split.amountInPaise <= 0) continue;
+          final targetMemberId = resolveCanonicalMemberId(
+            members,
+            idToCanonicalMemberMap,
+            split.memberId,
+          );
+          addPairObligation(
+            debtorId: targetMemberId,
+            creditorId: payerId,
+            amountInPaise: split.amountInPaise,
+          );
+        }
+      } else {
+        final expenseNet = Map<String, int>.from(expensePaidMap);
+        for (final split in effectiveSplits) {
+          if (split.amountInPaise <= 0) continue;
+          final targetMemberId = resolveCanonicalMemberId(
+            members,
+            idToCanonicalMemberMap,
+            split.memberId,
+          );
+          expenseNet[targetMemberId] =
+              (expenseNet[targetMemberId] ?? 0) - split.amountInPaise;
+        }
+        final expenseEdges = simplifyDebts(expenseNet);
+        for (final edge in expenseEdges) {
+          addPairObligation(
+            debtorId: edge.fromMemberId,
+            creditorId: edge.toMemberId,
+            amountInPaise: edge.amountInPaise,
+          );
+        }
+      }
+    }
+
+    // Apply confirmed/paid settlements directly between the two members
+    for (final s in settlements) {
+      String? fromId;
+      String? toId;
+      var amt = 0;
+      var isPaid = false;
+
+      if (s is Map<String, dynamic>) {
+        fromId = s['fromMemberId'] as String?;
+        toId = s['toMemberId'] as String?;
+        amt = (s['amountInPaise'] as num?)?.toInt() ?? 0;
+        final status = s['status'] as String?;
+        final isSettled = s['isSettled'] as bool? ?? false;
+        isPaid = isSettled ||
+            status == 'paid' ||
+            status == 'confirmed' ||
+            status == 'manual_settled' ||
+            status == 'completed';
+      } else if (s != null) {
+        try {
+          fromId = (s as dynamic).fromMemberId as String?;
+          toId = (s as dynamic).toMemberId as String?;
+          amt = (s as dynamic).amountInPaise as int? ?? 0;
+          final isSettled = (s as dynamic).isSettled as bool? ?? false;
+          final status = (s as dynamic).status?.toString();
+          isPaid = isSettled ||
+              status == 'paid' ||
+              status == 'confirmed' ||
+              status == 'PaymentStatus.paid' ||
+              status == 'PaymentStatus.confirmed' ||
+              status == 'manual_settled' ||
+              status == 'completed';
+        } catch (_) {}
+      }
+
+      if (isPaid && fromId != null && toId != null && amt > 0) {
+        final targetFromId =
+            resolveCanonicalMemberId(members, idToCanonicalMemberMap, fromId);
+        final targetToId =
+            resolveCanonicalMemberId(members, idToCanonicalMemberMap, toId);
+        // fromId paid toId => reduces fromId's debt to toId (same as crediting fromId)
+        addPairObligation(
+          debtorId: targetToId,
+          creditorId: targetFromId,
+          amountInPaise: amt,
+        );
+      }
+    }
+
+    final result = <SettlementTransaction>[];
+    pairNet.forEach((key, net) {
+      if (net == 0) return;
+      final parts = key.split('\u0000');
+      final memberA = parts[0];
+      final memberB = parts[1];
+      if (net > 0) {
+        result.add(SettlementTransaction(
+          fromMemberId: memberB,
+          toMemberId: memberA,
+          amountInPaise: net,
+        ));
+      } else {
+        result.add(SettlementTransaction(
+          fromMemberId: memberA,
+          toMemberId: memberB,
+          amountInPaise: -net,
+        ));
+      }
+    });
+
+    result.sort((a, b) {
+      final cmp = b.amountInPaise.compareTo(a.amountInPaise);
+      if (cmp != 0) return cmp;
+      final fromCmp = a.fromMemberId.compareTo(b.fromMemberId);
+      if (fromCmp != 0) return fromCmp;
+      return a.toMemberId.compareTo(b.toMemberId);
+    });
+
+    return result;
+  }
 }

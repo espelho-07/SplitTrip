@@ -175,12 +175,11 @@ void main() {
       await tester.pumpAndSettle();
 
       // Exactly 3 tabs exist in SplitTrip
-      expect(find.text('Trips'), findsOneWidget);
-      expect(find.text('Balances'), findsOneWidget);
-      expect(find.text('Profile'), findsOneWidget);
+      expect(find.text('Home'), findsWidgets);
+      expect(find.text('Trips'), findsWidgets);
+      expect(find.text('Profile'), findsWidgets);
 
       // Legacy and unrelated tabs are completely absent
-      expect(find.text('Home'), findsNothing);
       expect(find.text('Expenses'), findsNothing);
       expect(find.text('IPO'), findsNothing);
       expect(find.text('Budgets'), findsNothing);

@@ -46,7 +46,9 @@ enum PaymentStatus {
     for (final status in PaymentStatus.values) {
       if (status.name.toLowerCase() == normalized) return status;
     }
-    if (normalized == 'pendingverification') return PaymentStatus.awaitingConfirmation;
+    if (normalized == 'pendingverification' || normalized == 'pendingconfirmation') {
+      return PaymentStatus.awaitingConfirmation;
+    }
     if (normalized == 'settled' || normalized == 'completed') return PaymentStatus.confirmed;
     if (normalized == 'notreceived') return PaymentStatus.disputed;
     if (normalized == 'proofsubmitted') return PaymentStatus.proofSubmitted;

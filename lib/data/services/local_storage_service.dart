@@ -79,6 +79,8 @@ class LocalStorageService {
 
   static const String _processedOpsLedgerKey = 'kith_processed_ops_ledger';
 
+  static const String _leftTripIdsKey = 'kith_left_trip_ids';
+
   final SharedPreferences _prefs;
 
   LocalDatabaseService? databaseService;
@@ -335,6 +337,33 @@ class LocalStorageService {
     }
 
     return _prefs.setString(_tripsKey, jsonEncode(tripsJson));
+  }
+
+  String _scopedLeftTripIdsKey([String? userId]) {
+    final uid = (userId ?? getSavedUser()?['id']?.toString() ?? '').trim();
+    return uid.isEmpty ? _leftTripIdsKey : '${_leftTripIdsKey}_$uid';
+  }
+
+  /// Returns the set of trip IDs that the current user has explicitly left,
+  /// preventing offline/stale sync merges from re-adding them to the dashboard.
+  Set<String> getLeftTripIds({String? userId}) {
+    final list = _prefs.getStringList(_scopedLeftTripIdsKey(userId));
+    if (list == null || list.isEmpty) return <String>{};
+    return list.toSet();
+  }
+
+  Future<void> addLeftTripId(String tripId, {String? userId}) async {
+    final key = _scopedLeftTripIdsKey(userId);
+    final current = getLeftTripIds(userId: userId)..add(tripId);
+    await _prefs.setStringList(key, current.toList());
+  }
+
+  Future<void> removeLeftTripId(String tripId, {String? userId}) async {
+    final key = _scopedLeftTripIdsKey(userId);
+    final current = getLeftTripIds(userId: userId);
+    if (current.remove(tripId)) {
+      await _prefs.setStringList(key, current.toList());
+    }
   }
 
   // --- Expenses for Trip ---
@@ -1841,6 +1870,75 @@ class LocalStorageService {
 
       await saveNotifications(current);
     }
+  }
+
+  /// Auto-deletes notifications linked to trips completed >= 7 days ago.
+  Future<int> purgeExpiredCompletedTripNotifications({DateTime? now}) async {
+    final cutoff = (now ?? DateTime.now()).toUtc().subtract(const Duration(days: 7));
+    final expiredTripIds = <String>{};
+
+    for (final t in getSavedTrips()) {
+      final state = (t['lifecycleState'] ?? t['lifecycle_state'] ?? t['status'] ?? '')
+          .toString()
+          .toLowerCase();
+      final isCompleted =
+          state == 'completed' || state == 'completed_with_pending_changes';
+      if (!isCompleted) continue;
+
+      final rawCompletedAt = (t['completedAt'] ?? t['completed_at'])?.toString();
+      if (rawCompletedAt == null || rawCompletedAt.isEmpty) continue;
+
+      final completedAt = DateTime.tryParse(rawCompletedAt)?.toUtc();
+      if (completedAt != null && !completedAt.isAfter(cutoff)) {
+        final id = t['id']?.toString();
+        if (id != null && id.isNotEmpty) {
+          expiredTripIds.add(id);
+        }
+      }
+    }
+
+    if (expiredTripIds.isEmpty) return 0;
+
+    final current = getSavedNotifications();
+    final filtered = current.where((n) {
+      final tripId = n['tripId']?.toString() ??
+          (n['metadata'] is Map ? n['metadata']['tripId']?.toString() : null);
+      return tripId == null || !expiredTripIds.contains(tripId);
+    }).toList();
+
+    final removed = current.length - filtered.length;
+    if (removed > 0) {
+      await saveNotifications(filtered);
+    }
+    return removed;
+  }
+
+  /// Removes all notifications belonging to a permanently deleted trip.
+  Future<int> deleteNotificationsForTrip(String tripId) async {
+    if (tripId.isEmpty) return 0;
+    final current = getSavedNotifications();
+    final filtered = current.where((n) {
+      final nTripId = n['tripId']?.toString() ??
+          (n['metadata'] is Map ? n['metadata']['tripId']?.toString() : null);
+      return nTripId != tripId;
+    }).toList();
+
+    final removed = current.length - filtered.length;
+    if (removed > 0) {
+      await saveNotifications(filtered);
+    }
+    return removed;
+  }
+
+  /// Permanently removes a trip, its expenses, settlements, and notifications locally.
+  Future<void> deleteTripCascade(String tripId) async {
+    if (tripId.isEmpty) return;
+    final trips = getSavedTrips().where((t) => t['id']?.toString() != tripId).toList();
+    await saveTrips(trips);
+    await saveExpenses(tripId, const []);
+    await saveTripSettlements(tripId, const []);
+    await deleteNotificationsForTrip(tripId);
+    databaseService?.deleteTripCascade(tripId);
   }
 
   // --- 2-Sided Payment Verifications ---

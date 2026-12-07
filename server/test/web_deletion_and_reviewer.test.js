@@ -26,7 +26,7 @@ describe('Google Play Production Compliance: Web Deletion & Reviewer Access Suit
     assert.equal(db.find('personal_expenses', (e) => e.userId === userId).length, 0);
   });
 
-  test('2. Deletes account by email via Web Deletion Portal handler', () => {
+  test('2. Email deletion requires authentication and deletes when authenticated', () => {
     const googleUser = authService.loginWithGoogle({
       email: 'user_delete@example.com',
       displayName: 'Web Delete User',
@@ -40,8 +40,14 @@ describe('Google Play Production Compliance: Web Deletion & Reviewer Access Suit
       amountPaise: 500000,
     });
 
-    const res = authService.deleteAccountByEmailOrKey('user_delete@example.com');
-    assert.equal(res.success, true);
+    // Unauthenticated email-only request must NOT delete the account
+    const unauthRes = authService.deleteAccountByEmailOrKey('user_delete@example.com');
+    assert.equal(unauthRes.requiresVerification, true);
+    assert.ok(db.get('users', userId));
+
+    // Authenticated email deletion succeeds
+    const res = authService.deleteAccountByEmailOrKey('user_delete@example.com', null, { authUserId: userId });
+    assert.equal(res.status, 'deleted');
     assert.equal(db.get('users', userId), null);
     assert.equal(db.find('personal_expenses', (e) => e.userId === userId).length, 0);
   });

@@ -147,7 +147,7 @@ void main() {
       final executionOrder = <String>[];
 
       final mockClient = MockClient((request) async {
-        if (request.url.path.contains('/expenses')) {
+        if (request.method != 'GET' && request.url.path.contains('/expenses')) {
           executionOrder.add('CREATE_EXPENSE');
           return http.Response(
             jsonEncode({
@@ -163,7 +163,7 @@ void main() {
             201,
             headers: {'content-type': 'application/json'},
           );
-        } else if (request.url.path.contains('/lifecycle')) {
+        } else if (request.method != 'GET' && request.url.path.contains('/lifecycle')) {
           executionOrder.add('UPDATE_LIFECYCLE');
           return http.Response(
             jsonEncode({
@@ -262,7 +262,9 @@ void main() {
       // 3. Connect internet and flush
       final serverCalls = <String>[];
       final onlineMock = MockClient((request) async {
-        serverCalls.add(request.url.path);
+        if (request.method != 'GET') {
+          serverCalls.add(request.url.path);
+        }
         return http.Response('{"data": {"success": true}}', 200, headers: {'content-type': 'application/json'});
       });
 
@@ -353,11 +355,11 @@ void main() {
     test('6. Multi-Expense Batching: Multiple offline expenses maintain ordered execution before completion', () async {
       final processedOperations = <String>[];
       final mockClient = MockClient((request) async {
-        if (request.url.path.contains('/expenses')) {
+        if (request.method != 'GET' && request.url.path.contains('/expenses')) {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           processedOperations.add('EXPENSE:${body['title']}');
           return http.Response('{"data": {"expense": {"id": "${body['id']}"}}}', 201, headers: {'content-type': 'application/json'});
-        } else if (request.url.path.contains('/lifecycle')) {
+        } else if (request.method != 'GET' && request.url.path.contains('/lifecycle')) {
           processedOperations.add('LIFECYCLE:completed');
           return http.Response('{"data": {"trip": {"id": "${testTrip.id}", "lifecycleState": "completed"}}}', 200, headers: {'content-type': 'application/json'});
         }

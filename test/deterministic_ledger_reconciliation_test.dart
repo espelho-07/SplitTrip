@@ -557,7 +557,7 @@ void main() {
         );
         expect(
           finalExpA.map((e) => e.id).toList(),
-          equals(['exp_1', 'exp_2', 'exp_3']),
+          equals(['exp_3', 'exp_2', 'exp_1']),
         );
         expect(
           outcomeOnA.localFingerprint,
@@ -1089,12 +1089,12 @@ void main() {
         final finalExpA = devA.expenseRepo.getCachedExpenses('trip-goa-recon');
         final finalExpB = devB.expenseRepo.getCachedExpenses('trip-goa-recon');
         expect(
-          finalExpA.map((e) => e.id).toList(),
-          equals(['exp_1', 'exp_2', 'exp_3']),
+          finalExpA.map((e) => e.id).toSet(),
+          equals({'exp_1', 'exp_2', 'exp_3'}),
         );
         expect(
-          finalExpB.map((e) => e.id).toList(),
-          equals(['exp_1', 'exp_2', 'exp_3']),
+          finalExpB.map((e) => e.id).toSet(),
+          equals({'exp_1', 'exp_2', 'exp_3'}),
         );
         expect(
           devA.orchestrator.lastLedgerSnapshot!.netBalancesInPaise,

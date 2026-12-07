@@ -1992,12 +1992,17 @@ class _AddExpenseViewState extends State<AddExpenseView> {
           ),
           AnimatedSize(
             duration: KithMotionDurations.panelExpand,
-            curve: Curves.easeOutCubic,
+            curve: Curves.easeOutQuart,
             alignment: Alignment.topCenter,
-            child: addVm.isPartialPaymentEnabled
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+            child: AnimatedSwitcher(
+              duration: KithMotionDurations.panelExpand,
+              switchInCurve: Curves.easeOutQuart,
+              switchOutCurve: Curves.easeOutQuart,
+              child: addVm.isPartialPaymentEnabled
+                  ? Column(
+                      key: const ValueKey('partial_payment_fields'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                       const SizedBox(height: 12),
                       TextFormField(
                         key: const Key('partial_payment_amount_field'),
@@ -2030,7 +2035,8 @@ class _AddExpenseViewState extends State<AddExpenseView> {
                       ),
                     ],
                   )
-                : const SizedBox.shrink(),
+                : const SizedBox.shrink(key: ValueKey('partial_payment_collapsed')),
+            ),
           ),
         ],
       ),
@@ -2345,43 +2351,51 @@ class _AddExpenseViewState extends State<AddExpenseView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.call_split_rounded,
-                    size: 15,
-                    color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'SPLIT METHOD',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
-                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+              Expanded(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.call_split_rounded,
+                      size: 15,
+                      color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  // Question mark icon button
-                  InkWell(
-                    onTap: () => _showSplitMethodsExplainer(context, isDark, addVm),
-                    borderRadius: BorderRadius.circular(12),
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.12),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.question_mark_rounded,
-                        size: 13,
-                        color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'SPLIT METHOD',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.8,
+                          color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 6),
+                    // Question mark icon button
+                    InkWell(
+                      onTap: () => _showSplitMethodsExplainer(context, isDark, addVm),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: (isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary).withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.question_mark_rounded,
+                          size: 13,
+                          color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               // Split Method Dropdown
               Container(
                 height: 30,

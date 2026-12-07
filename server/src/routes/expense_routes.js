@@ -50,6 +50,7 @@ router.post('/', (req, res, next) => {
       remainingAmountInPaise,
       paymentStatus,
       partialPayments,
+      remainingCustodianMemberId,
     } = req.body;
     const effectiveClientMutationId = clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
 
@@ -73,6 +74,7 @@ router.post('/', (req, res, next) => {
         remainingAmountInPaise,
         paymentStatus,
         partialPayments,
+        remainingCustodianMemberId,
       },
       realtimeHub
     );
@@ -106,6 +108,7 @@ router.put('/:expenseId', (req, res, next) => {
       remainingAmountInPaise,
       paymentStatus,
       partialPayments,
+      remainingCustodianMemberId,
     } = req.body;
     const effectiveClientMutationId = clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
     const effectiveAmountInPaise = amountInPaise !== undefined
@@ -134,6 +137,7 @@ router.put('/:expenseId', (req, res, next) => {
         remainingAmountInPaise,
         paymentStatus,
         partialPayments,
+        remainingCustodianMemberId,
       },
       realtimeHub
     );
@@ -171,6 +175,39 @@ router.post('/:expenseId/partial-payments', (req, res, next) => {
     next(e);
   }
 });
+
+function handleTransferCustody(req, res, next) {
+  try {
+    const {
+      newCustodianMemberId,
+      targetMemberId,
+      clientMutationId,
+      client_mutation_id,
+    } = req.body || {};
+    const effectiveClientMutationId =
+      clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
+    const result = expenseService.transferRemainingCustody(
+      req.user,
+      req.params.tripId,
+      req.params.expenseId,
+      {
+        newCustodianMemberId: targetMemberId || newCustodianMemberId,
+        targetMemberId,
+        clientMutationId: effectiveClientMutationId,
+      },
+      realtimeHub
+    );
+    res.status(200).json({ data: result });
+  } catch (e) {
+    next(e);
+  }
+}
+
+// POST /api/trips/:tripId/expenses/:expenseId/transfer-custody
+router.post('/:expenseId/transfer-custody', handleTransferCustody);
+
+// PATCH /api/trips/:tripId/expenses/:expenseId/custody
+router.patch('/:expenseId/custody', handleTransferCustody);
 
 // DELETE /api/trips/:tripId/expenses/:expenseId
 router.delete('/:expenseId', (req, res, next) => {

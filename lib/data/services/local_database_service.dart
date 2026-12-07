@@ -142,11 +142,19 @@ class LocalDatabaseService {
         started_at TEXT NOT NULL,
         completed_at TEXT,
         completed_by TEXT,
+        is_deleted_by_creator INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         raw_json TEXT NOT NULL
       );
     ''');
+    _addColumnIfMissing('trips', 'completed_at', 'TEXT');
+    _addColumnIfMissing('trips', 'completed_by', 'TEXT');
+    _addColumnIfMissing(
+      'trips',
+      'is_deleted_by_creator',
+      'INTEGER NOT NULL DEFAULT 0',
+    );
 
     _db.execute('''
       CREATE TABLE IF NOT EXISTS trip_members (
@@ -169,6 +177,11 @@ class LocalDatabaseService {
         FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
       );
     ''');
+    _addColumnIfMissing('trip_members', 'is_claimed', 'INTEGER NOT NULL DEFAULT 1');
+    _addColumnIfMissing('trip_members', 'is_virtual', 'INTEGER NOT NULL DEFAULT 0');
+    _addColumnIfMissing('trip_members', 'status', 'TEXT');
+    _addColumnIfMissing('trip_members', 'claim_token', 'TEXT');
+    _addColumnIfMissing('trip_members', 'merged_into_member_id', 'TEXT');
     _addColumnIfMissing(
       'trip_members',
       'needs_cloud_upload',
@@ -226,6 +239,8 @@ class LocalDatabaseService {
       'payment_status',
       "TEXT NOT NULL DEFAULT 'paid_full'",
     );
+    _addColumnIfMissing('expenses', 'remaining_custodian_member_id', 'TEXT');
+    _addColumnIfMissing('expenses', 'revision', 'INTEGER NOT NULL DEFAULT 1');
     try {
       _db.execute('''
         UPDATE expenses
@@ -281,6 +296,7 @@ class LocalDatabaseService {
       'INTEGER NOT NULL DEFAULT 0',
     );
     _addColumnIfMissing('settlements', 'client_mutation_id', 'TEXT');
+    repairCorruptedPlaceholderMemberNames();
 
     _db.execute('''
       CREATE TABLE IF NOT EXISTS personal_expenses (
@@ -324,6 +340,13 @@ class LocalDatabaseService {
         raw_json TEXT NOT NULL
       );
     ''');
+    _addColumnIfMissing('mutation_outbox', 'mutation_type', "TEXT NOT NULL DEFAULT ''");
+    _addColumnIfMissing('mutation_outbox', 'trip_id', 'TEXT');
+    _addColumnIfMissing('mutation_outbox', 'user_id', 'TEXT');
+    _addColumnIfMissing('mutation_outbox', 'entity_id', 'TEXT');
+    _addColumnIfMissing('mutation_outbox', 'idempotency_key', 'TEXT');
+    _addColumnIfMissing('mutation_outbox', 'client_mutation_id', 'TEXT');
+    _addColumnIfMissing('mutation_outbox', 'error', 'TEXT');
 
     // Self-healing migrations for existing database files
     _addColumnIfMissing('mutation_outbox', 'user_id', 'TEXT');
@@ -665,6 +688,8 @@ class LocalDatabaseService {
       paidPaise,
       remainingPaise,
       paymentStatus,
+      effectiveExp['remainingCustodianMemberId']?.toString() ??
+          effectiveExp['remaining_custodian_member_id']?.toString(),
       needsUpload,
       resolvedClientMutId,
       compositeKey,
@@ -1018,9 +1043,10 @@ class LocalDatabaseService {
           id, trip_id, title, amount, currency, category, paid_by_member_id,
           split_type, split_mode, receipt_url,
           is_partial_payment_enabled, paid_amount_in_paise, remaining_amount_in_paise, payment_status,
+          remaining_custodian_member_id,
           needs_cloud_upload, client_mutation_id, expense_composite_key,
           created_at, updated_at, revision, raw_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
       ''');
       try {
         for (final entry in expensesByTrip.entries) {
@@ -1312,14 +1338,33 @@ class LocalDatabaseService {
     return executeTransaction<bool>((db) {
       final nowIso = DateTime.now().toIso8601String();
 
-      // 1. Updated Trips
+      // 1. Updated Trips (ON CONFLICT DO UPDATE avoids firing ON DELETE CASCADE on trip_members)
       if (updatedTrips != null) {
         final tripStmt = db.prepare('''
-          INSERT OR REPLACE INTO trips (
+          INSERT INTO trips (
             id, name, description, emoji, cover_gradient_index, currency_code, creator_id,
             lifecycle_state, invite_code, p2p_trip_secret, trip_mode, revision, completion_mode,
             started_at, completed_at, completed_by, created_at, updated_at, raw_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            description = excluded.description,
+            emoji = excluded.emoji,
+            cover_gradient_index = excluded.cover_gradient_index,
+            currency_code = excluded.currency_code,
+            creator_id = excluded.creator_id,
+            lifecycle_state = excluded.lifecycle_state,
+            invite_code = excluded.invite_code,
+            p2p_trip_secret = excluded.p2p_trip_secret,
+            trip_mode = excluded.trip_mode,
+            revision = excluded.revision,
+            completion_mode = excluded.completion_mode,
+            started_at = excluded.started_at,
+            completed_at = excluded.completed_at,
+            completed_by = excluded.completed_by,
+            created_at = excluded.created_at,
+            updated_at = excluded.updated_at,
+            raw_json = excluded.raw_json;
         ''');
         final memberStmt = db.prepare('''
           INSERT OR REPLACE INTO trip_members (
@@ -1390,9 +1435,10 @@ class LocalDatabaseService {
             id, trip_id, title, amount, currency, category, paid_by_member_id,
             split_type, split_mode, receipt_url,
             is_partial_payment_enabled, paid_amount_in_paise, remaining_amount_in_paise, payment_status,
+            remaining_custodian_member_id,
             needs_cloud_upload, client_mutation_id, expense_composite_key,
             created_at, updated_at, revision, raw_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         ''');
         try {
           for (final entry in updatedExpensesByTrip.entries) {
@@ -2505,5 +2551,90 @@ class LocalDatabaseService {
       db.execute('DELETE FROM expense_tombstones;');
       db.execute('DELETE FROM processed_operations;');
     });
+  }
+
+  /// Permanently deletes a single trip and all associated child records in a transaction.
+  void deleteTripCascade(String tripId) {
+    if (tripId.isEmpty) return;
+    executeTransaction<void>((db) {
+      for (final table in const [
+        'expense_partial_payments',
+        'expenses',
+        'settlements',
+        'trip_members',
+        'expense_tombstones',
+        'mutation_outbox',
+      ]) {
+        final stmt = db.prepare('DELETE FROM $table WHERE trip_id = ?;');
+        try {
+          stmt.execute([tripId]);
+        } finally {
+          stmt.close();
+        }
+      }
+      final tripStmt = db.prepare('DELETE FROM trips WHERE id = ?;');
+      try {
+        tripStmt.execute([tripId]);
+      } finally {
+        tripStmt.close();
+      }
+    });
+  }
+
+  /// Idempotent startup repair: recovers real display names for any trip_members
+  /// rows corrupted to synthetic `"Member <hex>"` placeholders.
+  void repairCorruptedPlaceholderMemberNames() {
+    final corruptedRegex = RegExp(
+      r'^Member\s+[0-9a-fA-F]{4,8}(\s*\(fast\))?$',
+      caseSensitive: false,
+    );
+    final placeholderRegex = RegExp(
+      r'^Member(\s+[a-zA-Z0-9_-]{4,})?(\s*\(fast\))?$',
+      caseSensitive: false,
+    );
+    bool isValidReal(String? name) {
+      final t = name?.trim() ?? '';
+      return t.isNotEmpty && !placeholderRegex.hasMatch(t);
+    }
+
+    try {
+      final rows = _db.select(
+        'SELECT id, trip_id, user_id, display_name, raw_json FROM trip_members;',
+      );
+      for (final row in rows) {
+        final memberId = row['id']?.toString() ?? '';
+        final tripId = row['trip_id']?.toString() ?? '';
+        final currentName = row['display_name']?.toString() ?? '';
+        if (!corruptedRegex.hasMatch(currentName.trim())) continue;
+
+        String? resolved;
+        final sRows = _db.select(
+          'SELECT from_member_id, to_member_id, raw_json FROM settlements WHERE trip_id = ?;',
+          [tripId],
+        );
+          for (final sRow in sRows) {
+            final raw = jsonDecode(sRow['raw_json'].toString()) as Map<String, dynamic>;
+            if (sRow['from_member_id']?.toString() == memberId &&
+                isValidReal(raw['payerName']?.toString())) {
+              resolved = raw['payerName'].toString().trim();
+              break;
+            }
+            if (sRow['to_member_id']?.toString() == memberId &&
+                isValidReal(raw['recipientName']?.toString())) {
+              resolved = raw['recipientName'].toString().trim();
+              break;
+            }
+          }
+        if (resolved != null) {
+          final rawJson =
+              jsonDecode(row['raw_json'].toString()) as Map<String, dynamic>;
+          rawJson['displayName'] = resolved;
+          _db.execute(
+            'UPDATE trip_members SET display_name = ?, raw_json = ? WHERE id = ?;',
+            [resolved, jsonEncode(rawJson), memberId],
+          );
+        }
+      }
+    } catch (_) {}
   }
 }

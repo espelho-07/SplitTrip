@@ -3,9 +3,11 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 import '../../../core/design_system/relic_primitives.dart';
 import '../../../core/services/connectivity_service.dart';
 import '../../../domain/engine/qr_code_parser.dart';
+import '../../viewmodels/auth_viewmodel.dart';
 import 'qr_scanner_view.dart';
 
 /// Dedicated, airy 6-character invite code entry screen replacing the cramped
@@ -114,6 +116,13 @@ class _JoinTripCodeViewState extends State<JoinTripCodeView>
         await widget.onSubmitCode!(cleanCode);
         return;
       }
+      if (!mounted) return;
+      try {
+        final authVm = context.read<AuthViewModel?>();
+        if (authVm != null && authVm.currentUser == null) {
+          await authVm.ensureValidSession();
+        }
+      } catch (_) {}
       if (!mounted) return;
       context.pushReplacement('/trip-preview?code=$cleanCode');
     } finally {

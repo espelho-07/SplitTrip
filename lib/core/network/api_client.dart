@@ -11,6 +11,8 @@ class ApiClient {
   void Function(bool isOnline)? onConnectivityChanged;
   void Function(String reason)? onAccountDeleted;
   void Function()? onSessionRevoked;
+  Future<String?> Function()? onRefreshSession;
+  Future<String?>? _refreshInFlight;
 
   ApiClient({http.Client? httpClient}) : _httpClient = httpClient ?? http.Client();
 
@@ -81,12 +83,69 @@ class ApiClient {
     }
   }
 
+  Future<String?> _coalescedRefreshSession() {
+    final existing = _refreshInFlight;
+    if (existing != null) return existing;
+
+    final refresher = onRefreshSession;
+    if (refresher == null) return Future.value(null);
+
+    final future = () async {
+      try {
+        final token = await refresher();
+        if (token != null && token.isNotEmpty) {
+          setAuthToken(token);
+          return token;
+        }
+        return null;
+      } catch (_) {
+        return null;
+      } finally {
+        _refreshInFlight = null;
+      }
+    }();
+    _refreshInFlight = future;
+    return future;
+  }
+
+  bool _isAccountDeletedResponse(http.Response response) {
+    if (response.body.isEmpty) return false;
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic> && decoded['error'] is Map<String, dynamic>) {
+        final err = decoded['error'] as Map<String, dynamic>;
+        final code = err['code']?.toString() ?? '';
+        final msg = err['message']?.toString().toLowerCase() ?? '';
+        return code == 'ACCOUNT_DELETED' || msg.contains('permanently deleted');
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  Future<http.Response> _sendWithAuthRetry(
+    Future<http.Response> Function() send, {
+    required String path,
+  }) async {
+    var response = await send().timeout(_defaultTimeout);
+    if (response.statusCode == 401 &&
+        !path.contains('/auth/') &&
+        onRefreshSession != null &&
+        !_isAccountDeletedResponse(response)) {
+      final freshToken = await _coalescedRefreshSession();
+      if (freshToken != null && freshToken.isNotEmpty) {
+        response = await send().timeout(_defaultTimeout);
+      }
+    }
+    return response;
+  }
+
   Future<dynamic> get(String path, {Map<String, dynamic>? queryParams}) async {
     try {
       final uri = _buildUri(path, queryParams);
-      final response = await _httpClient
-          .get(uri, headers: _buildHeaders())
-          .timeout(_defaultTimeout);
+      final response = await _sendWithAuthRetry(
+        () => _httpClient.get(uri, headers: _buildHeaders()),
+        path: path,
+      );
       return _processResponse(response);
     } on SocketException catch (_) {
       onConnectivityChanged?.call(false);
@@ -110,13 +169,14 @@ class ApiClient {
   }) async {
     try {
       final uri = _buildUri(path);
-      final response = await _httpClient
-          .post(
-            uri,
-            headers: _buildHeaders(extraHeaders: headers),
-            body: body != null ? jsonEncode(body) : null,
-          )
-          .timeout(_defaultTimeout);
+      final response = await _sendWithAuthRetry(
+        () => _httpClient.post(
+          uri,
+          headers: _buildHeaders(extraHeaders: headers),
+          body: body != null ? jsonEncode(body) : null,
+        ),
+        path: path,
+      );
       return _processResponse(response);
     } on SocketException catch (_) {
       onConnectivityChanged?.call(false);
@@ -133,13 +193,14 @@ class ApiClient {
   Future<dynamic> put(String path, {dynamic body}) async {
     try {
       final uri = _buildUri(path);
-      final response = await _httpClient
-          .put(
-            uri,
-            headers: _buildHeaders(),
-            body: body != null ? jsonEncode(body) : null,
-          )
-          .timeout(_defaultTimeout);
+      final response = await _sendWithAuthRetry(
+        () => _httpClient.put(
+          uri,
+          headers: _buildHeaders(),
+          body: body != null ? jsonEncode(body) : null,
+        ),
+        path: path,
+      );
       return _processResponse(response);
     } on SocketException catch (_) {
       onConnectivityChanged?.call(false);
@@ -156,13 +217,14 @@ class ApiClient {
   Future<dynamic> patch(String path, {dynamic body}) async {
     try {
       final uri = _buildUri(path);
-      final response = await _httpClient
-          .patch(
-            uri,
-            headers: _buildHeaders(),
-            body: body != null ? jsonEncode(body) : null,
-          )
-          .timeout(_defaultTimeout);
+      final response = await _sendWithAuthRetry(
+        () => _httpClient.patch(
+          uri,
+          headers: _buildHeaders(),
+          body: body != null ? jsonEncode(body) : null,
+        ),
+        path: path,
+      );
       return _processResponse(response);
     } on SocketException catch (_) {
       onConnectivityChanged?.call(false);
@@ -185,13 +247,14 @@ class ApiClient {
   }) async {
     try {
       final uri = _buildUri(path);
-      final response = await _httpClient
-          .delete(
-            uri,
-            headers: _buildHeaders(extraHeaders: headers),
-            body: body != null ? jsonEncode(body) : null,
-          )
-          .timeout(_defaultTimeout);
+      final response = await _sendWithAuthRetry(
+        () => _httpClient.delete(
+          uri,
+          headers: _buildHeaders(extraHeaders: headers),
+          body: body != null ? jsonEncode(body) : null,
+        ),
+        path: path,
+      );
       return _processResponse(response);
     } on SocketException catch (_) {
       onConnectivityChanged?.call(false);
@@ -261,6 +324,21 @@ class ApiClient {
       case 409:
         throw ConflictException(message: message, details: details);
       default:
+        if (response.statusCode == 429) {
+          final retryAfterHeader = response.headers['retry-after'];
+          final retryAfterSec = int.tryParse(retryAfterHeader ?? '') ??
+              (decoded is Map<String, dynamic> && decoded['error'] is Map<String, dynamic>
+                  ? int.tryParse(decoded['error']['retryAfterSeconds']?.toString() ?? '')
+                  : null);
+          throw ApiException(
+            message: message,
+            statusCode: 429,
+            code: code,
+            details: retryAfterSec != null
+                ? {'retryAfterSeconds': retryAfterSec}
+                : details,
+          );
+        }
         throw ApiException(
           message: message,
           code: code,

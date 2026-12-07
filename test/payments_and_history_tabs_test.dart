@@ -164,46 +164,26 @@ void main() {
         ),
       );
 
-      // 1. Both payable and incoming verification cards appear in Payments
-      expect(find.text('You owe Priya'), findsOneWidget);
+      // 1. Incoming verification card appears in Payments (payables stay in Settle Up)
+      expect(find.text('You owe Priya'), findsNothing);
       expect(find.text('Rohan paid you'), findsOneWidget);
       expect(find.byKey(const ValueKey('view_proof_btn_stl_in_1')), findsOneWidget);
 
-      // 2. Tapping Not Received updates inline with ZERO modal AlertDialog
-      await tester.tap(find.byKey(const ValueKey('not_received_btn_stl_in_1')));
-      await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
-      expect(
-        find.text('Marked Not Received • Waiting for proof re-check'),
-        findsOneWidget,
-      );
-
-      // 3. Tapping Received ✓ moves item out of Payments and into History (with View Proof)
+      // 2. Tapping Received ✓ moves item out of Payments and into History (with View Proof)
       await tester.tap(find.byKey(const ValueKey('received_btn_stl_in_1')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('incoming_card_stl_in_1')), findsNothing);
       expect(find.byKey(const ValueKey('history_settlement_stl_in_1')), findsOneWidget);
       expect(find.byKey(const ValueKey('history_view_proof_stl_in_1')), findsOneWidget);
 
-      // 4. Tapping View Proof in History opens proof viewer dialog
+      // 3. Tapping View Proof in History opens proof viewer dialog
       await tester.tap(find.byKey(const ValueKey('history_view_proof_stl_in_1')));
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsOneWidget);
       await tester.tap(find.byIcon(Icons.close_rounded));
       await tester.pumpAndSettle();
 
-      // 5. Mark Paid with attached screenshot proof moves payable into Outgoing Pending with View Proof
-      await tester.tap(find.byKey(const ValueKey('mark_paid_btn_m2')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('mark_paid_attach_proof_btn')));
-      await tester.pumpAndSettle();
-      expect(find.text('Screenshot Proof Attached'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('mark_paid_confirm_btn')));
-      await tester.pumpAndSettle();
-
       expect(find.byKey(const ValueKey('payable_card_m1_m2')), findsNothing);
-      expect(find.byKey(const ValueKey('outgoing_pending_card_stl_out_1')), findsOneWidget);
-      expect(find.byKey(const ValueKey('outgoing_view_proof_stl_out_1')), findsOneWidget);
     },
   );
 
@@ -227,6 +207,6 @@ void main() {
     );
 
     expect(find.byKey(const ValueKey('payments_inbox_zero_card')), findsOneWidget);
-    expect(find.text('All payments settled • Inbox zero'), findsOneWidget);
+    expect(find.text('All caught up — no pending payment proofs to verify'), findsOneWidget);
   });
 }

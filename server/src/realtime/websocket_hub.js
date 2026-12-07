@@ -132,10 +132,14 @@ class RealtimeHub {
 
     // Handle heartbeat action
     if (action === 'heartbeat') {
+      if (!ws.user) {
+        ws.send(JSON.stringify({ type: 'error', message: 'Authentication required for heartbeat' }));
+        return;
+      }
       const now = new Date().toISOString();
-      const currentUid = ws.user ? ws.user.id : userId;
+      const currentUid = ws.user.id;
       if (currentUid && tripId) {
-        const member = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === currentUid);
+        const member = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === currentUid && !m.isMerged);
         if (member) {
           db.update('trip_members', member.id, {
             lastHeartbeatAt: now,
@@ -149,25 +153,29 @@ class RealtimeHub {
 
     // Handle room subscription
     if (action === 'subscribe') {
-      const checkId = userId || ws.user?.id;
-      if (checkId) {
-        const isDeleted = db.findOne('deleted_accounts', (d) => d.userId === checkId || d.account_id === checkId);
-        if (isDeleted) {
-          ws.send(JSON.stringify({ type: 'account_deleted', reason: 'ACCOUNT_DELETED', userId: checkId }));
-          this._cleanupClient(ws);
-          ws.close(4003, 'Account deleted');
-          return;
-        }
+      if (!ws.user) {
+        ws.send(JSON.stringify({ type: 'error', message: 'Authentication required for subscribe' }));
+        return;
+      }
+      const checkId = ws.user.id;
+      const isDeleted = db.findOne('deleted_accounts', (d) => d.userId === checkId || d.account_id === checkId);
+      if (isDeleted) {
+        ws.send(JSON.stringify({ type: 'account_deleted', reason: 'ACCOUNT_DELETED', userId: checkId }));
+        this._cleanupClient(ws);
+        ws.close(4003, 'Account deleted');
+        return;
       }
 
       // User room subscription
       if (userId || message.scope === 'user') {
-        const targetUserId = userId || (ws.user ? ws.user.id : null);
-        if (targetUserId) {
-          this._subscribeUserRoom(ws, targetUserId);
-          ws.send(JSON.stringify({ type: 'subscribed', scope: 'user', userId: targetUserId }));
+        const targetUserId = userId || ws.user.id;
+        if (targetUserId !== ws.user.id) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Forbidden: cannot subscribe to another user room' }));
           return;
         }
+        this._subscribeUserRoom(ws, targetUserId);
+        ws.send(JSON.stringify({ type: 'subscribed', scope: 'user', userId: targetUserId }));
+        return;
       }
 
       if (!tripId) {
@@ -175,13 +183,11 @@ class RealtimeHub {
         return;
       }
 
-      // Check authorization if user is authenticated
-      if (ws.user) {
-        const membership = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === ws.user.id);
-        if (!membership) {
-          ws.send(JSON.stringify({ type: 'error', message: `Not a member of trip ${tripId}` }));
-          return;
-        }
+      // Enforce trip membership
+      const membership = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === ws.user.id && !m.isMerged);
+      if (!membership) {
+        ws.send(JSON.stringify({ type: 'error', message: `Not a member of trip ${tripId}` }));
+        return;
       }
 
       if (!this.tripRooms.has(tripId)) {
@@ -200,10 +206,25 @@ class RealtimeHub {
 
     // Handle catchup request on reconnect
     if (action === 'catchup') {
-      const roomKey = tripId ? `trip:${tripId}` : (userId ? `user:${userId}` : (ws.user ? `user:${ws.user.id}` : null));
-      if (!roomKey) {
-        ws.send(JSON.stringify({ type: 'error', message: 'room identifier required for catchup' }));
+      if (!ws.user) {
+        ws.send(JSON.stringify({ type: 'error', message: 'Authentication required for catchup' }));
         return;
+      }
+      let roomKey = null;
+      if (tripId) {
+        const membership = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === ws.user.id && !m.isMerged);
+        if (!membership) {
+          ws.send(JSON.stringify({ type: 'error', message: `Not a member of trip ${tripId}` }));
+          return;
+        }
+        roomKey = `trip:${tripId}`;
+      } else {
+        const targetUserId = userId || ws.user.id;
+        if (targetUserId !== ws.user.id) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Forbidden: cannot catchup another user room' }));
+          return;
+        }
+        roomKey = `user:${targetUserId}`;
       }
 
       const events = this.eventBuffer.get(roomKey) || [];

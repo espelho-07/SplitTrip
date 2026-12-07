@@ -27,6 +27,7 @@ Thank you visit again!
       final data = parser.parse(
         rawText: receiptText,
         imagePath: 'test_receipt.jpg',
+        applyDefaultTax: true,
       );
 
       expect(data.summary.totalInPaise, equals(35000));
@@ -51,6 +52,7 @@ Cash
       final data = parser.parse(
         rawText: receiptText,
         imagePath: 'test_receipt.jpg',
+        applyDefaultTax: true,
       );
 
       // Printed total is preserved exactly as printed (580.00)
@@ -80,6 +82,7 @@ Total Amount: 399.00
       final data = parser.parse(
         rawText: receiptText,
         imagePath: 'test_receipt.jpg',
+        applyDefaultTax: true,
       );
 
       expect(data.summary.subtotalInPaise, equals(38000));
@@ -112,6 +115,7 @@ Grand Total: 1050.00
       final data = parser.parse(
         rawText: receiptText,
         imagePath: 'test_receipt.jpg',
+        applyDefaultTax: true,
       );
 
       expect(data.summary.totalInPaise, equals(105000));
@@ -141,6 +145,7 @@ Total: 500.00
       final data = parser.parse(
         rawText: receiptText,
         imagePath: 'test_receipt.jpg',
+        applyDefaultTax: true,
       );
 
       expect(data.items.length, equals(2));

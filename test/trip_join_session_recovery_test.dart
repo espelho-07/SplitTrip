@@ -107,7 +107,7 @@ void main() {
 
         final mockClient = MockClient((request) async {
           final path = request.url.path;
-          if (path.endsWith('/auth/recover')) {
+          if (path.endsWith('/auth/refresh') || path.endsWith('/auth/recover')) {
             recoverCalls++;
             return http.Response(
               jsonEncode({
@@ -182,7 +182,8 @@ void main() {
       (tester) async {
         SharedPreferences.setMockInitialValues({});
         final db = LocalDatabaseService.inMemory();
-        final storage = await LocalStorageService.init(dbService: db);
+        final storage = await tester.runAsync(() => LocalStorageService.init(dbService: db)) ??
+            await LocalStorageService.init(dbService: db);
 
         final neelUser = GuestUser(
           id: 'usr_neel_widget',
@@ -192,7 +193,7 @@ void main() {
           anonymousToken: 'expired_tok_widget',
           createdAt: DateTime.now(),
         );
-        await storage.saveUser(neelUser.toJson());
+        await tester.runAsync(() => storage.saveUser(neelUser.toJson()));
 
         bool allowRecover = false;
         int joinCalls = 0;
@@ -202,7 +203,7 @@ void main() {
           if (path.endsWith('/trips/preview')) {
             return http.Response(jsonEncode(buildPreviewResponseJson()), 200);
           }
-          if (path.endsWith('/auth/recover')) {
+          if (path.endsWith('/auth/refresh') || path.endsWith('/auth/recover')) {
             if (!allowRecover) {
               return http.Response(
                 jsonEncode({'error': {'message': 'Invalid session'}}),
@@ -265,7 +266,7 @@ void main() {
         );
 
         final authVm = AuthViewModel(userRepo: userRepo);
-        await authVm.initSession();
+        await tester.runAsync(() => authVm.initSession());
         final homeVm = HomeViewModel(tripRepo: tripRepo, expenseRepo: expenseRepo);
         final joinVm = JoinTripViewModel(tripRepo: tripRepo);
 
@@ -307,14 +308,17 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
-
-        // Tap "Join as Neel" -> silent refresh fails -> opens Quick Recover modal
-        final joinAsNeel = find.text('Join as Neel');
+        for (int i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        }
+        final joinAsNeel = find.textContaining('Join as Neel');
         await tester.ensureVisible(joinAsNeel);
         await tester.tap(joinAsNeel);
-        await tester.pumpAndSettle();
-
+        for (int i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        }
         expect(find.text('Quick Sign-In / Recover Kith ID'), findsOneWidget);
 
         // User enters their recovery key -> recovers session -> auto-completes Join as Neel!
@@ -332,8 +336,9 @@ void main() {
           await tester.pump(const Duration(milliseconds: 50));
           await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
         }
-        await tester.pumpAndSettle();
-
+        for (int i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
         expect(
           find.text('Quick Sign-In / Recover Kith ID'),
           findsNothing,
@@ -380,7 +385,7 @@ void main() {
 
         final mockClient = MockClient((request) async {
           final path = request.url.path;
-          if (path.endsWith('/auth/recover')) {
+          if (path.endsWith('/auth/refresh') || path.endsWith('/auth/recover')) {
             recoverCalls++;
             return http.Response(
               jsonEncode({

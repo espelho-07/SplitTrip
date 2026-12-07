@@ -26,6 +26,7 @@ class Expense {
   final int? _remainingAmountInPaise;
   final ExpensePaymentStatus? _paymentStatus;
   final List<ExpensePartialPayment> partialPayments;
+  final String? remainingCustodianMemberId;
 
   const Expense({
     required this.id,
@@ -48,6 +49,7 @@ class Expense {
     int? remainingAmountInPaise,
     ExpensePaymentStatus? paymentStatus,
     this.partialPayments = const [],
+    this.remainingCustodianMemberId,
   // ignore: prefer_initializing_formals
   })  : _paidAmountInPaise = paidAmountInPaise,
         // ignore: prefer_initializing_formals
@@ -89,6 +91,14 @@ class Expense {
   bool get isPaidFull => remainingAmountInPaise == 0;
   bool get hasPendingBalance => isPartialPaymentEnabled && remainingAmountInPaise > 0;
 
+  /// Effective member ID responsible for paying/managing the remaining balance.
+  /// Defaults to [paidById] (the advance payer) when unset.
+  String get effectiveRemainingCustodianId =>
+      (remainingCustodianMemberId != null &&
+              remainingCustodianMemberId!.isNotEmpty)
+          ? remainingCustodianMemberId!
+          : paidById;
+
   Expense copyWith({
     String? id,
     String? tripId,
@@ -110,6 +120,7 @@ class Expense {
     int? remainingAmountInPaise,
     ExpensePaymentStatus? paymentStatus,
     List<ExpensePartialPayment>? partialPayments,
+    String? remainingCustodianMemberId,
   }) {
     final nextTotal = amountInPaise ?? this.amountInPaise;
     final nextPartialEnabled =
@@ -149,6 +160,8 @@ class Expense {
       remainingAmountInPaise: nextRemaining,
       paymentStatus: nextStatus,
       partialPayments: partialPayments ?? this.partialPayments,
+      remainingCustodianMemberId:
+          remainingCustodianMemberId ?? this.remainingCustodianMemberId,
     );
   }
 
@@ -172,6 +185,9 @@ class Expense {
         'paidAmountInPaise': paidAmountInPaise,
         'remainingAmountInPaise': remainingAmountInPaise,
         'paymentStatus': paymentStatus.dbValue,
+        if (remainingCustodianMemberId != null &&
+            remainingCustodianMemberId!.isNotEmpty)
+          'remainingCustodianMemberId': remainingCustodianMemberId,
         if (partialPayments.isNotEmpty)
           'partialPayments': partialPayments.map((p) => p.toJson()).toList(),
       };
@@ -274,6 +290,9 @@ class Expense {
       remainingAmountInPaise: effectiveRemaining,
       paymentStatus: effectiveStatus,
       partialPayments: parsedPayments,
+      remainingCustodianMemberId: (json['remainingCustodianMemberId'] ??
+              json['remaining_custodian_member_id'])
+          ?.toString(),
     );
   }
 }

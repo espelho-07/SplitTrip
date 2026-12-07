@@ -12,6 +12,7 @@
 
 const express = require("express");
 const router = express.Router();
+const { authMiddleware } = require("../middleware/auth");
 const { IpoGuruProvider } = require("../services/ipo/ipo_guru_provider");
 const { FinApiProvider } = require("../services/ipo/finapi_provider");
 const { IpoAlertsProvider } = require("../services/ipo/ipo_alerts_provider");
@@ -204,7 +205,7 @@ if (process.env.NODE_ENV !== "test") {
  * POST /api/ipos/applications/register
  * Registers an IPO application for backend automatic allotment monitoring.
  */
-router.post("/applications/register", async (req, res) => {
+router.post("/applications/register", authMiddleware, async (req, res) => {
   try {
     const payload = req.body;
     if (!payload || !payload.id || !payload.ipoId) {
@@ -215,9 +216,20 @@ router.post("/applications/register", async (req, res) => {
     const nowIso = new Date().toISOString();
 
     const existing = appsTable ? appsTable.get(payload.id) : null;
+    if (existing && existing.userId && existing.userId !== req.user.id) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
     const application = {
-      ...payload,
-      monitoringStatus: payload.monitoringStatus || existing?.monitoringStatus || "monitoring",
+      id: String(payload.id),
+      ipoId: String(payload.ipoId),
+      userId: req.user.id,
+      panNumber: payload.panNumber || existing?.panNumber || null,
+      clientId: payload.clientId || existing?.clientId || null,
+      dpId: payload.dpId || existing?.dpId || null,
+      applicationNumber: payload.applicationNumber || existing?.applicationNumber || null,
+      lotsApplied: Number(payload.lotsApplied) || existing?.lotsApplied || 1,
+      accountDisplayName: payload.accountDisplayName || existing?.accountDisplayName || "Account",
+      monitoringStatus: existing?.monitoringStatus || "monitoring",
       checkCount: existing?.checkCount || 0,
       lastCheckedAt: existing?.lastCheckedAt || null,
       lastCheckMessage: existing?.lastCheckMessage || "Registered for automatic allotment monitoring",
@@ -226,10 +238,10 @@ router.post("/applications/register", async (req, res) => {
           id: `audit_${Date.now()}_init`,
           timestamp: nowIso,
           title: "Application Registered",
-          description: `Applied for ${payload.lotsApplied || 1} lots (${payload.accountDisplayName || "Account"})`,
+          description: `Applied for ${Number(payload.lotsApplied) || 1} lots (${payload.accountDisplayName || "Account"})`,
         },
       ],
-      createdAt: existing?.createdAt || payload.createdAt || nowIso,
+      createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
     };
 
@@ -253,9 +265,14 @@ router.post("/applications/register", async (req, res) => {
  * POST /api/ipos/applications/:id/check-now
  * Manual on-demand allotment check fallback for a single application.
  */
-router.post("/applications/:id/check-now", async (req, res) => {
+router.post("/applications/:id/check-now", authMiddleware, async (req, res) => {
   try {
     const { id } = req.params;
+    const appsTable = db.tables.ipo_applications;
+    const app = appsTable ? appsTable.get(id) : null;
+    if (app && app.userId && app.userId !== req.user.id) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
     const result = await monitorService.checkApplication(id);
     res.status(200).json({
       success: true,
@@ -272,7 +289,7 @@ router.post("/applications/:id/check-now", async (req, res) => {
  * GET /api/ipos/applications/:id/status
  * Queries current monitoring status and audit history for an application.
  */
-router.get("/applications/:id/status", (req, res) => {
+router.get("/applications/:id/status", authMiddleware, (req, res) => {
   try {
     const { id } = req.params;
     const appsTable = db.tables.ipo_applications;
@@ -280,6 +297,9 @@ router.get("/applications/:id/status", (req, res) => {
 
     if (!app) {
       return res.status(404).json({ error: "Application not found" });
+    }
+    if (app.userId && app.userId !== req.user.id) {
+      return res.status(403).json({ error: "Forbidden" });
     }
 
     res.status(200).json({
@@ -295,9 +315,12 @@ router.get("/applications/:id/status", (req, res) => {
  * GET /api/ipos/user/:userId/allotments
  * Retrieves all tracked application allotment records for a user.
  */
-router.get("/user/:userId/allotments", (req, res) => {
+router.get("/user/:userId/allotments", authMiddleware, (req, res) => {
   try {
     const { userId } = req.params;
+    if (userId !== req.user.id) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
     const appsTable = db.tables.ipo_applications;
     const results = [];
 

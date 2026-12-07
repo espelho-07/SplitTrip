@@ -29,7 +29,7 @@ void main() {
       expect(member.status, equals('merged'));
       expect(member.isMerged, isTrue);
       expect(member.mergedIntoMemberId, equals('mbr_canon_2'));
-      expect(member.isUnclaimed, isTrue);
+      expect(member.isUnclaimed, isFalse);
 
       final exported = member.toJson();
       expect(exported['mergedIntoMemberId'], equals('mbr_canon_2'));

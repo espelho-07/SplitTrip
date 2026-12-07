@@ -51,7 +51,9 @@ class SecureIdService {
         _storage.write(key: _guestIdKey, value: guestId),
         _storage.write(key: _recoveryKeySecure, value: recoveryKey),
       ]);
-      debugPrint('[SecureIdService] Guest identity anchored to Keystore: $guestId');
+      if (kDebugMode) {
+        debugPrint('[SecureIdService] Guest identity anchored to Keystore.');
+      }
     } catch (e) {
       debugPrint('[SecureIdService] Write error (non-fatal): $e');
     }
@@ -106,16 +108,33 @@ class SecureIdService {
     } catch (_) {}
   }
 
+  Future<void> _safeDelete(String key) async {
+    try {
+      await _storage.delete(key: key);
+    } catch (_) {}
+  }
+
   /// Clears secure storage on explicit user logout or account deletion.
   Future<void> clearSecureIdentity() async {
     try {
-      await Future.wait([
-        _storage.delete(key: _guestIdKey),
-        _storage.delete(key: _kithIdKey),
-        _storage.delete(key: _recoveryKeySecure),
-      ]);
+      final deletes = <Future<void>>[
+        _safeDelete(_guestIdKey),
+        _safeDelete(_kithIdKey),
+        _safeDelete(_recoveryKeySecure),
+      ];
+      try {
+        final all = await _storage.readAll();
+        for (final key in all.keys) {
+          if (key.startsWith(_sessionTokenPrefix)) {
+            deletes.add(_safeDelete(key));
+          }
+        }
+      } catch (_) {}
+      await Future.wait(deletes);
     } catch (e) {
-      debugPrint('[SecureIdService] Clear error (non-fatal): $e');
+      if (kDebugMode) {
+        debugPrint('[SecureIdService] Clear error (non-fatal): $e');
+      }
     }
   }
 

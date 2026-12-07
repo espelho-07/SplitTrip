@@ -409,17 +409,24 @@ class _PartialPaymentLedgerSheetState extends State<PartialPaymentLedgerSheet> {
                               ],
                             ),
                             const SizedBox(height: 12),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(999),
-                              child: LinearProgressIndicator(
-                                value: progress,
-                                minHeight: 8,
-                                backgroundColor: isDark
-                                    ? Colors.white.withValues(alpha: 0.08)
-                                    : const Color(0xFFE2E8F0),
-                                valueColor:
-                                    AlwaysStoppedAnimation<Color>(statusColor),
-                              ),
+                            TweenAnimationBuilder<double>(
+                              tween: Tween<double>(begin: 0.0, end: progress),
+                              duration: const Duration(milliseconds: 350),
+                              curve: Curves.easeOutCubic,
+                              builder: (context, animatedProgress, _) {
+                                return ClipRRect(
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: LinearProgressIndicator(
+                                    value: animatedProgress,
+                                    minHeight: 8,
+                                    backgroundColor: isDark
+                                        ? Colors.white.withValues(alpha: 0.08)
+                                        : const Color(0xFFE2E8F0),
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                        statusColor),
+                                  ),
+                                );
+                              },
                             ),
                             const SizedBox(height: 10),
                             Row(

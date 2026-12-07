@@ -39,9 +39,10 @@ class TripHistoryTab extends StatelessWidget {
       final isDone =
           s.isSettled ||
           s.status == PaymentStatus.confirmed ||
-          s.status == PaymentStatus.paid;
+          s.status == PaymentStatus.paid ||
+          s.status == PaymentStatus.disputed;
       if (!isDone) continue;
-      final ts = s.confirmedAt ?? s.settledAt ?? s.markedPaidAt ?? trip.updatedAt;
+      final ts = s.disputedAt ?? s.confirmedAt ?? s.settledAt ?? s.markedPaidAt ?? trip.updatedAt;
       entries.add(_HistoryEntry.settlement(settlement: s, timestamp: ts));
     }
 
@@ -58,7 +59,13 @@ class TripHistoryTab extends StatelessWidget {
       }
     }
 
-    entries.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    entries.sort((a, b) {
+      final cmp = b.timestamp.compareTo(a.timestamp);
+      if (cmp != 0) return cmp;
+      final aId = a.settlement?.id ?? a.partialPayment?.id ?? '';
+      final bId = b.settlement?.id ?? b.partialPayment?.id ?? '';
+      return bId.compareTo(aId);
+    });
 
     if (entries.isEmpty) {
       return Container(
@@ -121,6 +128,10 @@ class TripHistoryTab extends StatelessWidget {
       currencyCode: trip.currencyCode,
     );
     final hasProof = s.proofImageUrl != null && s.proofImageUrl!.isNotEmpty;
+    final isDisputed = s.status == PaymentStatus.disputed;
+    final statusPillColor =
+        isDisputed ? const Color(0xFFDC2626) : const Color(0xFF16A34A);
+    final statusPillLabel = isDisputed ? 'Not Received' : 'Received ✓';
 
     return Container(
       key: ValueKey('history_settlement_${s.id ?? '${s.fromMemberId}_${s.toMemberId}'}'),
@@ -140,12 +151,12 @@ class TripHistoryTab extends StatelessWidget {
                 width: 34,
                 height: 34,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF16A34A).withValues(alpha: 0.12),
+                  color: statusPillColor.withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Icons.check_rounded,
-                  color: Color(0xFF16A34A),
+                child: Icon(
+                  isDisputed ? Icons.close_rounded : Icons.check_rounded,
+                  color: statusPillColor,
                   size: 18,
                 ),
               ),
@@ -155,7 +166,9 @@ class TripHistoryTab extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '$payerName paid $receiverName $formatted • Confirmed ✓',
+                      isDisputed
+                          ? '$payerName → $receiverName $formatted'
+                          : '$payerName paid $receiverName $formatted',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -164,13 +177,38 @@ class TripHistoryTab extends StatelessWidget {
                         color: Color(0xFF0F172A),
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      DateFormatter.formatShortDate(timestamp),
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF64748B),
-                      ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: statusPillColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            statusPillLabel,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: statusPillColor,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          DateFormatter.formatShortDate(timestamp),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

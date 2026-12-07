@@ -49,23 +49,40 @@ class TripService {
       startedAt: trip.startedAt || trip.createdAt,
       completedAt: trip.completedAt || null,
       completedBy: trip.completedBy || null,
+      isDeletedByCreator: Boolean(trip.isDeletedByCreator),
+      hiddenForUserIds: Array.isArray(trip.hiddenForUserIds) ? trip.hiddenForUserIds : [],
       members: members.map((m) => {
-        const u = db.get('users', m.userId) || {};
+        const u = m.userId ? (db.get('users', m.userId) || {}) : {};
         const hasRealUid = m.userId && !m.userId.startsWith('unclaimed_') && !m.userId.startsWith('virtual_');
-        const isClaimed = typeof m.isClaimed === 'boolean' ? m.isClaimed : (hasRealUid && m.status !== 'unclaimed');
-        const isVirtual = (hasRealUid && isClaimed && m.status !== 'unclaimed' && m.role !== 'virtual')
+        const isDepartedOrVirtualStatus =
+          m.status === 'unclaimed' ||
+          m.status === 'left_virtual' ||
+          m.status === 'VIRTUAL_CONVERTED' ||
+          m.isVirtual === true ||
+          m.isVirtualMember === true ||
+          m.role === 'virtual';
+        const isClaimed = isDepartedOrVirtualStatus
           ? false
-          : (m.isVirtual !== undefined ? m.isVirtual : !isClaimed);
+          : (typeof m.isClaimed === 'boolean' ? m.isClaimed : Boolean(hasRealUid));
+        const isVirtual = (hasRealUid && isClaimed && !isDepartedOrVirtualStatus)
+          ? false
+          : true;
+        const rawDisplayName = (m.displayName || '').trim();
+        const isSyntheticPlaceholder = !rawDisplayName || /^Member(\s+[a-zA-Z0-9_-]{4,})?(\s*\(fast\))?$/i.test(rawDisplayName);
+        const resolvedDisplayName = !isSyntheticPlaceholder
+          ? rawDisplayName
+          : ((u.displayName && u.displayName.trim()) ? u.displayName.trim() : (rawDisplayName || 'Member'));
         return {
           id: m.id,
-          userId: m.userId,
-          displayName: m.displayName,
+          userId: (m.status === 'left_virtual' || m.status === 'VIRTUAL_CONVERTED') ? null : m.userId,
+          displayName: resolvedDisplayName,
           avatarUrl: m.avatarUrl || null,
           role: m.role || 'member',
           status: m.status || (isClaimed ? 'claimed' : 'unclaimed'),
           isClaimed: isClaimed,
           claimToken: m.claimToken || null,
           isVirtual: isVirtual,
+          isVirtualMember: isVirtual,
           mergedIntoMemberId: m.mergedIntoMemberId || null,
           joinedAt: m.joinedAt,
           lastSeenAt: m.lastSeenAt || m.joinedAt || null,
@@ -87,6 +104,19 @@ class TripService {
     if (id) {
       const existingTrip = db.get('trips', id);
       if (existingTrip) {
+        const isCreatorOrMember =
+          existingTrip.creatorId === user.id ||
+          !!db.findOne(
+            'trip_members',
+            (m) => m.tripId === id && m.userId === user.id && !m.isMerged
+          );
+        const knowsInviteCode =
+          customInviteCode &&
+          existingTrip.inviteCode &&
+          this._normalizeCode(customInviteCode) === this._normalizeCode(existingTrip.inviteCode);
+        if (!isCreatorOrMember && !knowsInviteCode) {
+          throw AppError.forbidden('Not authorized to access or modify this existing trip');
+        }
         if (Array.isArray(members) && members.length > 0) {
           const currentMembers = db.find('trip_members', (m) => m.tripId === id);
           const existingIds = new Set(currentMembers.map((m) => m.id));
@@ -301,6 +331,9 @@ class TripService {
     if (!trip) {
       throw AppError.notFound('Trip not found');
     }
+    if (Array.isArray(trip.hiddenForUserIds) && trip.hiddenForUserIds.includes(userId)) {
+      throw AppError.notFound('Trip not found');
+    }
 
     const membership = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === userId);
     if (!membership) {
@@ -317,7 +350,7 @@ class TripService {
     const trips = [];
     for (const tripId of tripIds) {
       const trip = db.get('trips', tripId);
-      if (trip) {
+      if (trip && !(Array.isArray(trip.hiddenForUserIds) && trip.hiddenForUserIds.includes(userId))) {
         trips.push(this._enrichTrip(trip));
       }
     }
@@ -337,12 +370,10 @@ class TripService {
       const inv = this._normalizeCode(t.inviteCode || t.invite_code);
       const legacy = this._normalizeCode(t.tripCode || t.trip_code);
       const idNorm = this._normalizeCode(t.id);
-      const shortId = idNorm.startsWith('TRIP_') ? idNorm.substring(5) : idNorm;
       return (
         (inv && inv === cleanCode) ||
         (legacy && legacy === cleanCode) ||
-        (idNorm && idNorm === cleanCode) ||
-        (shortId && shortId.startsWith(cleanCode))
+        (idNorm && idNorm === cleanCode)
       );
     });
     if (found && !found.inviteCode) {
@@ -363,15 +394,43 @@ class TripService {
       throw AppError.notFound('No trip found for this invite code');
     }
 
+    const state = (trip.lifecycleState || trip.status || 'active').toLowerCase();
+    if (
+      state === 'completed' ||
+      state === 'completed_with_pending_changes' ||
+      trip.isDeletedByCreator === true
+    ) {
+      throw new AppError(410, 'TRIP_ALREADY_COMPLETED', 'This trip has already been completed');
+    }
+
     const creator = db.get('users', trip.creatorId);
     const members = this._getMembersForTrip(trip.id);
 
     const unclaimedMembers = members
-      .filter((m) => m.status === 'unclaimed' || m.isClaimed === false || (m.userId && m.userId.startsWith('unclaimed_')))
+      .filter((m) =>
+        !m.isMerged &&
+        m.status !== 'merged' &&
+        (
+          m.status === 'unclaimed' ||
+          m.status === 'left_virtual' ||
+          m.status === 'VIRTUAL_CONVERTED' ||
+          m.isClaimed === false ||
+          m.isVirtual === true ||
+          m.isVirtualMember === true ||
+          !m.userId ||
+          (m.userId && (m.userId.startsWith('unclaimed_') || m.userId.startsWith('virtual_')))
+        )
+      )
       .map((m) => ({
         id: m.id,
         displayName: m.displayName,
         avatarUrl: m.avatarUrl || null,
+        isVirtual: Boolean(
+          m.isVirtual ||
+          m.isVirtualMember ||
+          m.status === 'left_virtual' ||
+          m.status === 'VIRTUAL_CONVERTED'
+        ),
       }));
 
     return {
@@ -423,11 +482,16 @@ class TripService {
       }
 
       // 2a. Concurrency & double claim prevention / token reuse prevention
-      if (
-        targetMember.status === 'claimed' ||
-        targetMember.isClaimed === true ||
-        (targetMember.userId && !targetMember.userId.startsWith('unclaimed_') && targetMember.userId !== user.id)
-      ) {
+      const isTargetClaimedByAnother =
+        targetMember.status === 'claimed' &&
+        targetMember.isClaimed === true &&
+        targetMember.isVirtual !== true &&
+        targetMember.isVirtualMember !== true &&
+        targetMember.userId &&
+        !targetMember.userId.startsWith('unclaimed_') &&
+        !targetMember.userId.startsWith('virtual_') &&
+        targetMember.userId !== user.id;
+      if (isTargetClaimedByAnother) {
         throw AppError.conflict('This member participant has already been claimed.');
       }
 
@@ -445,12 +509,21 @@ class TripService {
 
       // Atomically link user identity to the existing participant record
       // Invalidate claimToken upon successful claim to prevent token reuse
+      const rawTargetName = (targetMember.displayName || '').trim();
+      const isTargetPlaceholder = !rawTargetName || /^Member(\s+[a-zA-Z0-9_-]{4,})?(\s*\(fast\))?$/i.test(rawTargetName);
+      const claimedDisplayName = !isTargetPlaceholder
+        ? rawTargetName
+        : ((user.displayName && user.displayName.trim()) ? user.displayName.trim() : rawTargetName);
       db.update('trip_members', targetMember.id, {
         userId: user.id,
+        kithId: user.kithId || targetMember.kithId || null,
+        displayName: claimedDisplayName,
         avatarUrl: user.avatarUrl || targetMember.avatarUrl || null,
         status: 'claimed',
         isClaimed: true,
         isVirtual: false,
+        isVirtualMember: false,
+        leftAt: null,
         claimToken: null,
         joinedAt: now,
         lastSeenAt: now,
@@ -469,7 +542,18 @@ class TripService {
       // 3. Check for matching unclaimed virtual placeholder by display name
       const candidateVirtual = db.findOne('trip_members', (m) =>
         m.tripId === trip.id &&
-        (m.status === 'unclaimed' || (m.userId && m.userId.startsWith('unclaimed_')) || m.isClaimed === false || m.isVirtual === true) &&
+        !m.isMerged &&
+        m.status !== 'merged' &&
+        (
+          m.status === 'unclaimed' ||
+          m.status === 'left_virtual' ||
+          m.status === 'VIRTUAL_CONVERTED' ||
+          (m.userId && (m.userId.startsWith('unclaimed_') || m.userId.startsWith('virtual_'))) ||
+          !m.userId ||
+          m.isClaimed === false ||
+          m.isVirtual === true ||
+          m.isVirtualMember === true
+        ) &&
         m.displayName &&
         user.displayName &&
         m.displayName.trim().toLowerCase() === user.displayName.trim().toLowerCase()
@@ -479,10 +563,13 @@ class TripService {
         // Automatically claim the matching placeholder to prevent duplicate members
         db.update('trip_members', candidateVirtual.id, {
           userId: user.id,
+          kithId: user.kithId || candidateVirtual.kithId || null,
           avatarUrl: user.avatarUrl || candidateVirtual.avatarUrl || null,
           status: 'claimed',
           isClaimed: true,
           isVirtual: false,
+          isVirtualMember: false,
+          leftAt: null,
           claimToken: null,
           joinedAt: now,
           lastSeenAt: now,
@@ -740,10 +827,13 @@ class TripService {
    */
   leaveTrip(tripId, currentUserId, { clientMutationId = null } = {}, realtimeHub = null) {
     return db.runInTransaction(() => {
+      const trip = db.get('trips', tripId);
+      if (!trip) throw AppError.notFound('Trip not found');
+
       const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
       if (cleanMutationId) {
         const processed = db.getProcessedMutation(cleanMutationId);
-        if (processed) {
+        if (processed && processed.tripId === tripId && processed.actorUserId === currentUserId) {
           return {
             left: true,
             tripId,
@@ -754,61 +844,40 @@ class TripService {
         }
       }
 
-      const trip = db.get('trips', tripId);
-      if (!trip) throw AppError.notFound('Trip not found');
-
+      const userRecord = db.get('users', currentUserId);
+      const userKithId = userRecord?.kithId || null;
       const member = db.findOne(
         'trip_members',
-        (m) => m.tripId === tripId && m.userId === currentUserId && !m.isMerged
+        (m) =>
+          m.tripId === tripId &&
+          !m.isMerged &&
+          (m.userId === currentUserId || (userKithId && m.kithId === userKithId))
       );
       if (!member) {
         throw AppError.forbidden('You are not an active member of this trip');
       }
 
-      const now = new Date().toISOString();
-
-      // If the creator is leaving, transfer ownership to the earliest-joined
-      // remaining real Kith member, or auto-archive if zero real members remain.
-      if (trip.creatorId === currentUserId || member.role === 'creator') {
-        const otherRealMembers = db
-          .find(
-            'trip_members',
-            (m) =>
-              m.tripId === tripId &&
-              m.id !== member.id &&
-              !m.isMerged &&
-              m.userId &&
-              !String(m.userId).startsWith('unclaimed_') &&
-              m.isVirtual !== true &&
-              m.isVirtualMember !== true
-          )
-          .sort((a, b) => new Date(a.joinedAt || 0) - new Date(b.joinedAt || 0));
-
-        if (otherRealMembers.length === 0) {
-          db.update('trips', tripId, {
-            ...trip,
-            lifecycleState: 'settled',
-            isArchived: true,
-            archivedAt: now,
-            updatedAt: now,
-          });
-        } else {
-          const nextHost = otherRealMembers[0];
-          db.update('trips', tripId, {
-            ...trip,
-            creatorId: nextHost.userId,
-            updatedAt: now,
-          });
-          db.update('trip_members', nextHost.id, {
-            ...nextHost,
-            role: 'creator',
-          });
-        }
+      if (
+        trip.creatorId === currentUserId ||
+        trip.hostId === currentUserId ||
+        member.role === 'creator'
+      ) {
+        throw AppError.forbidden(
+          "Uff! You can't leave as you are the creator",
+          'CREATOR_CANNOT_LEAVE'
+        );
       }
 
+      const now = new Date().toISOString();
+
       // Convert leaving user's member record in-place to VIRTUAL_CONVERTED (preserves member.id & displayName)
+      const rawMemberName = (member.displayName || '').trim().replace(/\s*\(fast\)$/i, '').trim();
+      const isPlaceholder = !rawMemberName || /^Member(\s+[a-zA-Z0-9_-]{4,})?$/i.test(rawMemberName);
+      const rawUserName = (userRecord?.displayName || '').trim().replace(/\s*\(fast\)$/i, '').trim();
+      const preservedName = !isPlaceholder ? rawMemberName : (rawUserName || rawMemberName || 'Member');
       const updatedMember = {
         ...member,
+        displayName: preservedName,
         userId: null,
         kithId: null,
         avatarUrl: null,
@@ -821,6 +890,11 @@ class TripService {
         leftAt: now,
       };
       db.update('trip_members', member.id, updatedMember);
+      db.update('trips', tripId, {
+        ...trip,
+        revision: (trip.revision || 1) + 1,
+        updatedAt: now,
+      });
 
       if (cleanMutationId) {
         db.recordProcessedMutation({
@@ -837,10 +911,20 @@ class TripService {
       const enriched = this._enrichTrip(db.get('trips', tripId));
 
       if (realtimeHub) {
+        // Evict leaving user's sockets from the trip room so they stop receiving updates
+        const tripSockets = realtimeHub.tripRooms?.get(tripId);
+        if (tripSockets) {
+          for (const ws of Array.from(tripSockets)) {
+            if (ws.user && ws.user.id === currentUserId) {
+              tripSockets.delete(ws);
+              realtimeHub.clientSubscriptions?.get(ws)?.delete(`trip:${tripId}`);
+            }
+          }
+        }
         realtimeHub.broadcastToTrip(tripId, 'member_converted_to_virtual', {
           tripId,
           memberId: member.id,
-          displayName: member.displayName,
+          displayName: preservedName,
           trip: enriched,
         });
       }
@@ -884,7 +968,14 @@ class TripService {
     const targetMember = db.findOne('trip_members', (m) => m.tripId === tripId && m.id === memberId);
     if (!targetMember) throw AppError.notFound('Member not found in this trip');
 
-    const isRealUser = targetMember.userId && !targetMember.userId.startsWith('unclaimed_');
+    const isRealUser =
+      targetMember.userId &&
+      !targetMember.userId.startsWith('unclaimed_') &&
+      !targetMember.userId.startsWith('virtual_') &&
+      targetMember.isVirtual !== true &&
+      targetMember.isVirtualMember !== true &&
+      targetMember.status !== 'VIRTUAL_CONVERTED' &&
+      targetMember.status !== 'left_virtual';
     if (isRealUser && targetMember.isClaimed !== false && targetMember.status !== 'unclaimed') {
       throw AppError.forbidden('Cannot rename registered Kith users. Their identity belongs to their Kith profile.');
     }
@@ -931,127 +1022,6 @@ class TripService {
     }
 
     return enriched;
-    });
-  }
-
-  /**
-   * Leave a trip without deleting expenses/splits/settlements.
-   * Converts the user's trip_members row into an unclaimed VIRTUAL member (zero ledger loss).
-   */
-  leaveTrip(tripId, currentUserId, { clientMutationId = null } = {}, realtimeHub = null) {
-    return db.runInTransaction(() => {
-      const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
-      if (cleanMutationId) {
-        const processed = db.getProcessedMutation(cleanMutationId);
-        if (processed) {
-          return {
-            left: true,
-            tripId,
-            memberId: processed.entityId || null,
-            convertedToVirtual: true,
-            idempotent: true,
-          };
-        }
-      }
-
-      const trip = db.get('trips', tripId);
-      if (!trip) throw AppError.notFound('Trip not found');
-
-      const member = db.findOne(
-        'trip_members',
-        (m) => m.tripId === tripId && m.userId === currentUserId && !m.isMerged
-      );
-      if (!member) {
-        throw AppError.forbidden('You are not an active member of this trip');
-      }
-
-      const now = new Date().toISOString();
-
-      // If the creator is leaving, transfer ownership to the earliest-joined
-      // remaining real Kith member, or auto-archive if zero real members remain.
-      if (trip.creatorId === currentUserId || member.role === 'creator') {
-        const otherRealMembers = db
-          .find(
-            'trip_members',
-            (m) =>
-              m.tripId === tripId &&
-              m.id !== member.id &&
-              !m.isMerged &&
-              m.userId &&
-              !String(m.userId).startsWith('unclaimed_') &&
-              m.isVirtual !== true &&
-              m.isVirtualMember !== true
-          )
-          .sort((a, b) => new Date(a.joinedAt || 0) - new Date(b.joinedAt || 0));
-
-        if (otherRealMembers.length === 0) {
-          db.update('trips', tripId, {
-            ...trip,
-            lifecycleState: 'settled',
-            isArchived: true,
-            archivedAt: now,
-            updatedAt: now,
-          });
-        } else {
-          const nextHost = otherRealMembers[0];
-          db.update('trips', tripId, {
-            ...trip,
-            creatorId: nextHost.userId,
-            updatedAt: now,
-          });
-          db.update('trip_members', nextHost.id, {
-            ...nextHost,
-            role: 'creator',
-          });
-        }
-      }
-
-      // Convert leaving user's member record in-place to VIRTUAL_CONVERTED (preserves member.id & displayName)
-      const updatedMember = {
-        ...member,
-        userId: null,
-        kithId: null,
-        avatarUrl: null,
-        upiId: null,
-        role: 'member',
-        status: 'VIRTUAL_CONVERTED',
-        isClaimed: false,
-        isVirtual: true,
-        isVirtualMember: true,
-        leftAt: now,
-      };
-      db.update('trip_members', member.id, updatedMember);
-
-      if (cleanMutationId) {
-        db.recordProcessedMutation({
-          clientMutationId: cleanMutationId,
-          tripId,
-          entityId: member.id,
-          entityType: 'trip_member',
-          operationType: 'leaveTrip',
-          actorUserId: currentUserId,
-          result: { memberId: member.id, convertedToVirtual: true },
-        });
-      }
-
-      const enriched = this._enrichTrip(db.get('trips', tripId));
-
-      if (realtimeHub) {
-        realtimeHub.broadcastToTrip(tripId, 'member_converted_to_virtual', {
-          tripId,
-          memberId: member.id,
-          displayName: member.displayName,
-          trip: enriched,
-        });
-      }
-
-      return {
-        left: true,
-        tripId,
-        memberId: member.id,
-        convertedToVirtual: true,
-        trip: enriched,
-      };
     });
   }
 
@@ -1165,6 +1135,203 @@ class TripService {
     }
 
     return enriched;
+  }
+
+  /**
+   * Lifecycle-aware trip deletion:
+   * - Case A (Active trip): Creator-only. If other real members exist, hides for creator
+   *   and auto-completes (`isDeletedByCreator = true`, `completedAt = now`) for joined members.
+   *   If no other real members exist, permanently purges the trip.
+   * - Case B (Completed trip): Any real participant can delete. If other real members remain,
+   *   hides only for this user (`hiddenForUserIds`). If all remaining members are virtual
+   *   (or last real member deletes), permanently purges the trip.
+   */
+  deleteTrip(tripId, currentUserId, { clientMutationId = null } = {}, realtimeHub = null) {
+    if (clientMutationId) {
+      const existingMutation = db.get('processed_mutations', clientMutationId);
+      if (existingMutation && existingMutation.tripId === tripId && existingMutation.type === 'delete_trip') {
+        return {
+          deleted: true,
+          mode: existingMutation.mode || 'purged',
+          tripId,
+          deletedAt: existingMutation.createdAt || new Date().toISOString(),
+          idempotentReplay: true,
+        };
+      }
+    }
+
+    const trip = db.get('trips', tripId);
+    if (!trip) throw AppError.notFound('Trip not found');
+
+    const authMember = db.findOne(
+      'trip_members',
+      (m) => m.tripId === tripId && m.userId === currentUserId && !m.isMerged && m.status !== 'merged'
+    );
+    const isCreator = trip.creatorId === currentUserId || (authMember && authMember.role === 'creator');
+    const isParticipant = Boolean(authMember) || trip.creatorId === currentUserId;
+
+    const state = (trip.lifecycleState || 'active').toLowerCase();
+    const isCompleted =
+      state === 'completed' ||
+      state === 'completed_with_pending_changes' ||
+      state === 'settled';
+
+    if (!isCompleted && !isCreator) {
+      throw AppError.forbidden('Only the trip creator can delete an active trip');
+    }
+    if (isCompleted && !isParticipant) {
+      throw AppError.forbidden('You are not a participant of this trip');
+    }
+
+    const hiddenSet = new Set(Array.isArray(trip.hiddenForUserIds) ? trip.hiddenForUserIds : []);
+    const otherRealMembers = db.find('trip_members', (m) => {
+      if (m.tripId !== tripId || m.isMerged || m.status === 'merged') return false;
+      if (!m.userId || m.userId.startsWith('unclaimed_') || m.userId.startsWith('virtual_')) return false;
+      if (m.userId === currentUserId) return false;
+      if (m.isVirtual === true || m.isVirtualMember === true || m.isClaimed === false) return false;
+      if (m.status === 'unclaimed' || m.status === 'left_virtual' || m.status === 'VIRTUAL_CONVERTED') return false;
+      if (hiddenSet.has(m.userId)) return false;
+      return true;
+    });
+
+    const now = new Date().toISOString();
+
+    const recordMutation = (mode) => {
+      if (clientMutationId) {
+        db.insert('processed_mutations', {
+          id: clientMutationId,
+          tripId,
+          type: 'delete_trip',
+          mode,
+          actorUserId: currentUserId,
+          status: 'completed',
+          createdAt: now,
+        });
+      }
+    };
+
+    const purgeTripCompletely = () => {
+      db.runInTransaction(() => {
+        const childTables = [
+          'notifications',
+          'settlements',
+          'expense_partial_payments',
+          'expenses',
+          'trip_journey_moments',
+          'activity_logs',
+          'trip_completion_requests',
+          'trip_reopening_requests',
+          'trip_lifecycle_history',
+          'processed_operations',
+          'trip_members',
+        ];
+        for (const table of childTables) {
+          const rows = db.find(table, (r) => r.tripId === tripId);
+          for (const row of rows) {
+            db.delete(table, row.id);
+          }
+        }
+        db.delete('trips', tripId);
+        recordMutation('purged');
+      });
+
+      if (realtimeHub) {
+        realtimeHub.broadcastToTrip(tripId, 'trip_deleted', {
+          tripId,
+          mode: 'purged',
+          deletedBy: currentUserId,
+          deletedAt: now,
+        });
+      }
+
+      return {
+        deleted: true,
+        mode: 'purged',
+        tripId,
+        deletedAt: now,
+      };
+    };
+
+    // If no other real members remain (only virtuals or solo), permanently purge!
+    if (otherRealMembers.length === 0) {
+      return purgeTripCompletely();
+    }
+
+    // Other real members remain:
+    if (!isCompleted) {
+      // Case A: Creator deletes active trip -> hide for creator, auto-complete with isDeletedByCreator for joined members
+      let updatedTrip;
+      db.runInTransaction(() => {
+        hiddenSet.add(currentUserId);
+        updatedTrip = db.update('trips', tripId, {
+          lifecycleState: 'completed',
+          isDeletedByCreator: true,
+          completedAt: trip.completedAt || now,
+          completedBy: trip.completedBy || currentUserId,
+          hiddenForUserIds: Array.from(hiddenSet),
+          revision: (trip.revision || 1) + 1,
+          updatedAt: now,
+        });
+        const creatorNotifs = db.find(
+          'notifications',
+          (n) => n.tripId === tripId && n.recipientUserId === currentUserId
+        );
+        for (const n of creatorNotifs) {
+          db.delete('notifications', n.id);
+        }
+        recordMutation('auto_completed_for_members');
+      });
+
+      const enriched = this._enrichTrip(updatedTrip);
+      if (realtimeHub) {
+        const payload = {
+          tripId,
+          mode: 'auto_completed_for_members',
+          isDeletedByCreator: true,
+          completedAt: enriched.completedAt,
+          deletedBy: currentUserId,
+          trip: enriched,
+        };
+        realtimeHub.broadcastToTrip(tripId, 'trip_deleted_by_creator', payload);
+        for (const m of otherRealMembers) {
+          realtimeHub.broadcastToUser(m.userId, 'trip_deleted_by_creator', payload);
+        }
+      }
+
+      return {
+        deleted: true,
+        mode: 'auto_completed_for_members',
+        isDeletedByCreator: true,
+        tripId,
+        completedAt: enriched.completedAt,
+        deletedAt: now,
+      };
+    }
+
+    // Case B: Completed trip with other real members remaining -> hide only for this user
+    db.runInTransaction(() => {
+      hiddenSet.add(currentUserId);
+      db.update('trips', tripId, {
+        hiddenForUserIds: Array.from(hiddenSet),
+        revision: (trip.revision || 1) + 1,
+        updatedAt: now,
+      });
+      const userNotifs = db.find(
+        'notifications',
+        (n) => n.tripId === tripId && n.recipientUserId === currentUserId
+      );
+      for (const n of userNotifs) {
+        db.delete('notifications', n.id);
+      }
+      recordMutation('hidden_for_user');
+    });
+
+    return {
+      deleted: true,
+      mode: 'hidden_for_user',
+      tripId,
+      deletedAt: now,
+    };
   }
 
   mergeMembers(tripId, currentUserId, { sourceMemberId, canonicalMemberId, operationId } = {}, realtimeHub = null) {
@@ -1366,8 +1533,14 @@ class TripService {
 
     const now = new Date().toISOString();
     const newRevision = (trip.revision || 1) + 1;
+    const isCompletedState =
+      newLifecycle === 'completed' || newLifecycle === 'completed_with_pending_changes';
+    const nextCompletedAt = isCompletedState
+      ? (trip.completedAt || now)
+      : (newLifecycle === 'active' ? null : (trip.completedAt || null));
     const updated = db.update('trips', tripId, {
       lifecycleState: newLifecycle,
+      completedAt: nextCompletedAt,
       revision: newRevision,
       updatedAt: now,
     });

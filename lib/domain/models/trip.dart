@@ -34,6 +34,7 @@ class Trip {
   final DateTime startedAt;
   final DateTime? completedAt;
   final String? completedBy;
+  final bool isDeletedByCreator;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -57,6 +58,7 @@ class Trip {
     DateTime? startedAt,
     this.completedAt,
     this.completedBy,
+    this.isDeletedByCreator = false,
     required this.createdAt,
     required this.updatedAt,
   }) : startedAt = startedAt ?? createdAt;
@@ -79,6 +81,7 @@ class Trip {
     DateTime? startedAt,
     DateTime? completedAt,
     String? completedBy,
+    bool? isDeletedByCreator,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -100,6 +103,7 @@ class Trip {
       startedAt: startedAt ?? this.startedAt,
       completedAt: completedAt ?? this.completedAt,
       completedBy: completedBy ?? this.completedBy,
+      isDeletedByCreator: isDeletedByCreator ?? this.isDeletedByCreator,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -167,11 +171,10 @@ class Trip {
     for (final otherMember in other.members) {
       if (mergedMembersMap.containsKey(otherMember.id)) {
         final existing = mergedMembersMap[otherMember.id]!;
-        final chosenDisplayName =
-            (otherMember.displayName.isNotEmpty &&
-                otherMember.displayName != 'Member')
-            ? otherMember.displayName
-            : existing.displayName;
+        final chosenDisplayName = TripMember.sanitizeDisplayName(
+          otherMember.displayName,
+          fallbackName: existing.displayName,
+        );
 
         final bool existingHasRealUid = existing.userId.isNotEmpty &&
             !existing.userId.startsWith('unclaimed_') &&
@@ -381,11 +384,10 @@ class Trip {
           }
           mergedMembersMap.remove(matched.id);
 
-          final chosenDisplayName =
-              (otherMember.displayName.isNotEmpty &&
-                  otherMember.displayName != 'Member')
-              ? otherMember.displayName
-              : matched.displayName;
+          final chosenDisplayName = TripMember.sanitizeDisplayName(
+            otherMember.displayName,
+            fallbackName: matched.displayName,
+          );
 
           final String chosenUserId;
           if (matchedHasRealUid) {
@@ -513,6 +515,7 @@ class Trip {
           : other.startedAt,
       completedAt: other.completedAt ?? completedAt,
       completedBy: other.completedBy ?? completedBy,
+      isDeletedByCreator: isDeletedByCreator || other.isDeletedByCreator,
       createdAt: createdAt.isBefore(other.createdAt)
           ? createdAt
           : other.createdAt,
@@ -616,6 +619,7 @@ class Trip {
     'startedAt': startedAt.toIso8601String(),
     'completedAt': completedAt?.toIso8601String(),
     'completedBy': completedBy,
+    'isDeletedByCreator': isDeletedByCreator,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
   };
@@ -690,6 +694,10 @@ class Trip {
       startedAt: parsedStartedAt,
       completedAt: rawCompletedAt,
       completedBy: rawCompletedBy,
+      isDeletedByCreator:
+          (json['isDeletedByCreator'] as bool?) ??
+          (json['is_deleted_by_creator'] as bool?) ??
+          false,
       createdAt: parsedCreatedAt,
       updatedAt: json['updatedAt'] != null
           ? DateTime.tryParse(json['updatedAt'] as String) ?? parsedCreatedAt

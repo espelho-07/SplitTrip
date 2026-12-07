@@ -94,6 +94,7 @@ Grand Total: 367.00
       final receipt = parser.parse(
         rawText: sampleText,
         imagePath: '/tmp/hsn_bill.jpg',
+        applyDefaultTax: true,
       );
 
       expect(receipt.merchant.name, 'SPICE GARDEN RESTAURANT');
@@ -133,6 +134,7 @@ Payment: UPI
       final receipt = parser.parse(
         rawText: sampleText,
         imagePath: '/tmp/multi_tax.jpg',
+        applyDefaultTax: true,
       );
 
       expect(receipt.merchant.name, 'THE BREWHOUSE BISTRO');
@@ -190,6 +192,7 @@ SGST 2.5%: 7.50
       final receipt = parser.parse(
         rawText: sampleText,
         imagePath: '/tmp/torn_receipt.jpg',
+        applyDefaultTax: true,
       );
 
       // Total should be inferred: 180 + 120 + 7.50 + 7.50 = 315.00

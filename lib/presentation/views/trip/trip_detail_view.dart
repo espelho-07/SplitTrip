@@ -32,6 +32,7 @@ import '../../../domain/models/trip.dart';
 import '../../../domain/models/trip_member.dart';
 import '../../../domain/services/trip_export_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
+import 'creator_deleted_trip_view.dart';
 import '../../viewmodels/home_viewmodel.dart';
 import '../../viewmodels/trip_detail_viewmodel.dart';
 import '../../../data/repositories/trip_repository.dart';
@@ -61,6 +62,7 @@ import 'widgets/nearby_sync_badge.dart';
 import 'widgets/nearby_trip_friends_radar_sheet.dart';
 import 'widgets/offline_qr_sync_sheet.dart';
 import 'widgets/partial_payment_ledger_sheet.dart';
+import 'widgets/payments_remaining_section.dart';
 import 'widgets/trip_history_tab.dart';
 import 'widgets/trip_payments_tab.dart';
 import 'widgets/trip_completion_sheet.dart';
@@ -104,6 +106,7 @@ class _TripDetailViewState extends State<TripDetailView> {
   String _deepLinkStatus = '';
   String? _activePresentedExpenseId;
   bool _isPresentedSheetOpen = false;
+  bool _viewingCreatorDeletedSummary = false;
   int? _lastObservedRealMembersCount;
   StreamSubscription<Map<String, dynamic>>? _notifSubscription;
 
@@ -136,6 +139,16 @@ class _TripDetailViewState extends State<TripDetailView> {
     final vm = context.read<TripDetailViewModel>();
     _notifSubscription = vm.notificationEvents.listen((notif) async {
       if (!mounted) return;
+      if (notif['eventType'] == 'TRIP_DELETED') {
+        HapticHelper.light();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('This trip was deleted by the creator'),
+          ),
+        );
+        context.go('/');
+        return;
+      }
       if (notif['eventType'] == 'TRIP_COMPLETION_REQUESTED') {
         final tripId = notif['tripId']?.toString() ?? widget.tripId;
         final tripName =
@@ -554,12 +567,135 @@ class _TripDetailViewState extends State<TripDetailView> {
     );
   }
 
+  Future<void> _showDeleteTripConfirmation(Trip trip) async {
+    final vm = context.read<TripDetailViewModel>();
+    final isCompletedTrip =
+        trip.lifecycleState == TripLifecycle.completed ||
+        trip.lifecycleState == TripLifecycle.completedWithPendingChanges ||
+        trip.lifecycleState == TripLifecycle.settled;
+    final bodyText = isCompletedTrip
+        ? '“${trip.name}” will be removed from your completed trips. If no other active members remain, all expenses, settlements, and notifications will be permanently purged.'
+        : '“${trip.name}” will be removed from your trips. Joined members will automatically see it moved to their completed trips so their final hisab remains viewable.';
+    final ctaLabel = isCompletedTrip ? 'Remove Trip' : 'Delete Forever';
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: const Color(0xFFFFFFFF),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFCBD5E1),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              const Row(
+                children: [
+                  Icon(Icons.delete_forever_rounded, color: Color(0xFFDC2626), size: 24),
+                  SizedBox(width: 10),
+                  Text(
+                    'Delete Trip Permanently?',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                bodyText,
+                style: const TextStyle(
+                  fontSize: 14,
+                  height: 1.45,
+                  color: Color(0xFF475569),
+                ),
+              ),
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(sheetCtx).pop(false),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF0F172A),
+                        side: const BorderSide(color: Color(0xFFE2E8F0)),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.of(sheetCtx).pop(true),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFDC2626),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: Text(
+                        ctaLabel,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      try {
+        await vm.deleteTrip();
+        if (!mounted) return;
+        HapticHelper.success();
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go('/home');
+        }
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not delete trip: $e')),
+        );
+      }
+    }
+  }
+
   void _showCompleteTripConfirmation() {
     final tripDetailVm = context.read<TripDetailViewModel>();
     final trip = tripDetailVm.trip;
     if (trip == null) return;
 
-    final remainingSettlements = tripDetailVm.balanceSummary.simplifiedSettlements;
+    final remainingSettlements = tripDetailVm.balanceSummary.defaultSettlements;
     final totalPendingPaise = remainingSettlements.fold(0, (sum, s) => sum + s.amountInPaise);
 
     if (totalPendingPaise > 0) {
@@ -1169,6 +1305,22 @@ class _TripDetailViewState extends State<TripDetailView> {
     final userNetPaise = balanceSummary.currentUserNetBalanceInPaise;
     final isCreator = user != null && trip.creatorId == user.id;
 
+    if (trip.isDeletedByCreator && !_viewingCreatorDeletedSummary) {
+      return CreatorDeletedTripView(
+        tripName: trip.name,
+        onViewSummary: () {
+          setState(() => _viewingCreatorDeletedSummary = true);
+        },
+        onBackToTrips: () {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go('/home');
+          }
+        },
+      );
+    }
+
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBackground : AppColors.lightBackground,
       appBar: AppBar(
@@ -1247,6 +1399,12 @@ class _TripDetailViewState extends State<TripDetailView> {
                 _showExportSheet(trip, tripDetailVm.expenses, balanceSummary);
               } else if (val == 'leave_trip') {
                 _showLeaveTripConfirmation(trip, user?.id ?? '');
+              } else if (val == 'delete_trip' &&
+                  (isCreator ||
+                      trip.lifecycleState == TripLifecycle.completed ||
+                      trip.lifecycleState == TripLifecycle.completedWithPendingChanges ||
+                      trip.lifecycleState == TripLifecycle.settled)) {
+                _showDeleteTripConfirmation(trip);
               }
             },
             itemBuilder: (ctx) => [
@@ -1257,7 +1415,13 @@ class _TripDetailViewState extends State<TripDetailView> {
                     children: [
                       Icon(Icons.radar_rounded, size: 18, color: AppColors.emeraldPrimary),
                       SizedBox(width: 10),
-                      Text('Nearby Trip Friends', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      Flexible(
+                        child: Text(
+                          'Nearby Trip Friends',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -1267,7 +1431,13 @@ class _TripDetailViewState extends State<TripDetailView> {
                   children: [
                     Icon(Icons.sync_rounded, size: 18, color: AppColors.emeraldPrimary),
                     SizedBox(width: 10),
-                    Text('Sync Trip (Cloud & Nearby)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    Flexible(
+                      child: Text(
+                        'Sync Trip (Cloud & Nearby)',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1278,7 +1448,13 @@ class _TripDetailViewState extends State<TripDetailView> {
                     children: [
                       Icon(Icons.person_add_outlined, size: 18),
                       SizedBox(width: 10),
-                      Text('Add Virtual Member', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      Flexible(
+                        child: Text(
+                          'Add Virtual Member',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -1288,7 +1464,13 @@ class _TripDetailViewState extends State<TripDetailView> {
                   children: [
                     Icon(Icons.history_rounded, size: 18),
                     SizedBox(width: 10),
-                    Text('Activity Log', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    Flexible(
+                      child: Text(
+                        'Activity Log',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1298,7 +1480,13 @@ class _TripDetailViewState extends State<TripDetailView> {
                   children: [
                     Icon(Icons.file_download_outlined, size: 18),
                     SizedBox(width: 10),
-                    Text('Export Financials', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    Flexible(
+                      child: Text(
+                        'Export Financials',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1308,17 +1496,41 @@ class _TripDetailViewState extends State<TripDetailView> {
                   children: [
                     Icon(Icons.logout_rounded, size: 18, color: Color(0xFFDC2626)),
                     SizedBox(width: 10),
-                    Text(
-                      'Leave Trip',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFFDC2626),
+                    Flexible(
+                      child: Text(
+                        'Leave Trip',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFDC2626),
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
+              if (isCreator ||
+                  trip.lifecycleState == TripLifecycle.completed ||
+                  trip.lifecycleState == TripLifecycle.completedWithPendingChanges ||
+                  trip.lifecycleState == TripLifecycle.settled)
+                const PopupMenuItem(
+                  value: 'delete_trip',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete_forever_rounded, size: 18, color: Color(0xFFDC2626)),
+                      SizedBox(width: 10),
+                      Text(
+                        'Delete Trip',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFDC2626),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
           const SizedBox(width: 4),
@@ -1352,9 +1564,34 @@ class _TripDetailViewState extends State<TripDetailView> {
                     gradientColors,
                     l10n,
                     isCreator,
+                    user?.id ?? '',
                   ),
 
                   const SizedBox(height: AppSpacing.md),
+
+                  // Conditional "Payments Remaining" tracker (hidden when empty)
+                  PaymentsRemainingSection(
+                    trip: trip,
+                    expenses: tripDetailVm.expenses,
+                    currentUserId: user?.id ?? '',
+                    onRecordInstallment: (exp, input) async {
+                      await tripDetailVm.recordPartialPayment(
+                        expenseId: exp.id,
+                        paidByMemberId: input.paidByMemberId,
+                        amountInPaise: input.amountInPaise,
+                        currentUserId: user?.id ?? '',
+                        note: input.note,
+                        paymentMethod: input.paymentMethod,
+                      );
+                    },
+                    onTransferCustody: (exp, newCustodianMemberId) async {
+                      await tripDetailVm.transferRemainingCustody(
+                        expenseId: exp.id,
+                        newCustodianMemberId: newCustodianMemberId,
+                        currentUserId: user?.id ?? '',
+                      );
+                    },
+                  ),
 
                   // Actionable Payments & History directly below Settle Up
                   KeyedSubtree(
@@ -1420,7 +1657,9 @@ class _TripDetailViewState extends State<TripDetailView> {
             ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: trip.isDeletedByCreator
+          ? null
+          : FloatingActionButton.extended(
         onPressed: () async {
           HapticHelper.light();
           if (_topLevelTab == 0 || _topLevelTab == 1 || !trip.isJourneyEnabled) {
@@ -1516,8 +1755,14 @@ class _TripDetailViewState extends State<TripDetailView> {
     List<Color> gradientColors,
     AppLocalizations l10n,
     bool isCreator,
+    String currentUserId,
   ) {
     final totalTripPaise = balanceSummary.totalTripSpentInPaise;
+    final myDuesCount = SettlementSheet.filterMySettlements(
+      trip: trip,
+      currentUserId: currentUserId,
+      settlements: balanceSummary.defaultSettlements,
+    ).length;
     final netColor = userNetPaise > 0
         ? (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreenLight)
         : (userNetPaise < 0
@@ -1536,16 +1781,22 @@ class _TripDetailViewState extends State<TripDetailView> {
               // 1. Trip Name (Full breathing room, never truncated)
               Padding(
                 padding: const EdgeInsets.only(right: 68.0),
-                child: Text(
-                  trip.name,
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                child: Hero(
+                  tag: 'trip_title_${trip.id}',
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: Text(
+                      trip.name,
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               const SizedBox(height: 6),
@@ -1620,19 +1871,27 @@ class _TripDetailViewState extends State<TripDetailView> {
                         FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
-                          child: Text(
-                            userNetPaise > 0
-                                ? '+${CurrencyFormatter.formatPaise(userNetPaise, currencyCode: trip.currencyCode)}'
-                                : (userNetPaise < 0
-                                    ? '-${CurrencyFormatter.formatPaise(userNetPaise.abs(), currencyCode: trip.currencyCode)}'
-                                    : CurrencyFormatter.formatPaise(0, currencyCode: trip.currencyCode)),
-                            style: TextStyle(
-                              fontSize: 32,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.6,
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                              color: netColor,
-                            ),
+                          child: TweenAnimationBuilder<int>(
+                            tween: IntTween(begin: 0, end: userNetPaise),
+                            duration: const Duration(milliseconds: 350),
+                            curve: Curves.easeOutCubic,
+                            builder: (context, animatedNetPaise, _) {
+                              final formattedNet = animatedNetPaise > 0
+                                  ? '+${CurrencyFormatter.formatPaise(animatedNetPaise, currencyCode: trip.currencyCode)}'
+                                  : (animatedNetPaise < 0
+                                      ? '-${CurrencyFormatter.formatPaise(animatedNetPaise.abs(), currencyCode: trip.currencyCode)}'
+                                      : CurrencyFormatter.formatPaise(0, currencyCode: trip.currencyCode));
+                              return Text(
+                                formattedNet,
+                                style: TextStyle(
+                                  fontSize: 32,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.6,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                  color: netColor,
+                                ),
+                              );
+                            },
                           ),
                         ),
                       ],
@@ -1655,15 +1914,22 @@ class _TripDetailViewState extends State<TripDetailView> {
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerRight,
-                        child: Text(
-                          CurrencyFormatter.formatPaise(totalTripPaise, currencyCode: trip.currencyCode),
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.3,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                            color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                          ),
+                        child: TweenAnimationBuilder<int>(
+                          tween: IntTween(begin: 0, end: totalTripPaise),
+                          duration: const Duration(milliseconds: 350),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, animatedTotalPaise, _) {
+                            return Text(
+                              CurrencyFormatter.formatPaise(animatedTotalPaise, currencyCode: trip.currencyCode),
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.3,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ],
@@ -1679,8 +1945,8 @@ class _TripDetailViewState extends State<TripDetailView> {
                   children: [
                     Expanded(
                     child: KithButton(
-                      label: balanceSummary.simplifiedSettlements.isNotEmpty
-                          ? '${l10n.tripDetailBtnSettleUp} (${balanceSummary.simplifiedSettlements.length})'
+                      label: myDuesCount > 0
+                          ? '${l10n.tripDetailBtnSettleUp} ($myDuesCount)'
                           : l10n.tripDetailBtnSettleUp,
                       icon: Icons.handshake_outlined,
                       variant: KithButtonVariant.primary,
@@ -1708,28 +1974,34 @@ class _TripDetailViewState extends State<TripDetailView> {
           Positioned(
             right: 0,
             top: 4,
-            child: Container(
-              width: 54,
-              height: 54,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
-                border: Border.all(
-                  color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
-                  width: 1.0,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
+            child: Hero(
+              tag: 'trip_emoji_${trip.id}',
+              child: Material(
+                type: MaterialType.transparency,
+                child: Container(
+                  width: 54,
+                  height: 54,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isDark ? AppColors.darkSurfaceSubtle : AppColors.lightSurfaceSubtle,
+                    border: Border.all(
+                      color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
+                      width: 1.0,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
+                        blurRadius: 10,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                trip.emoji.isNotEmpty ? trip.emoji : '🏝️',
-                style: const TextStyle(fontSize: 26),
+                  alignment: Alignment.center,
+                  child: Text(
+                    trip.emoji.isNotEmpty ? trip.emoji : '🏝️',
+                    style: const TextStyle(fontSize: 26),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1934,7 +2206,9 @@ class _TripDetailViewState extends State<TripDetailView> {
     String currentUserId,
     AppLocalizations l10n,
   ) {
-    final recentExpenses = vm.expenses.take(4).toList();
+    final recentExpenses = ExpenseRepository.sortExpensesNewestFirst(vm.expenses)
+        .take(4)
+        .toList();
     final recentMoments = vm.journeyMoments.take(3).toList();
     final isCreator = trip.creatorId == currentUserId ||
         trip.members.any((m) => m.userId == currentUserId && m.isCreator);
@@ -2379,18 +2653,17 @@ class _TripDetailViewState extends State<TripDetailView> {
                   ),
                 ),
                 if (PartialLedgerPill.shouldShow(expense)) ...[
-                  const SizedBox(height: 6),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: PartialLedgerPill(
-                      expense: expense,
-                      currencyCode: trip.currencyCode,
-                      onTap: () => PartialPaymentLedgerSheet.show(
-                        context,
-                        expense: expense,
-                        trip: trip,
-                        currentUserId: currentUserId,
-                      ),
+                  const SizedBox(height: 4),
+                  Text(
+                    expense.remainingAmountInPaise > 0
+                        ? '${CurrencyFormatter.formatPaise(expense.paidAmountInPaise, currencyCode: trip.currencyCode)} paid • ${CurrencyFormatter.formatPaise(expense.remainingAmountInPaise, currencyCode: trip.currencyCode)} still left'
+                        : 'Paid in full ✓',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: expense.remainingAmountInPaise > 0
+                          ? const Color(0xFFD97706)
+                          : const Color(0xFF16A34A),
                     ),
                   ),
                 ],
@@ -2565,15 +2838,15 @@ class _TripDetailViewState extends State<TripDetailView> {
     final actionableCount = TripPaymentsTab.countActionableItems(
       trip: trip,
       currentUserId: currentUserId,
-      simplifiedSettlements: balanceSummary.simplifiedSettlements,
+      simplifiedSettlements: balanceSummary.defaultSettlements,
       inFlightSettlements: allSettlements,
     );
 
     final subtitle = actionableCount > 0
-        ? '$actionableCount pending action${actionableCount == 1 ? '' : 's'}'
+        ? '$actionableCount pending'
         : (allSettlements.isNotEmpty
             ? 'All settled • ${allSettlements.length} in history'
-            : 'No pending payments');
+            : 'No pending proofs');
 
     return SurfaceCard(
       padding: EdgeInsets.zero,
@@ -2665,40 +2938,54 @@ class _TripDetailViewState extends State<TripDetailView> {
               ),
             ),
           ),
-          AnimatedCrossFade(
-            firstChild: const SizedBox(width: double.infinity, height: 0),
-            secondChild: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.md,
-                0,
-                AppSpacing.md,
-                AppSpacing.md,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Divider(
-                    height: 1,
-                    color: isDark
-                        ? AppColors.darkBorderSubtle
-                        : AppColors.lightBorderSubtle,
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  KithSegmentedControl<int>(
-                    items: const [0, 1],
-                    selectedItem: _paymentsSubTab,
-                    labelBuilder: (idx) => idx == 0 ? 'Payments' : 'History',
-                    badgeBuilder: (idx) =>
-                        idx == 0 && actionableCount > 0 ? actionableCount : null,
-                    onSelected: (idx) => setState(() => _paymentsSubTab = idx),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  if (_paymentsSubTab == 0)
-                    TripPaymentsTab(
+          AnimatedSize(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutQuart,
+            alignment: Alignment.topCenter,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 240),
+              switchInCurve: Curves.easeOutQuart,
+              switchOutCurve: Curves.easeOutQuart,
+              child: _isPaymentsExpanded
+                  ? Padding(
+                      key: const ValueKey('payments_history_expanded'),
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.md,
+                        0,
+                        AppSpacing.md,
+                        AppSpacing.md,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Divider(
+                            height: 1,
+                            color: isDark
+                                ? AppColors.darkBorderSubtle
+                                : AppColors.lightBorderSubtle,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          KithSegmentedControl<int>(
+                            items: const [0, 1],
+                            selectedItem: _paymentsSubTab,
+                            labelBuilder: (idx) => idx == 0 ? 'Payments' : 'History',
+                            badgeBuilder: (idx) =>
+                                idx == 0 && actionableCount > 0 ? actionableCount : null,
+                            onSelected: (idx) => setState(() => _paymentsSubTab = idx),
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 240),
+                            switchInCurve: Curves.easeOutQuart,
+                            switchOutCurve: Curves.easeOutQuart,
+                            child: _paymentsSubTab == 0
+                                ? KeyedSubtree(
+                                    key: const ValueKey('payments_subtab_0'),
+                                    child: TripPaymentsTab(
                       trip: trip,
                       currentUserId: currentUserId,
                       simplifiedSettlements:
-                          balanceSummary.simplifiedSettlements,
+                          balanceSummary.defaultSettlements,
                       inFlightSettlements: allSettlements,
                       onPayViaUpi: (_) async => _showSettlementSheet(),
                       onMarkPaid: (payable, submission) async {
@@ -2793,24 +3080,25 @@ class _TripDetailViewState extends State<TripDetailView> {
                         );
                         await vm.refresh(currentUserId);
                       },
+                                    )
+                                  )
+                                : KeyedSubtree(
+                                    key: const ValueKey('payments_subtab_1'),
+                                    child: TripHistoryTab(
+                                      trip: trip,
+                                      settlements: allSettlements,
+                                      expenses: vm.expenses,
+                                      onViewDetailedHisab: (_, _) => _showSettlementSheet(),
+                                      onTapExpense: (exp) =>
+                                          _showExpenseDetailSheet(exp, trip, currentUserId),
+                                    ),
+                                  ),
+                          ),
+                        ],
+                      ),
                     )
-                  else
-                    TripHistoryTab(
-                      trip: trip,
-                      settlements: allSettlements,
-                      expenses: vm.expenses,
-                      onViewDetailedHisab: (_, _) => _showSettlementSheet(),
-                      onTapExpense: (exp) =>
-                          _showExpenseDetailSheet(exp, trip, currentUserId),
-                    ),
-                ],
-              ),
+                  : const SizedBox.shrink(key: ValueKey('payments_history_collapsed')),
             ),
-            crossFadeState: _isPaymentsExpanded
-                ? CrossFadeState.showSecond
-                : CrossFadeState.showFirst,
-            duration: const Duration(milliseconds: 240),
-            sizeCurve: Curves.easeOutCubic,
           ),
         ],
       ),
@@ -3371,7 +3659,7 @@ class _TripDetailViewState extends State<TripDetailView> {
       );
     }
 
-    final filtered = vm.filteredExpenses;
+    final filtered = ExpenseRepository.sortExpensesNewestFirst(vm.filteredExpenses);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3604,7 +3892,20 @@ class _TripDetailViewState extends State<TripDetailView> {
                             ),
                           ],
                           if (PartialLedgerPill.shouldShow(expense)) ...[
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 4),
+                            Text(
+                              expense.remainingAmountInPaise > 0
+                                  ? '${CurrencyFormatter.formatPaise(expense.paidAmountInPaise, currencyCode: trip.currencyCode)} paid • ${CurrencyFormatter.formatPaise(expense.remainingAmountInPaise, currencyCode: trip.currencyCode)} still left'
+                                  : 'Paid in full ✓',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: expense.remainingAmountInPaise > 0
+                                    ? const Color(0xFFD97706)
+                                    : const Color(0xFF16A34A),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
                             PartialLedgerPill(
                               expense: expense,
                               currencyCode: trip.currencyCode,
@@ -3787,9 +4088,9 @@ class _TripDetailViewState extends State<TripDetailView> {
         const SizedBox(height: AppSpacing.lg),
 
         // Settle Up Button
-        if (balanceSummary.simplifiedSettlements.isNotEmpty)
+        if (balanceSummary.defaultSettlements.isNotEmpty)
           AppButton(
-            text: 'View Simplified Settlements (${balanceSummary.simplifiedSettlements.length})',
+            text: 'View Settlements (${balanceSummary.defaultSettlements.length})',
             icon: Icons.payments_outlined,
             isFullWidth: true,
             onPressed: _showSettlementSheet,
@@ -4294,13 +4595,10 @@ class _TripDetailViewState extends State<TripDetailView> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const SizedBox(
+          const KithSkeletonLoader(
             width: 16,
             height: 16,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.2,
-              color: AppColors.emeraldLight,
-            ),
+            borderRadius: BorderRadius.all(Radius.circular(999)),
           ),
           const SizedBox(width: 10),
           Text(

@@ -203,6 +203,10 @@ class NotificationService {
   final LocalStorageService? _storage;
   final StreamController<AppNotificationItem> _notificationStreamController =
       StreamController<AppNotificationItem>.broadcast();
+  final StreamController<int> _notificationsPurgedController =
+      StreamController<int>.broadcast();
+
+  Stream<int> get onNotificationsPurged => _notificationsPurgedController.stream;
 
   StreamSubscription? _realtimeSubscription;
   RealtimeClient? _realtimeClient;
@@ -221,12 +225,18 @@ class NotificationService {
     });
   }
 
+  bool _shouldDiscardForLeftTrip(String? tripId) {
+    if (tripId == null || tripId.isEmpty) return false;
+    return _storage?.getLeftTripIds().contains(tripId) ?? false;
+  }
+
   void _handleRealtimeEvent(RealtimeTripEvent event) {
     if (event.type == 'notification_created') {
       final notifMap = event.data;
       if (notifMap.isEmpty) return;
       try {
         final parsedItem = AppNotificationItem.fromJson(notifMap);
+        if (_shouldDiscardForLeftTrip(parsedItem.tripId)) return;
         _storage?.addNotification(parsedItem.toJson());
         _notificationStreamController.add(parsedItem);
       } catch (_) {}
@@ -250,6 +260,19 @@ class NotificationService {
     _tripNotificationsEnabled = _storage?.getBool(_prefTripKey) ?? true;
     _settlementNotificationsEnabled = _storage?.getBool(_prefSettlementKey) ?? true;
     _ipoNotificationsEnabled = _storage?.getBool(_prefIpoKey) ?? true;
+    await purgeExpiredCompletedTripNotifications();
+  }
+
+  /// Auto-deletes notifications linked to trips completed >= 7 days ago.
+  Future<int> purgeExpiredCompletedTripNotifications({DateTime? now}) async {
+    final removed =
+        await _storage?.purgeExpiredCompletedTripNotifications(now: now) ?? 0;
+    if (removed > 0) {
+      if (!_notificationsPurgedController.isClosed) {
+        _notificationsPurgedController.add(removed);
+      }
+    }
+    return removed;
   }
 
   Future<void> setPreference(NotificationCategory category, bool enabled) async {
@@ -319,6 +342,9 @@ class NotificationService {
     Map<String, dynamic>? metadata,
     DateTime? timestamp,
   }) async {
+    // Never persist or push notifications for a trip the user has already left
+    if (_shouldDiscardForLeftTrip(tripId)) return;
+
     // Check preference
     if (type == NotificationType.expense && !_expenseNotificationsEnabled) return;
     if (type == NotificationType.trip && !_tripNotificationsEnabled) return;
@@ -419,6 +445,9 @@ class NotificationService {
             final actorName = notifMap['actorName'] as String? ?? data?['actorName'] as String?;
             final tripName = notifMap['tripName'] as String? ?? data?['tripName'] as String?;
             final tripId = notifMap['tripId'] as String? ?? data?['tripId'] as String?;
+            if (_shouldDiscardForLeftTrip(tripId)) {
+              continue;
+            }
             final rawAmt = notifMap['amountInPaise'] ?? data?['amountInPaise'] ?? data?['amount'];
             final amountInPaise = rawAmt is num ? rawAmt.toInt() : (rawAmt is String ? int.tryParse(rawAmt) : null);
 
@@ -451,6 +480,7 @@ class NotificationService {
           }
         }
         await _storage?.addNotificationsBatch(parsedBatch);
+        await purgeExpiredCompletedTripNotifications();
       }
     } catch (_) {
       // Non-blocking background sync
@@ -677,5 +707,6 @@ class NotificationService {
   void dispose() {
     _realtimeSubscription?.cancel();
     _notificationStreamController.close();
+    _notificationsPurgedController.close();
   }
 }

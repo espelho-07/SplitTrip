@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/design_system/kith_motion.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 
@@ -104,13 +105,10 @@ class _ExpenseDetailLoadingSheetState extends State<ExpenseDetailLoadingSheet>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const SizedBox(
+                      const KithSkeletonLoader(
                         width: 14,
                         height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppColors.emeraldLight,
-                        ),
+                        borderRadius: BorderRadius.all(Radius.circular(999)),
                       ),
                       const SizedBox(width: 8),
                       Text(

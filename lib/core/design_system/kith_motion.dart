@@ -14,9 +14,9 @@ const SpringDescription kithSnappySpring = SpringDescription(
 
 /// Shared Kith motion durations.
 abstract final class KithMotionDurations {
-  static const Duration pressIn = Duration(milliseconds: 85);
+  static const Duration pressIn = Duration(milliseconds: 90);
   static const Duration pressOut = Duration(milliseconds: 160);
-  static const Duration routeTransition = Duration(milliseconds: 280);
+  static const Duration routeTransition = Duration(milliseconds: 300);
   static const Duration sheetEntrance = Duration(milliseconds: 260);
   static const Duration navMorph = Duration(milliseconds: 220);
   static const Duration segmentSwitch = Duration(milliseconds: 200);
@@ -354,7 +354,7 @@ class _KithSkeletonLoaderState extends State<KithSkeletonLoader>
     final baseColor =
         isDark ? const Color(0xFF161D24) : const Color(0xFFE2E8F0);
     final highlightColor =
-        isDark ? const Color(0xFF222B34) : const Color(0xFFF1F5F9);
+        isDark ? const Color(0xFF222B34) : const Color(0xFFF8FAFC);
 
     if (reducedMotion) {
       if (_controller.isAnimating) {

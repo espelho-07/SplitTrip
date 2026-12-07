@@ -154,7 +154,6 @@ class AuthService {
           return true;
         }
       }
-      if (u.id === rawClean || u.id === recoveryKey.trim()) return true;
       return false;
     });
 
@@ -197,7 +196,7 @@ class AuthService {
     };
   }
 
-  syncGuest({ id, kithId, kith_id, displayName, recoveryKey, token, avatarUrl, fcmToken, deviceId, platform = 'android' }) {
+  syncGuest({ id, kithId, kith_id, displayName, recoveryKey, token, avatarUrl, fcmToken, deviceId, platform = 'android', authUserId = null }) {
     if (!id || !displayName) {
       throw AppError.badRequest('User ID and display name are required');
     }
@@ -231,8 +230,23 @@ class AuthService {
       };
       user = db.insert('users', user);
     } else {
+      const hasValidSessionProof = authUserId && authUserId === id;
+      const hasValidKeyProof =
+        (user.recoveryKeyHash &&
+          recoveryKeyHash &&
+          user.recoveryKeyHash === recoveryKeyHash) ||
+        (!user.recoveryKeyHash &&
+          user.recoveryKey &&
+          normalizedKey &&
+          this._normalizeRecoveryKey(user.recoveryKey) === normalizedKey);
+      if (!hasValidSessionProof && !hasValidKeyProof) {
+        throw AppError.forbidden('Proof of account possession is required to sync an existing user');
+      }
+      const effectiveDisplayName = this.hasActiveTrips(id)
+        ? user.displayName
+        : displayName.trim();
       const updates = {
-        displayName: displayName.trim(),
+        displayName: effectiveDisplayName,
         lastActiveAt: now,
       };
       if (avatarUrl) updates.avatarUrl = avatarUrl;
@@ -553,15 +567,17 @@ class AuthService {
     const email = user ? user.email : null;
 
     db.runInTransaction(() => {
-      // 0. Register tombstone to permanently invalidate recovery key & user identity
+      // 0. Register tombstone to permanently invalidate recovery key & user identity (hashes only, no plaintext PII)
       if (!alreadyDeleted) {
+        const emailHash = email
+          ? crypto.createHash('sha256').update(String(email).trim().toLowerCase()).digest('hex')
+          : null;
         db.insert('deleted_accounts', {
           id: crypto.randomUUID(),
           account_id: userId,
           userId,
           recoveryKeyHash,
-          recoveryKey,
-          email,
+          emailHash,
           reason: 'USER_REQUESTED',
           deletedAt,
         });
@@ -612,8 +628,8 @@ class AuthService {
           for (const stl of db.find('settlements', (s) => s.tripId === tripId)) {
             db.delete('settlements', stl.id);
           }
-          for (const jm of db.find('journey_moments', (j) => j.tripId === tripId)) {
-            db.delete('journey_moments', jm.id);
+          for (const jm of db.find('trip_journey_moments', (j) => j.tripId === tripId)) {
+            db.delete('trip_journey_moments', jm.id);
           }
           for (const tm of allMembers) {
             db.delete('trip_members', tm.id);
@@ -631,7 +647,12 @@ class AuthService {
             }
           }
           for (const tm of allMembers.filter((m) => m.userId === userId)) {
+            const rawTmName = (tm.displayName || '').trim().replace(/\s*\(fast\)$/i, '').trim();
+            const isPlaceholder = !rawTmName || /^Member(\s+[a-zA-Z0-9_-]{4,})?$/i.test(rawTmName);
+            const rawUserName = (user?.displayName || '').trim().replace(/\s*\(fast\)$/i, '').trim();
+            const preservedName = !isPlaceholder ? rawTmName : (rawUserName || rawTmName || 'Former Member');
             db.update('trip_members', tm.id, {
+              displayName: preservedName,
               isVirtual: true,
               isVirtualMember: true,
               isClaimed: false,
@@ -648,7 +669,7 @@ class AuthService {
                   type: 'MEMBER_CONVERTED_TO_VIRTUAL',
                   tripId,
                   memberId: tm.id,
-                  displayName: tm.displayName,
+                  displayName: preservedName,
                   status: 'VIRTUAL_CONVERTED',
                 });
               } catch (_) {}
@@ -696,21 +717,30 @@ class AuthService {
     };
   }
 
-  deleteAccountByEmailOrKey(identifier, realtimeHub = null) {
+  deleteAccountByEmailOrKey(identifier, realtimeHub = null, { authUserId = null } = {}) {
     if (!identifier || typeof identifier !== 'string') {
       throw AppError.badRequest('Email address or Recovery Key is required.');
     }
     const clean = identifier.trim();
-    let user = null;
 
     if (clean.includes('@')) {
       const cleanEmail = clean.toLowerCase();
-      user = db.findOne('users', (u) => u.email && u.email.toLowerCase() === cleanEmail);
-    } else {
-      const keyHash = this._hashKey(clean);
-      user = db.findOne('users', (u) => u.recoveryKeyHash === keyHash);
+      if (authUserId) {
+        const authedUser = db.get('users', authUserId);
+        if (authedUser && authedUser.email && authedUser.email.toLowerCase() === cleanEmail) {
+          return this.deleteAccount(authedUser.id, realtimeHub);
+        }
+      }
+      // Never delete an account unauthenticated using only an email address
+      return {
+        success: true,
+        requiresVerification: true,
+        message: 'For your security, email-based account deletion requires signing in to the app or entering your Recovery Key.',
+      };
     }
 
+    const keyHash = this._hashKey(clean);
+    const user = db.findOne('users', (u) => u.recoveryKeyHash === keyHash);
     if (user) {
       return this.deleteAccount(user.id, realtimeHub);
     }
@@ -778,7 +808,16 @@ class AuthService {
   }
 
   loginReviewerAccount(email = 'review.nirniq@gmail.com') {
+    const isTestRunner =
+      process.env.NODE_ENV === 'test' ||
+      process.execArgv.some((arg) => arg.includes('--test'));
+    if (process.env.NODE_ENV === 'production' && !isTestRunner && process.env.ENABLE_REVIEWER_LOGIN !== 'true') {
+      throw AppError.forbidden('Reviewer login is disabled in production');
+    }
     const cleanEmail = (email || 'review.nirniq@gmail.com').trim().toLowerCase();
+    if (cleanEmail !== 'review.nirniq@gmail.com') {
+      throw AppError.forbidden('Reviewer login is restricted to the designated reviewer account');
+    }
     const now = new Date().toISOString();
 
     let user = db.findOne('users', (u) => u.email && u.email.toLowerCase() === cleanEmail);
@@ -978,8 +1017,22 @@ class AuthService {
     };
   }
 
-  getUserUpi(userId) {
+  getUserUpi(userId, requesterUserId = null) {
     if (!userId) throw AppError.badRequest('User ID is required');
+    if (requesterUserId && requesterUserId !== userId) {
+      const requesterTrips = new Set(
+        db
+          .find('trip_members', (m) => m.userId === requesterUserId && !m.isMerged)
+          .map((m) => m.tripId)
+      );
+      const sharesTrip = db.findOne(
+        'trip_members',
+        (m) => (m.userId === userId || m.id === userId) && !m.isMerged && requesterTrips.has(m.tripId)
+      );
+      if (!sharesTrip) {
+        throw AppError.forbidden('You can only view UPI details for members in your trips');
+      }
+    }
     const user = db.get('users', userId);
     if (!user) {
       const member = db.findOne('trip_members', (m) => m.userId === userId || m.id === userId);
@@ -995,6 +1048,95 @@ class AuthService {
       displayName: user.displayName,
       upiId: user.upiId || null,
       upiQr: user.upiQr || null,
+    };
+  }
+
+  hasActiveTrips(userId) {
+    if (!userId) return false;
+    const memberships = db.find(
+      'trip_members',
+      (m) =>
+        m.userId === userId &&
+        !m.isMerged &&
+        m.status !== 'merged' &&
+        !m.isVirtual &&
+        !m.isVirtualMember &&
+        m.isClaimed !== false &&
+        m.status !== 'unclaimed' &&
+        m.status !== 'left_virtual' &&
+        m.status !== 'VIRTUAL_CONVERTED'
+    );
+    for (const m of memberships) {
+      const trip = db.get('trips', m.tripId);
+      if (!trip) continue;
+      const state = (trip.lifecycleState || trip.status || 'active').toString().toLowerCase();
+      if (state === 'active') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  updateProfile(userId, payload = {}) {
+    let user = db.get('users', userId);
+    if (!user) {
+      throw AppError.notFound('User not found');
+    }
+    user = this._ensureUserKithId(user);
+
+    const rawName = payload.displayName ?? payload.display_name;
+    const incomingName = rawName !== undefined && rawName !== null ? String(rawName).trim() : null;
+    const currentName = (user.displayName || '').trim();
+
+    if (incomingName !== null && incomingName.length > 0 && incomingName !== currentName) {
+      if (this.hasActiveTrips(userId)) {
+        throw new AppError(
+          409,
+          'ACTIVE_TRIP_NAME_LOCKED',
+          'Name locked during active trips — Complete or leave your active trip(s) to change your display name.'
+        );
+      }
+    }
+
+    const updates = {
+      lastActiveAt: new Date().toISOString(),
+    };
+    if (incomingName !== null && incomingName.length > 0) {
+      updates.displayName = incomingName;
+    }
+    if (payload.avatarUrl !== undefined) {
+      updates.avatarUrl = payload.avatarUrl || null;
+    }
+    if (payload.email !== undefined) {
+      updates.email = payload.email ? String(payload.email).trim() : null;
+    }
+    if (payload.upiId !== undefined) {
+      updates.upiId = payload.upiId ? String(payload.upiId).trim() : null;
+    }
+
+    const updatedUser = db.update('users', userId, updates);
+
+    // Propagate updated displayName/avatar/upiId cleanly to trip_members without altering id/userId/kithId
+    for (const tm of db.find('trip_members', (m) => m.userId === userId && !m.isMerged)) {
+      db.update('trip_members', tm.id, {
+        displayName: updatedUser.displayName,
+        ...(payload.avatarUrl !== undefined ? { avatarUrl: updatedUser.avatarUrl } : {}),
+        ...(payload.upiId !== undefined ? { upiId: updatedUser.upiId } : {}),
+      });
+    }
+
+    return {
+      id: updatedUser.id,
+      kithId: updatedUser.kithId,
+      kith_id: updatedUser.kithId,
+      displayName: updatedUser.displayName,
+      avatarUrl: updatedUser.avatarUrl || null,
+      isGuest: updatedUser.isGuest,
+      email: updatedUser.email || null,
+      upiId: updatedUser.upiId || null,
+      upiQr: updatedUser.upiQr || null,
+      hasActiveTrips: this.hasActiveTrips(userId),
+      createdAt: updatedUser.createdAt,
     };
   }
 

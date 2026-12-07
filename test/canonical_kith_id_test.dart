@@ -268,11 +268,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Kith ID'), findsOneWidget);
-      expect(find.text('KITH-PROF-8822'), findsOneWidget);
+      expect(find.text('Kith ID: KITH-PROF-8822'), findsOneWidget);
 
-      await tester.scrollUntilVisible(find.text('KITH-PROF-8822'), 150);
-      await tester.tap(find.text('KITH-PROF-8822'));
+      await tester.scrollUntilVisible(find.text('Kith ID: KITH-PROF-8822'), 150);
+      await tester.tap(find.text('Kith ID: KITH-PROF-8822'));
       await tester.pumpAndSettle();
 
       expect(copiedClipboardText, equals('KITH-PROF-8822'));

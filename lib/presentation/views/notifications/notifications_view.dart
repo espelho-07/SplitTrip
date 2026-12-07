@@ -93,6 +93,12 @@ class _NotificationsViewState extends State<NotificationsView> {
       if (mounted) setState(() => _isInitialLoading = false);
       return;
     }
+    final notifService = Provider.of<NotificationService?>(context, listen: false);
+    if (notifService != null) {
+      await notifService.purgeExpiredCompletedTripNotifications();
+    } else {
+      await storage.purgeExpiredCompletedTripNotifications();
+    }
     final raw = storage.getSavedNotifications();
     if (!mounted) return;
     setState(() {

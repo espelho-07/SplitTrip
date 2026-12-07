@@ -35,6 +35,7 @@ class BalanceSummary {
   final List<DebtTransfer> debtsToPay;
   final List<DebtTransfer> debtsToReceive;
   final List<SettlementTransaction> simplifiedSettlements;
+  final List<SettlementTransaction> pairwiseSettlements;
 
   const BalanceSummary({
     required this.totalTripSpentInPaise,
@@ -45,11 +46,25 @@ class BalanceSummary {
     required this.debtsToPay,
     required this.debtsToReceive,
     required this.simplifiedSettlements,
+    this.pairwiseSettlements = const [],
   });
 
   bool get isCurrentUserOwed => currentUserNetBalanceInPaise > 0;
   bool get isCurrentUserInDebt => currentUserNetBalanceInPaise < 0;
   bool get isCurrentUserSettled => currentUserNetBalanceInPaise == 0;
+
+  /// Default settlement list: direct pairwise person-by-person netting.
+  /// Falls back to [simplifiedSettlements] only when [pairwiseSettlements]
+  /// was not populated (e.g., legacy serialized snapshots).
+  List<SettlementTransaction> get defaultSettlements =>
+      pairwiseSettlements.isNotEmpty || simplifiedSettlements.isEmpty
+          ? pairwiseSettlements
+          : simplifiedSettlements;
+
+  /// Returns either [simplifiedSettlements] (when [simplify] is true) or
+  /// [defaultSettlements] (pairwise person-by-person by default).
+  List<SettlementTransaction> activeSettlements({bool simplify = false}) =>
+      simplify ? simplifiedSettlements : defaultSettlements;
 
   Map<String, dynamic> toJson() => {
     'totalTripSpendingInPaise': totalTripSpentInPaise,
@@ -60,6 +75,7 @@ class BalanceSummary {
     'debtsToPay': debtsToPay.map((d) => d.toJson()).toList(),
     'debtsToReceive': debtsToReceive.map((d) => d.toJson()).toList(),
     'simplifiedSettlements': simplifiedSettlements.map((s) => s.toJson()).toList(),
+    'pairwiseSettlements': pairwiseSettlements.map((s) => s.toJson()).toList(),
   };
 
   factory BalanceSummary.fromJson(Map<String, dynamic> json) {
@@ -70,6 +86,13 @@ class BalanceSummary {
     final settlements = rawSettlements
         .map((s) => SettlementTransaction.fromJson(s as Map<String, dynamic>))
         .toList();
+
+    final rawPairwise = json['pairwiseSettlements'] as List?;
+    final pairwise = rawPairwise != null
+        ? rawPairwise
+            .map((s) => SettlementTransaction.fromJson(s as Map<String, dynamic>))
+            .toList()
+        : settlements;
 
     final rawToPay = json['debtsToPay'] as List? ?? [];
     final debtsToPay = rawToPay
@@ -91,6 +114,7 @@ class BalanceSummary {
       debtsToPay: debtsToPay,
       debtsToReceive: debtsToReceive,
       simplifiedSettlements: settlements,
+      pairwiseSettlements: pairwise,
     );
   }
 
@@ -104,6 +128,7 @@ class BalanceSummary {
       debtsToPay: [],
       debtsToReceive: [],
       simplifiedSettlements: [],
+      pairwiseSettlements: [],
     );
   }
 }

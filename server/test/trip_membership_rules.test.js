@@ -114,18 +114,18 @@ describe('Trip Membership Rules: Leave Trip & Creator-Only Virtual Members', () 
       100000
     );
 
-    // 5. Creator leaves trip -> transfers host to earliest remaining real member or auto-archives
+    // 5. Creator cannot leave trip -> blocked with 403 CREATOR_CANNOT_LEAVE
     const charlie = (await api('POST', '/api/auth/guest', null, { displayName: 'Charlie' })).body.data;
     await api('POST', '/api/trips/join', charlie.token, { inviteCode: trip.inviteCode });
     const creatorLeave = await api('POST', `/api/trips/${trip.id}/leave`, creator.token, {});
-    assert.equal(creatorLeave.status, 200);
-    assert.equal(creatorLeave.body.data.convertedToVirtual, true);
-    assert.equal(creatorLeave.body.data.trip.creatorId, charlie.userId || creatorLeave.body.data.trip.creatorId);
+    assert.equal(creatorLeave.status, 403);
+    assert.equal(creatorLeave.body.error?.code, 'CREATOR_CANNOT_LEAVE');
+    assert.match(creatorLeave.body.error?.message || '', /can't leave as you are the creator/i);
 
-    // Last real member leaves -> trip auto-archives cleanly
-    const lastLeave = await api('POST', `/api/trips/${trip.id}/leave`, charlie.token, {});
-    assert.equal(lastLeave.status, 200);
-    assert.equal(lastLeave.body.data.trip.lifecycleState, 'settled');
+    // Non-creator member Charlie can leave cleanly -> converted to VIRTUAL
+    const charlieLeave = await api('POST', `/api/trips/${trip.id}/leave`, charlie.token, {});
+    assert.equal(charlieLeave.status, 200);
+    assert.equal(charlieLeave.body.data.convertedToVirtual, true);
   });
 
   test('Production DatabaseManager fails fast when NODE_ENV=production and DATABASE_URL is missing', async () => {

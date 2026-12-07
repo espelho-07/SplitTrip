@@ -131,6 +131,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('1 pending offline'), findsOneWidget);
+    // When peerCount is 0, NearbySyncBadge stays hidden to avoid clutter
+    expect(find.text('1 pending offline'), findsNothing);
   });
 }

@@ -8,12 +8,19 @@ const notificationRoutes = require('./routes/notification_routes');
 const versionRoutes = require('./routes/version_routes');
 const webRoutes = require('./routes/web_routes');
 const { errorHandler } = require('./middleware/error_handler');
-const { authLimiter, mutationLimiter, syncLimiter, readLimiter } = require('./middleware/rate_limiter');
+const { authSessionLimiter, mutationLimiter, syncLimiter, readLimiter } = require('./middleware/rate_limiter');
 const { dbManager } = require('./db/db_manager');
 const { storageRetentionService } = require('./services/storage_retention_service');
 const env = require('./config/env');
 
 const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  next();
+});
 
 // Health Probes for Cloud Load Balancers & Render Deployments
 const healthHandler = async (req, res) => {
@@ -50,7 +57,7 @@ const healthHandler = async (req, res) => {
       res.status(503).json({
         status: 'error',
         db: 'disconnected',
-        error: err.message,
+        error: isProd ? 'Database unavailable' : err.message,
       });
     }
   } else {
@@ -129,10 +136,11 @@ app.get('/ready', async (req, res) => {
       res.status(503).json(result);
     }
   } catch (err) {
+    const isProd = process.env.NODE_ENV === 'production';
     res.status(503).json({
       status: 'not_ready',
       service: 'kith-backend',
-      error: err.message,
+      error: isProd ? 'Service unavailable' : err.message,
     });
   }
 });
@@ -151,7 +159,16 @@ if (env.NODE_ENV !== 'test') {
 
 // Mount Routes with Tiered Rate Limiting
 app.use('/', webRoutes);
-app.use('/api/auth', authLimiter, authRoutes);
+app.use('/api/auth', authSessionLimiter, authRoutes);
+app.patch('/api/users/me', mutationLimiter, require('./middleware/auth').authMiddleware, (req, res, next) => {
+  try {
+    const authService = require('./services/auth_service');
+    const updated = authService.updateProfile(req.user.id, req.body || {});
+    res.status(200).json({ data: updated });
+  } catch (e) {
+    next(e);
+  }
+});
 app.use('/api/trips', mutationLimiter, tripRoutes);
 app.use('/api/trips/:tripId/expenses', mutationLimiter, expenseRoutes);
 app.use('/api/personal', mutationLimiter, personalRoutes);

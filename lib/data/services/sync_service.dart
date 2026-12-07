@@ -33,10 +33,12 @@ enum MutationType {
   convertMemberToVirtual,
   mergeVirtualMember,
   updateTripLifecycle,
+  deleteTrip,
   addExpense,
   updateExpense,
   deleteExpense,
   recordExpensePartialPayment,
+  transferExpenseCustody,
   createPersonalExpense,
   updatePersonalExpense,
   deletePersonalExpense,
@@ -1333,6 +1335,7 @@ class SyncService {
           break;
 
         case MutationType.updateExpense:
+        case MutationType.transferExpenseCustody:
           if (tripId != null) {
             final expId =
                 payload['id'] as String? ?? payload['expenseId'] as String?;
@@ -1564,12 +1567,18 @@ class SyncService {
         case MutationType.removeMember:
         case MutationType.convertMemberToVirtual:
         case MutationType.mergeVirtualMember:
+        case MutationType.deleteTrip:
           final trips = storage.getSavedTrips();
           final tId =
               payload['id'] as String? ??
               payload['tripId'] as String? ??
               mutation.tripId;
           if (tId != null) {
+            if (mutation.type == MutationType.deleteTrip) {
+              await storage.deleteTripCascade(tId);
+              _eventBus?.emit(TripDeletedEvent(tripId: tId));
+              return true;
+            }
             final idx = trips.indexWhere((t) => t['id'] == tId);
             if (idx != -1) {
               final existingTrip = Trip.fromJson(trips[idx]);
@@ -2217,6 +2226,7 @@ class SyncService {
       case MutationType.createJourneyMoment:
         return 2;
       case MutationType.recordExpensePartialPayment:
+      case MutationType.transferExpenseCustody:
       case MutationType.confirmTripSettlement:
       case MutationType.disputeTripSettlement:
       case MutationType.submitSettlementProof:
@@ -2228,6 +2238,7 @@ class SyncService {
       case MutationType.removeMember:
       case MutationType.convertMemberToVirtual:
       case MutationType.mergeVirtualMember:
+      case MutationType.deleteTrip:
         return 3;
     }
   }
@@ -2510,6 +2521,23 @@ class SyncService {
               '[SyncService] Client error ${e.statusCode} for mutation ${mutation.id}: ${e.message}',
             );
             _lastErrorMessage = e.message;
+            if (e.statusCode == 429) {
+              debugPrint(
+                '[SyncService] Rate limited (429). Pausing background sync retries.',
+              );
+              _isAuthPaused = true;
+              _reconnectBackoffTimer?.cancel();
+              _reconnectBackoffTimer = null;
+              _reconnectAttempt = 0;
+              _setStatus(SyncStatus.error);
+              await _updateMutationAttempt(
+                mutation.id,
+                mutation.retryCount,
+                errorMessage: e.message,
+                syncState: SyncState.localPending,
+              );
+              break;
+            }
             if (e.statusCode == 401) {
               bool refreshedAndSucceeded = false;
               ApiException? retryApiError;
@@ -3545,8 +3573,11 @@ await _cloudSync.syncTrip(
               }
             }
             break;
+          case MutationType.deleteTrip:
+            break;
           case MutationType.addExpense:
           case MutationType.updateExpense:
+          case MutationType.transferExpenseCustody:
 await _cloudSync.syncExpense(payload, accountId: accountId);
             break;
           case MutationType.recordExpensePartialPayment:
@@ -3647,6 +3678,17 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
         final memberId =
             payload['memberId'] as String? ?? payload['id'] as String;
         await apiClient.delete('/trips/$tripId/members/$memberId');
+        break;
+
+      case MutationType.deleteTrip:
+        final tripId = mutation.payload['tripId'] as String;
+        await apiClient.deleteWithOptions(
+          '/trips/$tripId',
+          body: {
+            'clientMutationId': mutation.clientMutationId,
+            'client_mutation_id': mutation.clientMutationId,
+          },
+        );
         break;
 
       case MutationType.convertMemberToVirtual:
@@ -3756,6 +3798,30 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
           await apiClient.put(
             '/trips/$tripId/expenses/$expenseId',
             body: expensePayload,
+          );
+        }
+        break;
+
+      case MutationType.transferExpenseCustody:
+        final tripId = mutation.tripId ?? (mutation.payload['tripId'] as String?) ?? '';
+        final expenseId =
+            payload['expenseId']?.toString() ??
+            payload['id']?.toString() ??
+            '';
+        final targetMemberId =
+            payload['targetMemberId']?.toString() ??
+            payload['newCustodianMemberId']?.toString() ??
+            payload['remainingCustodianMemberId']?.toString() ??
+            '';
+        if (tripId.isNotEmpty && expenseId.isNotEmpty && targetMemberId.isNotEmpty) {
+          await apiClient.patch(
+            '/trips/$tripId/expenses/$expenseId/custody',
+            body: {
+              'targetMemberId': targetMemberId,
+              'newCustodianMemberId': targetMemberId,
+              'clientMutationId': mutation.clientMutationId,
+              'client_mutation_id': mutation.clientMutationId,
+            },
           );
         }
         break;

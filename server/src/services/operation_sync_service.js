@@ -65,7 +65,7 @@ class OperationSyncService {
       };
     }
 
-    const opType = (operation.type || '').toString().trim();
+    const opType = (operation.type || operation.operationType || '').toString().trim();
     const payload = operation.payload || {};
     const now = new Date().toISOString();
     let entityId = payload.id || null;
@@ -122,9 +122,42 @@ class OperationSyncService {
           remainingAmountInPaise: payload.remainingAmountInPaise,
           paymentStatus: payload.paymentStatus,
           partialPayments: payload.partialPayments,
+          remainingCustodianMemberId:
+            payload.remainingCustodianMemberId ?? payload.remaining_custodian_member_id,
         }, realtimeHub);
         entityId = expenseId;
         result = { expenseId, expense: res.expense };
+        break;
+      }
+
+      case 'transferCustody':
+      case 'transferExpenseCustody':
+      case 'TRANSFER_EXPENSE_CUSTODY':
+      case 'EXPENSE_CUSTODY_TRANSFERRED': {
+        const expenseId = payload.expenseId || payload.expense_id || payload.id;
+        if (!expenseId) throw AppError.badRequest('Expense ID required for custody transfer');
+        const targetMemberId =
+          payload.targetMemberId ||
+          payload.newCustodianMemberId ||
+          payload.remainingCustodianMemberId ||
+          payload.remaining_custodian_member_id;
+        const updatedExpense = expenseService.transferRemainingCustody(
+          user,
+          tripId,
+          expenseId,
+          {
+            targetMemberId,
+            newCustodianMemberId: targetMemberId,
+            clientMutationId: cleanClientMutationId,
+          },
+          realtimeHub
+        );
+        entityId = expenseId;
+        result = {
+          expenseId,
+          remainingCustodianMemberId: updatedExpense.remainingCustodianMemberId,
+          expense: updatedExpense,
+        };
         break;
       }
 

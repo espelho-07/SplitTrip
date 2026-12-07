@@ -13,6 +13,9 @@ class ExpenseService {
    * Reopens a completed/settled trip back to active when a financial mutation occurs.
    */
   _reopenIfCompleted(trip, now) {
+    if (trip.isDeletedByCreator) {
+      throw AppError.forbidden('This trip was deleted by the creator and is a read-only archive');
+    }
     if (
       trip.lifecycleState === 'completed' ||
       trip.lifecycleState === 'completed_with_pending_changes' ||
@@ -77,6 +80,37 @@ class ExpenseService {
       ...s,
       amountInPaise: baseShares[i],
     }));
+  }
+
+  _resolvePlaceholderDisplayName(tripId, memberId, preferredName = null) {
+    const isSynthetic = (n) =>
+      !n || !String(n).trim() || /^Member(\s+[a-zA-Z0-9_-]{4,})?(\s*\(fast\))?$/i.test(String(n).trim());
+    if (!isSynthetic(preferredName)) return String(preferredName).trim();
+
+    const user = memberId ? db.get('users', memberId) : null;
+    if (user && !isSynthetic(user.displayName)) return user.displayName.trim();
+
+    if (tripId && memberId) {
+      const exp = db.findOne(
+        'expenses',
+        (e) => e.tripId === tripId && e.paidById === memberId && !isSynthetic(e.paidByName)
+      );
+      if (exp) return exp.paidByName.trim();
+
+      const stlFrom = db.findOne(
+        'settlements',
+        (s) => s.tripId === tripId && s.fromMemberId === memberId && !isSynthetic(s.payerName)
+      );
+      if (stlFrom) return stlFrom.payerName.trim();
+
+      const stlTo = db.findOne(
+        'settlements',
+        (s) => s.tripId === tripId && s.toMemberId === memberId && !isSynthetic(s.recipientName)
+      );
+      if (stlTo) return stlTo.recipientName.trim();
+    }
+
+    return 'Traveler';
   }
 
   derivePaymentStatus({ amountInPaise, paidAmountInPaise, isPartialPaymentEnabled }) {
@@ -244,6 +278,7 @@ class ExpenseService {
     isPartialPaymentEnabled = false,
     paidAmountInPaise = undefined,
     partialPayments = null,
+    remainingCustodianMemberId = null,
   }, realtimeHub = null) {
     return db.runInTransaction(() => {
       const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
@@ -286,8 +321,8 @@ class ExpenseService {
       throw AppError.badRequest('Expense title is required');
     }
 
-    if (!Number.isInteger(amountInPaise) || amountInPaise <= 0) {
-      throw AppError.badRequest('Amount must be a positive integer in smallest currency units (paise)');
+    if (!Number.isSafeInteger(amountInPaise) || amountInPaise <= 0) {
+      throw AppError.badRequest('Amount must be a positive safe integer in smallest currency units (paise)');
     }
 
     const trip = db.get('trips', tripId);
@@ -372,7 +407,7 @@ class ExpenseService {
           member = {
             id: pId,
             tripId,
-            displayName: `Member ${pId.replace(/^mbr_/, '').substring(0, 6)}`,
+            displayName: this._resolvePlaceholderDisplayName(tripId, pId),
             role: 'member',
             isVirtual: true,
             claimToken: `clm_${crypto.randomUUID().replace(/-/g, '').substring(0, 8)}`,
@@ -409,7 +444,7 @@ class ExpenseService {
         payerMember = {
           id: paidById,
           tripId,
-          displayName: `Member ${paidById.replace(/^mbr_/, '').substring(0, 6)}`,
+          displayName: this._resolvePlaceholderDisplayName(tripId, paidById),
           role: 'member',
           isVirtual: true,
           claimToken: `clm_${crypto.randomUUID().replace(/-/g, '').substring(0, 8)}`,
@@ -451,7 +486,7 @@ class ExpenseService {
         member = {
           id: split.memberId,
           tripId,
-          displayName: split.displayName || `Member ${split.memberId.replace(/^mbr_/, '').substring(0, 6)}`,
+          displayName: this._resolvePlaceholderDisplayName(tripId, split.memberId, split.displayName),
           role: 'member',
           isVirtual: true,
           claimToken: `clm_${crypto.randomUUID().replace(/-/g, '').substring(0, 8)}`,
@@ -558,6 +593,9 @@ class ExpenseService {
       paidAmountInPaise: effectivePaidPaise,
       remainingAmountInPaise: effectiveRemainingPaise,
       paymentStatus,
+      remainingCustodianMemberId: partialEnabled
+        ? (remainingCustodianMemberId || payerMember.id)
+        : null,
       partialPayments: persistedPartialPayments,
       isLateReconciled,
       createdByUserId: user.id,
@@ -646,7 +684,7 @@ class ExpenseService {
     });
   }
 
-  updateExpense(user, tripId, expenseId, { clientMutationId = null, title, amountInPaise, amount, category = 'general', paidById, paidByMap = null, splitType = 'equal', splits = [], voiceTranscript, receiptUrl, updatedAt: clientUpdatedAt = null, baseExpense = null, isPartialPaymentEnabled = undefined, paidAmountInPaise = undefined, partialPayments = undefined }, realtimeHub = null) {
+  updateExpense(user, tripId, expenseId, { clientMutationId = null, title, amountInPaise, amount, category = 'general', paidById, paidByMap = null, splitType = 'equal', splits = [], voiceTranscript, receiptUrl, updatedAt: clientUpdatedAt = null, baseExpense = null, isPartialPaymentEnabled = undefined, paidAmountInPaise = undefined, partialPayments = undefined, remainingCustodianMemberId = undefined }, realtimeHub = null) {
     return db.runInTransaction(() => {
     const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
     if (cleanMutationId) {
@@ -903,7 +941,7 @@ class ExpenseService {
           member = {
             id: pId,
             tripId,
-            displayName: `Member ${pId.replace(/^mbr_/, '').substring(0, 6)}`,
+            displayName: this._resolvePlaceholderDisplayName(tripId, pId),
             role: 'member',
             isVirtual: true,
             claimToken: `clm_${crypto.randomUUID().replace(/-/g, '').substring(0, 8)}`,
@@ -940,7 +978,7 @@ class ExpenseService {
         payerMember = {
           id: paidById,
           tripId,
-          displayName: `Member ${paidById.replace(/^mbr_/, '').substring(0, 6)}`,
+          displayName: this._resolvePlaceholderDisplayName(tripId, paidById),
           role: 'member',
           isVirtual: true,
           claimToken: `clm_${crypto.randomUUID().replace(/-/g, '').substring(0, 8)}`,
@@ -974,7 +1012,7 @@ class ExpenseService {
         member = {
           id: split.memberId,
           tripId,
-          displayName: split.displayName || `Member ${split.memberId.replace(/^mbr_/, '').substring(0, 6)}`,
+          displayName: this._resolvePlaceholderDisplayName(tripId, split.memberId, split.displayName),
           role: 'member',
           isVirtual: true,
           claimToken: `clm_${crypto.randomUUID().replace(/-/g, '').substring(0, 8)}`,
@@ -1015,6 +1053,10 @@ class ExpenseService {
       paidAmountInPaise: nextPaidPaise,
       remainingAmountInPaise: nextRemainingPaise,
       paymentStatus: nextStatus,
+      remainingCustodianMemberId:
+        remainingCustodianMemberId !== undefined
+          ? remainingCustodianMemberId
+          : (existing.remainingCustodianMemberId || (nextPartialEnabled ? payerMember.id : null)),
       partialPayments: nextLedger.sort((a, b) => new Date(a.paidAt) - new Date(b.paidAt)),
       updatedAt: now,
     };
@@ -1099,6 +1141,8 @@ class ExpenseService {
         paidAmountInPaise: paidPaise,
         remainingAmountInPaise: remainingPaise,
         paymentStatus,
+        remainingCustodianMemberId:
+          e.remainingCustodianMemberId || (isPartial ? e.paidById : null),
         partialPayments: ledger.length > 0 ? ledger : (e.partialPayments || []),
       };
     });
@@ -1186,6 +1230,20 @@ class ExpenseService {
         const balanceSummary = this.getBalanceSummary(tripId, user.id);
         return { payment: existingPayment, expense: refreshedExpense, balanceSummary, idempotentReplay: true };
       }
+    }
+
+    if (!this._canManageRemainingCustody(expense, trip, authMember, user.id)) {
+      throw AppError.forbidden(
+        'Only the remaining payment custodian can record this installment',
+        'CUSTODY_FORBIDDEN'
+      );
+    }
+
+    if (!this._canManageRemainingCustody(expense, trip, authMember, user.id)) {
+      throw AppError.forbidden(
+        'Only the remaining payment custodian can record this installment',
+        'CUSTODY_FORBIDDEN'
+      );
     }
 
     if (!Number.isInteger(amountInPaise) || amountInPaise <= 0) {
@@ -1309,6 +1367,112 @@ class ExpenseService {
 
     return { payment, expense: updatedExpense, balanceSummary };
     });
+  }
+
+  _canManageRemainingCustody(expense, trip, authMember, userId) {
+    const custodianId = expense.remainingCustodianMemberId || expense.paidById;
+    const custodian = db.findOne(
+      'trip_members',
+      (m) =>
+        m.tripId === trip.id &&
+        !m.isMerged &&
+        (m.id === custodianId || m.userId === custodianId)
+    );
+    if (!custodian || custodian.isVirtual === true || custodian.isVirtualMember === true) {
+      return (
+        trip.creatorId === userId ||
+        authMember.role === 'creator' ||
+        (authMember.isVirtual !== true && authMember.isVirtualMember !== true)
+      );
+    }
+    return authMember.id === custodian.id;
+  }
+
+  transferRemainingCustody(
+    user,
+    tripId,
+    expenseId,
+    { newCustodianMemberId, targetMemberId, clientMutationId = null } = {},
+    realtimeHub = null
+  ) {
+    const cleanMutationId = clientMutationId ? String(clientMutationId).trim() : null;
+    if (cleanMutationId) {
+      const processed = db.getProcessedMutation(cleanMutationId);
+      if (processed && processed.tripId === tripId && processed.entityId === expenseId) {
+        const existingExpense = db.get('expenses', expenseId);
+        if (existingExpense) return existingExpense;
+      }
+    }
+
+    const trip = db.get('trips', tripId);
+    if (!trip) throw AppError.notFound('Trip not found');
+
+    const authMember = db.findOne(
+      'trip_members',
+      (m) => m.tripId === tripId && m.userId === user.id && !m.isMerged
+    );
+    if (!authMember) throw AppError.forbidden('Not authorized for this trip');
+
+    const expense = db.get('expenses', expenseId);
+    if (!expense || expense.tripId !== tripId || expense.isDeleted) {
+      throw AppError.notFound('Expense not found');
+    }
+
+    if (!this._canManageRemainingCustody(expense, trip, authMember, user.id)) {
+      throw AppError.forbidden(
+        'Only the current custodian can transfer remaining payment custody',
+        'CUSTODY_FORBIDDEN'
+      );
+    }
+
+    const effectiveTargetId = targetMemberId || newCustodianMemberId;
+    const targetMember = db.findOne(
+      'trip_members',
+      (m) =>
+        m.tripId === tripId &&
+        !m.isMerged &&
+        (m.id === effectiveTargetId || m.userId === effectiveTargetId)
+    );
+    if (!targetMember) {
+      throw AppError.badRequest('Target custodian member is not part of this trip');
+    }
+
+    const now = new Date().toISOString();
+    const updatedExpense = db.update('expenses', expenseId, {
+      ...expense,
+      remainingCustodianMemberId: targetMember.id,
+      updatedAt: now,
+    });
+
+    const newRevision = (trip.revision || 1) + 1;
+    db.update('trips', tripId, { updatedAt: now, revision: newRevision });
+
+    if (cleanMutationId) {
+      db.recordProcessedMutation({
+        clientMutationId: cleanMutationId,
+        tripId,
+        entityId: expenseId,
+        entityType: 'expense',
+        operationType: 'transferCustody',
+        actorUserId: user.id,
+        result: { remainingCustodianMemberId: targetMember.id },
+      });
+    }
+
+    if (realtimeHub) {
+      realtimeHub.broadcastToTrip(tripId, 'expense_updated', {
+        tripId,
+        expense: updatedExpense,
+      });
+      realtimeHub.broadcastToTrip(tripId, 'EXPENSE_CUSTODY_TRANSFERRED', {
+        tripId,
+        expenseId,
+        expense: updatedExpense,
+        remainingCustodianMemberId: targetMember.id,
+      });
+    }
+
+    return updatedExpense;
   }
 
   deleteExpense(tripId, expenseId, user, realtimeHub = null, { clientMutationId = null } = {}) {

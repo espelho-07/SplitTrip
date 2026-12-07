@@ -1,6 +1,6 @@
 library;
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
 
 /// Supported build and release tracks for Kith.
 enum AppFlavor {
@@ -103,6 +103,7 @@ class AppConfig {
 
 
   static void setOverrideUrls({String? baseUrl, String? wsUrl}) {
+    if (kReleaseMode) return;
 
     _overrideBaseUrl = baseUrl;
 
@@ -113,6 +114,7 @@ class AppConfig {
 
 
   static void setCustomServerUrl(String? url) {
+    if (kReleaseMode) return;
 
     if (url == null || url.trim().isEmpty) {
 

@@ -67,11 +67,17 @@ class RateLimiter {
   }
 }
 
-// Configured Tiered Rate Limiters
-const authLimiter = new RateLimiter({
-  name: 'auth',
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 30, // 30 auth requests per 15 min
+// Configured Tiered Rate Limiters (short 1-minute windows prevent multi-minute lockouts)
+const authLoginLimiter = new RateLimiter({
+  name: 'auth_login',
+  windowMs: 60 * 1000, // 1 minute
+  max: 30, // 30 login/recovery attempts / min
+});
+
+const authSessionLimiter = new RateLimiter({
+  name: 'auth_session',
+  windowMs: 60 * 1000, // 1 minute
+  max: 120, // 120 session refresh / profile / status requests / min
 });
 
 const mutationLimiter = new RateLimiter({
@@ -94,9 +100,18 @@ const readLimiter = new RateLimiter({
 
 module.exports = {
   RateLimiter,
-  authLimiter: authLimiter.middleware(),
+  authLimiter: authSessionLimiter.middleware(),
+  authLoginLimiter: authLoginLimiter.middleware(),
+  authSessionLimiter: authSessionLimiter.middleware(),
   mutationLimiter: mutationLimiter.middleware(),
   syncLimiter: syncLimiter.middleware(),
   readLimiter: readLimiter.middleware(),
-  instances: { authLimiter, mutationLimiter, syncLimiter, readLimiter },
+  instances: {
+    authLimiter: authSessionLimiter,
+    authLoginLimiter,
+    authSessionLimiter,
+    mutationLimiter,
+    syncLimiter,
+    readLimiter,
+  },
 };

@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' show PlatformDispatcher;
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -11,6 +13,7 @@ import 'core/config/supabase_config.dart';
 import 'core/events/app_event_bus.dart';
 import 'core/localization/app_language.dart';
 import 'core/localization/app_localizations.dart';
+import 'core/logging/diagnostic_logger.dart';
 import 'core/network/api_client.dart';
 import 'core/network/realtime_client.dart' as kith_realtime;
 import 'core/payment/payment_service.dart';
@@ -68,6 +71,32 @@ import 'presentation/views/security/app_lock_screen.dart';
 Future<void> bootstrapAndRunKithApp(AppFlavor flavor) async {
   WidgetsFlutterBinding.ensureInitialized();
   AppConfig.setFlavor(flavor);
+
+  // Bound decoded image cache to 64 MB for low-RAM Android devices.
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 64 << 20;
+
+  // Capture unhandled Flutter & platform errors into DiagnosticLogger.
+  final previousOnError = FlutterError.onError;
+  FlutterError.onError = (FlutterErrorDetails details) {
+    DiagnosticLogger.instance.logUnhandledError(
+      source: 'FLUTTER_ERROR',
+      error: details.exception,
+      stackTrace: details.stack,
+    );
+    if (previousOnError != null) {
+      previousOnError(details);
+    } else {
+      FlutterError.presentError(details);
+    }
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    DiagnosticLogger.instance.logUnhandledError(
+      source: 'PLATFORM_DISPATCHER',
+      error: error,
+      stackTrace: stack,
+    );
+    return kReleaseMode;
+  };
 
   // Set immersive system overlays
   SystemChrome.setSystemUIOverlayStyle(
@@ -421,6 +450,9 @@ class _KithAppState extends State<KithApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    try {
+      context.read<SyncService>().stopPeriodicSync();
+    } catch (_) {}
     super.dispose();
   }
 

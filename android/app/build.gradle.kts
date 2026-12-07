@@ -22,7 +22,8 @@ val flutterVersionName = localProperties.getProperty("flutter.versionName") ?: "
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+    val cleanPropsText = keystorePropertiesFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
+    cleanPropsText.reader().use { keystoreProperties.load(it) }
 }
 
 android {
@@ -84,9 +85,9 @@ android {
                 ?: file(storeFilePath).takeIf { it.exists() }
             if (kFile != null && kFile.exists()) {
                 storeFile = kFile
-                storePassword = keystoreProperties.getProperty("storePassword") ?: System.getenv("KEYSTORE_PASSWORD") ?: "kithpass123"
-                keyAlias = keystoreProperties.getProperty("keyAlias") ?: System.getenv("KEY_ALIAS") ?: "upload"
-                keyPassword = keystoreProperties.getProperty("keyPassword") ?: System.getenv("KEY_PASSWORD") ?: "kithpass123"
+                storePassword = keystoreProperties.getProperty("storePassword") ?: System.getenv("KEYSTORE_PASSWORD") ?: ""
+                keyAlias = keystoreProperties.getProperty("keyAlias") ?: System.getenv("KEY_ALIAS") ?: ""
+                keyPassword = keystoreProperties.getProperty("keyPassword") ?: System.getenv("KEY_PASSWORD") ?: ""
             }
         }
     }
@@ -105,8 +106,6 @@ android {
                         "(or KEYSTORE_PATH/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD env vars) before building a release APK/AAB " +
                         "so in-place Android updates never break."
                 )
-            } else {
-                signingConfig = signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
             isShrinkResources = true

@@ -67,6 +67,13 @@ class HomeViewModel extends ChangeNotifier {
         addTripLocally(event.trip, userId);
       } else if (event is TripUpdatedEvent) {
         addTripLocally(event.trip, userId);
+      } else if (event is TripDeletedEvent) {
+        _trips.removeWhere((t) => t.id == event.tripId);
+        _tripBalances.remove(event.tripId);
+        _tripTotalsPaise.remove(event.tripId);
+        _tripExpenseCounts.remove(event.tripId);
+        _computeLocalBalances(_trips, userId);
+        if (!_isDisposed) notifyListeners();
       }
     });
   }

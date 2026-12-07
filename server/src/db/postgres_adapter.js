@@ -17,9 +17,10 @@ class PostgresAdapter {
                     process.env.NODE_ENV === 'staging' ||
                     process.env.NODE_ENV === 'production';
 
+    const rejectUnauthorized = process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false';
     this.pool = new Pool({
       connectionString: this.connectionString,
-      ssl: isCloud ? { rejectUnauthorized: false } : false,
+      ssl: isCloud ? { rejectUnauthorized } : false,
       max: 10,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 8000,

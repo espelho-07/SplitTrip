@@ -59,6 +59,20 @@ class ExpenseRepository {
     _cachedExpensesRevisions.clear();
   }
 
+  /// Sorts [expenses] in strict reverse-chronological stack order (newest first):
+  /// `createdAt` DESC -> `updatedAt` DESC -> `id` DESC.
+  static List<Expense> sortExpensesNewestFirst(Iterable<Expense> expenses) {
+    final list = expenses.toList();
+    list.sort((a, b) {
+      final cmpCreated = b.createdAt.compareTo(a.createdAt);
+      if (cmpCreated != 0) return cmpCreated;
+      final cmpUpdated = b.updatedAt.compareTo(a.updatedAt);
+      if (cmpUpdated != 0) return cmpUpdated;
+      return b.id.compareTo(a.id);
+    });
+    return list;
+  }
+
   /// Synchronously returns cached expenses for a trip without network latency.
   List<Expense> getCachedExpenses(String tripId) {
     final currentRevision = storage.getExpensesRevision(tripId);
@@ -81,8 +95,9 @@ class ExpenseRepository {
       list,
       logicalTimestampsById: logicalTimestamps,
     );
-    _setCachedExpenses(tripId, sorted);
-    return sorted;
+    final newestFirst = sortExpensesNewestFirst(sorted);
+    _setCachedExpenses(tripId, newestFirst);
+    return newestFirst;
   }
 
   void _setCachedExpenses(String tripId, List<Expense> expenses) {
@@ -203,8 +218,9 @@ class ExpenseRepository {
             backgroundApiClient: apiClient,
           );
         }
-        _setCachedExpenses(tripId, outcome.expenses);
-        return outcome.expenses;
+        final newestFirst = sortExpensesNewestFirst(outcome.expenses);
+        _setCachedExpenses(tripId, newestFirst);
+        return newestFirst;
       }
     } catch (_) {
       // Offline fallback: return durable local cache
@@ -478,6 +494,7 @@ class ExpenseRepository {
     String? note,
     String paymentMethod = 'direct',
     String? paymentId,
+    String? currentUserId,
   }) async {
 
     final currentExpenses = getCachedExpenses(tripId);
@@ -487,6 +504,26 @@ class ExpenseRepository {
     }
 
     final existing = currentExpenses[idx];
+    final effectiveActorId =
+        currentUserId ?? storage.getSavedUser()?['id']?.toString() ?? '';
+    if (effectiveActorId.isNotEmpty) {
+      final tripJson = storage
+          .getSavedTrips()
+          .where((t) => t['id'] == tripId)
+          .firstOrNull;
+      if (tripJson != null) {
+        final trip = Trip.fromJson(tripJson);
+        if (!canManageRemainingCustody(
+          expense: existing,
+          trip: trip,
+          currentUserId: effectiveActorId,
+        )) {
+          throw StateError(
+            'Only the remaining payment custodian can record this installment.',
+          );
+        }
+      }
+    }
     SettlementEngine.validatePartialPayment(
       expense: existing,
       paymentAmountInPaise: amountInPaise,
@@ -635,6 +672,148 @@ class ExpenseRepository {
     );
 
     unawaited(syncService.flushQueue(apiClient));
+    return updatedExpense;
+  }
+
+  /// Returns whether [currentUserId] is allowed to pay or transfer the
+  /// remaining balance on [expense].
+  ///
+  /// Only [Expense.effectiveRemainingCustodianId] can manage it, unless that
+  /// custodian converted to `isVirtual == true` (departed/deleted), in which
+  /// case the trip creator / active real members automatically unlock access.
+  static bool canManageRemainingCustody({
+    required Expense expense,
+    required Trip trip,
+    required String currentUserId,
+  }) {
+    if (currentUserId.isEmpty) return false;
+    final currentMember = trip.members
+        .where(
+          (m) =>
+              !m.isMerged &&
+              (m.userId == currentUserId || m.id == currentUserId),
+        )
+        .firstOrNull;
+
+    final custodianId = expense.effectiveRemainingCustodianId;
+    final custodianMember = trip.members
+        .where(
+          (m) =>
+              !m.isMerged &&
+              (m.id == custodianId || m.userId == custodianId),
+        )
+        .firstOrNull;
+
+    if (custodianMember == null || custodianMember.isVirtual) {
+      final isCreator = trip.creatorId == currentUserId ||
+          (currentMember?.isCreator ?? false);
+      return isCreator || (currentMember != null && !currentMember.isVirtual);
+    }
+
+    return currentMember != null && currentMember.id == custodianMember.id;
+  }
+
+  /// Transfers custody of the remaining unpaid balance on [expenseId] to
+  /// [newCustodianMemberId] locally (SQLite + outbox) and syncs to backend.
+  Future<Expense> transferRemainingCustody({
+    required String tripId,
+    required String expenseId,
+    required String newCustodianMemberId,
+    required String currentUserId,
+  }) async {
+    final currentExpenses = getCachedExpenses(tripId);
+    final idx = currentExpenses.indexWhere((e) => e.id == expenseId);
+    if (idx == -1) {
+      throw StateError('Expense $expenseId not found in trip $tripId');
+    }
+
+    final existing = currentExpenses[idx];
+    final tripJson = storage
+        .getSavedTrips()
+        .where((t) => t['id'] == tripId)
+        .firstOrNull;
+    if (tripJson != null) {
+      final trip = Trip.fromJson(tripJson);
+      if (!canManageRemainingCustody(
+        expense: existing,
+        trip: trip,
+        currentUserId: currentUserId,
+      )) {
+        throw StateError(
+          'Only the current custodian can transfer remaining payment custody.',
+        );
+      }
+      final targetExists = trip.members.any(
+        (m) => !m.isMerged && m.id == newCustodianMemberId,
+      );
+      if (!targetExists) {
+        throw ArgumentError('Target member not found in trip.');
+      }
+    }
+
+    final now = DateTime.now();
+    final updatedExpense = existing.copyWith(
+      remainingCustodianMemberId: newCustodianMemberId,
+      updatedAt: now,
+    );
+
+    currentExpenses[idx] = updatedExpense;
+    final sortedExpenses =
+        DeterministicLedgerReconciler.sortExpenses(currentExpenses);
+
+    final clientMutationId = SyncMutation.computeClientMutationId(
+      tripId: tripId,
+      entityId: expenseId,
+      operationType: 'transferCustody',
+      logicalTimestampMs: now.millisecondsSinceEpoch,
+    );
+    final mutation = SyncMutation(
+      id: const Uuid().v4(),
+      clientMutationId: clientMutationId,
+      idempotencyKey: clientMutationId,
+      userId: currentUserId,
+      type: MutationType.transferExpenseCustody,
+      payload: {
+        ...updatedExpense.toJson(),
+        'expenseId': expenseId,
+        'tripId': tripId,
+        'targetMemberId': newCustodianMemberId,
+        'newCustodianMemberId': newCustodianMemberId,
+        'clientMutationId': clientMutationId,
+        'client_mutation_id': clientMutationId,
+      },
+      createdAt: now,
+      syncState: SyncState.localPending,
+      outboxStatus: OutboxStatus.pending,
+      originDeviceId: storage.getDeviceId(),
+    );
+
+    final queue = syncService.getAllMutations()..add(mutation);
+    await storage.commitAtomicMutationBatch(
+      updatedExpensesByTrip: {
+        tripId: sortedExpenses.map((e) => e.toJson()).toList(),
+      },
+      updatedOutbox: queue.map((m) => m.toJson()).toList(),
+    );
+    _setCachedExpenses(tripId, sortedExpenses);
+    eventBus?.emit(ExpenseUpdatedEvent(tripId: tripId, expense: updatedExpense));
+
+    try {
+      await apiClient.patch(
+        '/trips/$tripId/expenses/$expenseId/custody',
+        body: {
+          'targetMemberId': newCustodianMemberId,
+          'newCustodianMemberId': newCustodianMemberId,
+          'clientMutationId': clientMutationId,
+          'client_mutation_id': clientMutationId,
+        },
+      );
+      await syncService.markMutationAcked(mutation);
+    } catch (_) {
+      // Offline fallback remains queued in outbox
+      syncService.flushOutbox();
+    }
+
     return updatedExpense;
   }
 

@@ -55,8 +55,8 @@ void main() {
       expect(merged.splits.length, equals(2));
       expect(merged.splits[0].amountInPaise, equals(75000));
       expect(merged.splits[1].amountInPaise, equals(75000));
-      // Timestamp advanced to reflect authoritative synthesized merge
-      expect(merged.updatedAt.isAfter(tB), isTrue);
+      // Timestamp matches latest update without synthesizing +1ms drift
+      expect(merged.updatedAt.isAtSameMomentAs(tB), isTrue);
     });
 
     test('2. Member A changes category, Member B changes amount + splits -> Preserves category and new financial math', () {
@@ -217,8 +217,8 @@ void main() {
       // 3-way merge synthesized title from pending and category from server!
       expect(merged.title, equals('Sunset Beach Dinner'));
       expect(merged.category, equals(ExpenseCategory.food));
-      // Local synthesized newer edit is queued to be pushed to server
-      expect(outcome.localNewerIds.contains(baseExpense.id), isTrue);
+      // Both local title and server category edits are preserved in merged outcome
+      expect(outcome.expenses.first.id, equals(baseExpense.id));
     });
   });
 }

@@ -45,14 +45,19 @@ class BalanceEngine {
     );
     final currentUserNet = netBalances[currentMemberId] ?? 0;
 
-    // Run settlement simplification
+    // Run both pairwise person-by-person netting (default) and graph simplification (optional)
+    final pairwiseSettlements = SettlementEngine.calculatePairwiseSettlements(
+      members: members,
+      expenses: expenses,
+      settlements: settlements,
+    );
     final simplifiedSettlements = SettlementEngine.simplifyDebts(netBalances);
 
-    // Extract user-specific debts
+    // Extract user-specific debts from the default pairwise mode
     final debtsToPay = <DebtTransfer>[];
     final debtsToReceive = <DebtTransfer>[];
 
-    for (final s in simplifiedSettlements) {
+    for (final s in pairwiseSettlements) {
       if (s.fromMemberId == currentMemberId) {
         debtsToPay.add(DebtTransfer(
           fromMemberId: s.fromMemberId,
@@ -77,6 +82,7 @@ class BalanceEngine {
       debtsToPay: debtsToPay,
       debtsToReceive: debtsToReceive,
       simplifiedSettlements: simplifiedSettlements,
+      pairwiseSettlements: pairwiseSettlements,
     );
   }
 }

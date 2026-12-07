@@ -27,6 +27,18 @@ import '../services/auth_service.dart';
 import '../services/local_storage_service.dart';
 import '../services/sync_service.dart';
 
+/// Thrown when the trip creator attempts to leave their own trip.
+class CreatorCannotLeaveException implements Exception {
+  final String message;
+
+  const CreatorCannotLeaveException([
+    this.message = "Uff! You can't leave as you are the creator",
+  ]);
+
+  @override
+  String toString() => message;
+}
+
 class TripRepository {
   final LocalStorageService storage;
   final SyncService syncService;
@@ -80,7 +92,11 @@ class TripRepository {
       return _cachedTripsInMemory!;
     }
     final raw = storage.getSavedTrips();
-    final trips = raw.map((json) => Trip.fromJson(json)).toList();
+    final leftTripIds = storage.getLeftTripIds();
+    final trips = raw
+        .map((json) => Trip.fromJson(json))
+        .where((t) => !leftTripIds.contains(t.id))
+        .toList();
     bool anyDeduplicated = false;
     for (int i = 0; i < trips.length; i++) {
       final dedupResult = trips[i].deduplicateMembers();
@@ -114,8 +130,10 @@ class TripRepository {
       final res = await apiClient.get('/trips');
       if (res is List) {
         // Non-destructive merge: preserve local virtual members and offline additions
+        final leftTripIds = storage.getLeftTripIds();
         final serverTrips = res
             .map((j) => Trip.fromJson(j as Map<String, dynamic>))
+            .where((t) => !leftTripIds.contains(t.id))
             .toList();
         final cached = getCachedTrips();
         final cachedMap = {for (final t in cached) t.id: t};
@@ -545,6 +563,7 @@ class TripRepository {
         } else {
           currentTrips.insert(0, serverTrip);
         }
+        await storage.removeLeftTripId(finalTrip.id, userId: user.id);
         await _saveTripsAndCache(currentTrips.map((t) => t.toJson()).toList());
         try {
           final accountId =
@@ -1280,42 +1299,34 @@ class TripRepository {
     if (index == -1) throw StateError('Trip not found');
 
     final trip = trips[index];
+    final currentUserKithId = storage.getSavedUser()?['kithId']?.toString();
     final activeMember = trip.members
-        .where((m) => m.userId == currentUserId && !m.isMerged)
+        .where(
+          (m) =>
+              !m.isMerged &&
+              (m.userId == currentUserId ||
+                  m.id == currentUserId ||
+                  (currentUserKithId != null &&
+                      currentUserKithId.isNotEmpty &&
+                      m.userId == currentUserKithId)),
+        )
         .firstOrNull;
-    if (activeMember == null) {
-      throw StateError('You are not an active member of this trip');
-    }
 
     final isCreatorLeaving =
-        trip.creatorId == currentUserId || activeMember.role == 'creator';
-    String nextCreatorId = trip.creatorId;
-    String? nextCreatorMemberId;
-    bool shouldAutoArchive = false;
+        trip.creatorId == currentUserId || activeMember?.role == 'creator';
     if (isCreatorLeaving) {
-      final otherRealMembers = trip.members
-          .where(
-            (m) =>
-                m.id != activeMember.id &&
-                !m.isMerged &&
-                m.userId.isNotEmpty &&
-                !m.userId.startsWith('unclaimed_') &&
-                !m.isVirtualMember,
-          )
-          .toList()
-        ..sort((a, b) => a.joinedAt.compareTo(b.joinedAt));
-      if (otherRealMembers.isEmpty) {
-        shouldAutoArchive = true;
-      } else {
-        nextCreatorId = otherRealMembers.first.userId;
-        nextCreatorMemberId = otherRealMembers.first.id;
-      }
+      throw const CreatorCannotLeaveException();
+    }
+
+    if (activeMember == null) {
+      throw StateError('You are not an active member of this trip');
     }
 
     final now = DateTime.now();
     final updatedMembers = trip.members.map((m) {
       if (m.id == activeMember.id) {
         return m.copyWith(
+          displayName: TripMember.sanitizeDisplayName(m.displayName),
           userId: '',
           role: 'member',
           status: 'VIRTUAL_CONVERTED',
@@ -1323,17 +1334,10 @@ class TripRepository {
           isVirtualMember: true,
         );
       }
-      if (nextCreatorMemberId != null && m.id == nextCreatorMemberId) {
-        return m.copyWith(role: 'creator');
-      }
       return m;
     }).toList();
 
     final convertedTrip = trip.copyWith(
-      creatorId: nextCreatorId,
-      lifecycleState: shouldAutoArchive
-          ? TripLifecycle.settled
-          : trip.lifecycleState,
       members: updatedMembers,
       updatedAt: now,
     );
@@ -1368,6 +1372,9 @@ class TripRepository {
     );
     queue.add(mutation);
 
+    // Record left_trip_ids scoped to leaving user so stale sync responses cannot re-add this trip
+    await storage.addLeftTripId(tripId, userId: currentUserId);
+
     // Remove trip from leaving user's active local trips list
     final remainingTrips = trips.where((t) => t.id != tripId).toList();
     await storage.commitAtomicMutationBatch(
@@ -1382,12 +1389,165 @@ class TripRepository {
         body: mutationPayload,
       );
       await syncService.markMutationAcked(mutation);
+    } on ApiException catch (e) {
+      if (e.statusCode == 403 && e.code == 'CREATOR_CANNOT_LEAVE') {
+        await storage.removeLeftTripId(tripId, userId: currentUserId);
+        await syncService.markMutationAcked(mutation);
+        await _saveTripsAndCache(trips.map((t) => t.toJson()).toList(), trips);
+        throw CreatorCannotLeaveException(e.message);
+      }
+      // Other transient failures remain safely queued in outbox
     } catch (_) {
       // Offline / transient network failure remains safely queued in outbox
     }
 
-    eventBus?.emit(TripUpdatedEvent(trip: convertedTrip));
     return convertedTrip;
+  }
+
+  /// Creator-only permanent cascade delete for both active and completed trips.
+  Future<void> deleteTrip(String tripId) async {
+    final currentUserId = storage.getSavedUser()?['id']?.toString();
+    if (currentUserId == null || currentUserId.isEmpty) {
+      throw StateError('No active user found');
+    }
+
+    final trips = getCachedTrips();
+    final idx = trips.indexWhere((t) => t.id == tripId);
+    if (idx == -1) {
+      throw StateError('Trip not found');
+    }
+    final trip = trips[idx];
+    final activeMember = trip.members.where((m) => m.userId == currentUserId).firstOrNull;
+    final isCreator = trip.creatorId == currentUserId || (activeMember?.role == 'creator');
+    final isParticipant = activeMember != null || isCreator;
+    final isCompleted =
+        trip.lifecycleState == TripLifecycle.completed ||
+        trip.lifecycleState == TripLifecycle.completedWithPendingChanges ||
+        trip.lifecycleState == TripLifecycle.settled;
+
+    if (!isCompleted && !isCreator) {
+      throw ApiException(
+        statusCode: 403,
+        code: 'FORBIDDEN',
+        message: 'Only the trip creator can delete an active trip',
+      );
+    }
+    if (isCompleted && !isParticipant) {
+      throw ApiException(
+        statusCode: 403,
+        code: 'FORBIDDEN',
+        message: 'You are not a participant of this trip',
+      );
+    }
+
+    final now = DateTime.now();
+    final clientMutationId = SyncMutation.computeClientMutationId(
+      tripId: tripId,
+      entityId: tripId,
+      operationType: 'deleteTrip',
+      logicalTimestampMs: now.millisecondsSinceEpoch,
+    );
+
+    final queue = syncService.getAllMutations();
+    final mutation = SyncMutation(
+      id: _uuid.v4(),
+      clientMutationId: clientMutationId,
+      idempotencyKey: clientMutationId,
+      userId: currentUserId,
+      type: MutationType.deleteTrip,
+      payload: {
+        'tripId': tripId,
+        'clientMutationId': clientMutationId,
+        'client_mutation_id': clientMutationId,
+      },
+      createdAt: now,
+      syncState: SyncState.localPending,
+      outboxStatus: OutboxStatus.pending,
+      originDeviceId: storage.getDeviceId(),
+    );
+    queue.add(mutation);
+
+    final remainingTrips = trips.where((t) => t.id != tripId).toList();
+    await storage.commitAtomicMutationBatch(
+      updatedTrips: remainingTrips.map((t) => t.toJson()).toList(),
+      updatedOutbox: queue.map((m) => m.toJson()).toList(),
+    );
+    await storage.deleteTripCascade(tripId);
+    _cachedTripsInMemory = remainingTrips;
+    eventBus?.emit(TripDeletedEvent(tripId: tripId, deletedBy: currentUserId));
+
+    try {
+      await apiClient.deleteWithOptions(
+        '/trips/$tripId',
+        body: {
+          'clientMutationId': clientMutationId,
+          'client_mutation_id': clientMutationId,
+        },
+      );
+      await syncService.markMutationAcked(mutation);
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) {
+        await syncService.markMutationAcked(mutation);
+      } else if (e.statusCode == 403) {
+        await syncService.markMutationAcked(mutation);
+        rethrow;
+      }
+      // Transient errors remain queued in outbox
+    } catch (_) {
+      // Offline / transient network failure remains safely queued in outbox
+    }
+  }
+
+  /// Cleans up local trip state when a remote `TRIP_DELETED` event is received.
+  Future<void> handleRemoteTripDeleted(String tripId) async {
+    await storage.deleteTripCascade(tripId);
+    final cached = _cachedTripsInMemory;
+    if (cached != null) {
+      _cachedTripsInMemory = cached.where((t) => t.id != tripId).toList();
+    }
+    eventBus?.emit(TripDeletedEvent(tripId: tripId));
+  }
+
+  /// Transitions a joined member's active trip to a read-only `completed` archive
+  /// (`isDeletedByCreator = true`) when the creator deletes the active trip.
+  Future<void> handleCreatorDeletedTrip(
+    String tripId, {
+    Map<String, dynamic>? tripJson,
+    DateTime? completedAt,
+  }) async {
+    final currentUserId = storage.getSavedUser()?['id']?.toString();
+    final trips = getCachedTrips();
+    final idx = trips.indexWhere((t) => t.id == tripId);
+    if (idx == -1) return;
+
+    final existing = trips[idx];
+    if (currentUserId != null && existing.creatorId == currentUserId) {
+      await handleRemoteTripDeleted(tripId);
+      return;
+    }
+
+    final now = completedAt ?? DateTime.now().toUtc();
+    Trip updated = existing.copyWith(
+      lifecycleState: TripLifecycle.completed,
+      isDeletedByCreator: true,
+      completedAt: existing.completedAt ?? now,
+      updatedAt: now,
+    );
+    if (tripJson != null) {
+      final remote = Trip.fromJson(tripJson);
+      updated = existing.mergeWithDetailed(remote).mergedTrip.copyWith(
+        lifecycleState: TripLifecycle.completed,
+        isDeletedByCreator: true,
+        completedAt: remote.completedAt ?? existing.completedAt ?? now,
+      );
+    }
+
+    final nextTrips = List<Trip>.from(trips)..[idx] = updated;
+    await _saveTripsAndCache(
+      nextTrips.map((t) => t.toJson()).toList(),
+      nextTrips,
+    );
+    eventBus?.emit(TripUpdatedEvent(trip: updated));
   }
 
   Future<Trip> addMember({

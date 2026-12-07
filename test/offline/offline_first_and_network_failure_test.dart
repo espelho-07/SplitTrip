@@ -278,9 +278,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Offline'), findsOneWidget);
-      expect(find.textContaining('1 change saved locally'), findsOneWidget);
-      expect(find.text('View'), findsOneWidget);
+      expect(find.text('Your device is offline'), findsOneWidget);
+      expect(find.byKey(const ValueKey('global_offline_pill')), findsOneWidget);
     });
 
     testWidgets('hides completely when synced with zero pending changes', (tester) async {

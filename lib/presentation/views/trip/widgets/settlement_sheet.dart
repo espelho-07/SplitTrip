@@ -30,6 +30,7 @@ import '../../../widgets/progress/progress.dart';
 import '../../payment/payment_verification_dialog.dart';
 import '../../payment/upi_payment_dialog.dart';
 import 'partial_payment_ledger_sheet.dart';
+import 'trip_payments_tab.dart';
 import '../../../../domain/services/notification_service.dart';
 import '../../../viewmodels/trip_detail_viewmodel.dart';
 
@@ -62,6 +63,40 @@ class SettlementSheet extends StatefulWidget {
     this.paymentService,
   });
 
+  /// Filters [settlements] to only those involving [currentUserId]
+  /// (either as payer/debtor or receiver/creditor).
+  static List<dynamic> filterMySettlements({
+    required Trip trip,
+    required String currentUserId,
+    required List<dynamic> settlements,
+  }) {
+    if (settlements.isEmpty) return const [];
+    final curMember = currentUserId.isNotEmpty
+        ? trip.members
+            .where((m) => m.userId == currentUserId || m.id == currentUserId)
+            .firstOrNull
+        : null;
+
+    return settlements.where((s) {
+      final fromMember = trip.members
+          .where((m) => m.id == s.fromMemberId || (m.userId.isNotEmpty && m.userId == s.fromMemberId))
+          .firstOrNull;
+      final toMember = trip.members
+          .where((m) => m.id == s.toMemberId || (m.userId.isNotEmpty && m.userId == s.toMemberId))
+          .firstOrNull;
+
+      final isPayer = (curMember != null && s.fromMemberId == curMember.id) ||
+          (currentUserId.isNotEmpty &&
+              ((fromMember?.userId == currentUserId) || (s.fromMemberId == currentUserId)));
+
+      final isReceiver = (curMember != null && s.toMemberId == curMember.id) ||
+          (currentUserId.isNotEmpty &&
+              ((toMember?.userId == currentUserId) || (s.toMemberId == currentUserId)));
+
+      return isPayer || isReceiver;
+    }).toList();
+  }
+
   @override
   State<SettlementSheet> createState() => _SettlementSheetState();
 }
@@ -72,6 +107,8 @@ class _SettlementSheetState extends State<SettlementSheet> {
   final Set<String> _expandedMemberIds = {};
   late PaymentService _paymentService;
   bool _showEveryone = false;
+  // ignore: prefer_final_fields
+  bool _simplifyGroupDebts = false;
 
   @override
   void initState() {
@@ -116,6 +153,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
 
   TripMember? _getCurrentMember() {
     final curUid = _effectiveCurrentUserId;
+    if (curUid.isEmpty) return null;
     return widget.trip.members.where((m) => m.userId == curUid || m.id == curUid).firstOrNull;
   }
 
@@ -126,12 +164,12 @@ class _SettlementSheetState extends State<SettlementSheet> {
     final toMember = _findMember(s.toMemberId);
 
     final isPayer = (curMember != null && s.fromMemberId == curMember.id) ||
-        (fromMember?.userId != null && fromMember!.userId == curUid) ||
-        (s.fromMemberId == curUid);
+        (curUid.isNotEmpty &&
+            ((fromMember?.userId == curUid) || (s.fromMemberId == curUid)));
 
     final isReceiver = (curMember != null && s.toMemberId == curMember.id) ||
-        (toMember?.userId != null && toMember!.userId == curUid) ||
-        (s.toMemberId == curUid);
+        (curUid.isNotEmpty &&
+            ((toMember?.userId == curUid) || (s.toMemberId == curUid)));
 
     return isPayer || isReceiver;
   }
@@ -187,9 +225,52 @@ class _SettlementSheetState extends State<SettlementSheet> {
     }
 
     // SCENARIO 2: Current User is PAYER (Debtor)
-    // I owe Rahul -> I tap "Pay Rahul" to open UPI pay with Rahul's UPI ID
+    // I owe Rahul -> If Rahul is a virtual member, settle immediately in cash.
+    // Otherwise open UPI pay with Rahul's UPI ID.
     if (isPayerCurrentUser) {
       final toMember = _findMember(toMemberId);
+      if (toMember?.isVirtual ?? false) {
+        if (widget.onRecordTransfer != null) {
+          setState(() => _processingTransferIds.add(transferKey));
+          try {
+            await widget.onRecordTransfer!(
+              fromMemberId,
+              toMemberId,
+              amountInPaise,
+              paymentReference: 'cash_virtual_${DateTime.now().millisecondsSinceEpoch}',
+              fromName: fromName,
+              toName: toName,
+              paymentStatus: 'completed',
+            );
+            if (mounted) {
+              setState(() => _paidTransferKeys.add(transferKey));
+              HapticHelper.success();
+              KithSuccessToast.show(
+                context,
+                'Settled ${CurrencyFormatter.formatPaise(amountInPaise, currencyCode: widget.trip.currencyCode)} with $toName ✓',
+              );
+              await OfflineModeNoticeDialog.showOncePerOfflineSessionIfNeeded(context);
+            }
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    e.toString().replaceFirst('Exception: ', '').trim(),
+                  ),
+                  backgroundColor: const Color(0xFFDC2626),
+                ),
+              );
+            }
+          } finally {
+            if (mounted) {
+              setState(() => _processingTransferIds.remove(transferKey));
+            }
+          }
+        }
+        return;
+      }
+
       final userRepo = context.read<UserRepository>();
       String? recipientUpi = toMember?.upiId;
 
@@ -248,9 +329,13 @@ class _SettlementSheetState extends State<SettlementSheet> {
           _paidTransferKeys.add(transferKey);
         });
         HapticHelper.success();
-        KithSuccessToast.show(
+        await showPaymentSentConfirmationSheet(
           context,
-          'Payment marked as paid. Waiting for $toName to confirm receipt.',
+          formattedAmount: CurrencyFormatter.formatPaise(
+            amountInPaise,
+            currencyCode: widget.trip.currencyCode,
+          ),
+          receiverName: toName,
         );
       }
       return;
@@ -722,7 +807,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
           (cs['fromMemberId'] == toMemberId && cs['toMemberId'] == fromMemberId);
       final isSettled = cs['isSettled'] as bool? ?? false;
       final st = cs['status'] as String?;
-      return matches && (isSettled || st == 'paid' || st == 'confirmed' || st == 'completed');
+      return matches && (isSettled || st == 'paid' || st == 'confirmed' || st == 'manual_settled' || st == 'completed');
     }).toList();
 
     final hisab = computeHisabReconciliation(
@@ -1254,15 +1339,38 @@ class _SettlementSheetState extends State<SettlementSheet> {
     final l10n = context.l10n;
     final tripDetailVm = Provider.of<TripDetailViewModel?>(context);
     final effectiveBalanceSummary = tripDetailVm?.balanceSummary ?? widget.balanceSummary;
-    final settlements = effectiveBalanceSummary.simplifiedSettlements;
+    final settlements = effectiveBalanceSummary.activeSettlements(
+      simplify: _simplifyGroupDebts,
+    );
 
     final expenseRepo = context.read<ExpenseRepository>();
     final cachedSettlements = expenseRepo.getCachedSettlements(widget.trip.id);
     final settledHistory = cachedSettlements.where((s) {
       final isSettled = s['isSettled'] as bool? ?? false;
       final st = s['status'] as String?;
-      return isSettled || st == 'paid' || st == 'confirmed' || st == 'completed';
-    }).toList();
+      return isSettled || st == 'paid' || st == 'confirmed' || st == 'manual_settled' || st == 'completed';
+    }).toList()
+      ..sort((a, b) {
+        DateTime parseTs(Map<String, dynamic> m) {
+          final raw = m['confirmedAt'] ??
+              m['settledAt'] ??
+              m['markedPaidAt'] ??
+              m['createdAt'] ??
+              m['updatedAt'];
+          if (raw is String) {
+            return DateTime.tryParse(raw) ?? DateTime.fromMillisecondsSinceEpoch(0);
+          }
+          if (raw is int) {
+            return DateTime.fromMillisecondsSinceEpoch(raw);
+          }
+          return DateTime.fromMillisecondsSinceEpoch(0);
+        }
+        final cmp = parseTs(b).compareTo(parseTs(a));
+        if (cmp != 0) return cmp;
+        final aId = (a['id'] ?? '').toString();
+        final bId = (b['id'] ?? '').toString();
+        return bId.compareTo(aId);
+      });
 
     // 1. Filter settlements involving current user
     final mySettlements = settlements.where((s) => _isMySettlement(s)).toList();
@@ -1277,11 +1385,11 @@ class _SettlementSheetState extends State<SettlementSheet> {
       final fromMember = _findMember(s.fromMemberId);
       final toMember = _findMember(s.toMemberId);
       final isPayer = (curMember != null && s.fromMemberId == curMember.id) ||
-          (fromMember?.userId != null && fromMember!.userId == curUid) ||
-          (s.fromMemberId == curUid);
+          (curUid.isNotEmpty &&
+              ((fromMember?.userId == curUid) || (s.fromMemberId == curUid)));
       final isReceiver = (curMember != null && s.toMemberId == curMember.id) ||
-          (toMember?.userId != null && toMember!.userId == curUid) ||
-          (s.toMemberId == curUid);
+          (curUid.isNotEmpty &&
+              ((toMember?.userId == curUid) || (s.toMemberId == curUid)));
 
       if (isPayer) {
         myTotalYouOwe += s.amountInPaise;
@@ -1441,6 +1549,67 @@ class _SettlementSheetState extends State<SettlementSheet> {
                 ),
 
                 const SizedBox(height: 14),
+
+                // Optional toggle: Person-by-person (default) vs Simplify group debts
+                /*
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppColors.darkSurfaceSubtle : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isDark ? AppColors.darkBorderSubtle : const Color(0xFFE2E8F0),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.hub_outlined,
+                        size: 18,
+                        color: Color(0xFF0D9488),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Simplify group debts',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                              ),
+                            ),
+                            Text(
+                              _simplifyGroupDebts
+                                  ? 'Minimum group-wide transfers'
+                                  : 'Direct person-by-person hisab',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch.adaptive(
+                        key: const ValueKey('simplify_group_debts_switch'),
+                        value: _simplifyGroupDebts,
+                        activeTrackColor: const Color(0xFF0D9488),
+                        activeThumbColor: Colors.white,
+                        onChanged: (val) {
+                          HapticHelper.selection();
+                          setState(() => _simplifyGroupDebts = val);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 12),
+                */
 
                 // Smooth Segmented Toggle Tabs: [ My Dues ] | [ View Everyone ]
                 Container(
@@ -2010,9 +2179,13 @@ class _SettlementSheetState extends State<SettlementSheet> {
     final curMember = _getCurrentMember();
     final curUid = _effectiveCurrentUserId;
 
-    final isPayerCurrentUser = (fromMember?.userId == curUid) || (s.fromMemberId == curMember?.id) || (s.fromMemberId == curUid);
-    final isReceiverCurrentUser = (toMember?.userId == curUid) || (s.toMemberId == curMember?.id) || (s.toMemberId == curUid);
-    final isTripCreator = widget.trip.creatorId == widget.currentUserId;
+    final isPayerCurrentUser = (curMember != null && s.fromMemberId == curMember.id) ||
+        (curUid.isNotEmpty && ((fromMember?.userId == curUid) || (s.fromMemberId == curUid)));
+    final isReceiverCurrentUser = (curMember != null && s.toMemberId == curMember.id) ||
+        (curUid.isNotEmpty && ((toMember?.userId == curUid) || (s.toMemberId == curUid)));
+    final isRecipientVirtual = toMember?.isVirtual ?? false;
+    final isTripCreator = (curUid.isNotEmpty && widget.trip.creatorId == curUid) ||
+        (curMember?.isCreator ?? false);
     final canRecord = isPayerCurrentUser || isReceiverCurrentUser || isTripCreator;
     final transferKey = s.fromMemberId + s.toMemberId;
     final isProcessing = _processingTransferIds.contains(transferKey);
@@ -2117,7 +2290,41 @@ class _SettlementSheetState extends State<SettlementSheet> {
               ),
 
               if (canRecord && widget.onRecordTransfer != null && !isPaid) ...[
-                if (isPayerCurrentUser && toMember?.upiId != null) ...[
+                if (isPayerCurrentUser && isRecipientVirtual) ...[
+                  FilledButton.icon(
+                    onPressed: isProcessing
+                        ? null
+                        : () => _handleSettlementAction(
+                              fromMemberId: s.fromMemberId,
+                              toMemberId: s.toMemberId,
+                              fromName: fromName,
+                              toName: toName,
+                              amountInPaise: s.amountInPaise,
+                              isPayerCurrentUser: true,
+                              isReceiverCurrentUser: false,
+                            ),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      minimumSize: const Size(0, 34),
+                      backgroundColor: const Color(0xFF0D9488),
+                      foregroundColor: Colors.white,
+                      shape: const StadiumBorder(),
+                    ),
+                    icon: isProcessing
+                        ? const KithBouncingDotsLoader(
+                            elevatedPill: false,
+                            dotColor: Colors.white,
+                            dotSize: 3.5,
+                            spacing: 2.5,
+                            padding: EdgeInsets.zero,
+                          )
+                        : const Icon(Icons.check_circle_outline_rounded, size: 14),
+                    label: const Text(
+                      'Record Cash / Mark Settled',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ] else if (isPayerCurrentUser && toMember?.upiId != null) ...[
                   FilledButton.icon(
                     onPressed: isProcessing
                         ? null
@@ -2204,9 +2411,13 @@ class _SettlementSheetState extends State<SettlementSheet> {
     final toName = toMember?.displayName ?? 'Member';
     final curMember = _getCurrentMember();
     final curUid = _effectiveCurrentUserId;
-    final isPayerCurrentUser = (fromMember?.userId == curUid) || (s.fromMemberId == curMember?.id) || (s.fromMemberId == curUid);
-    final isReceiverCurrentUser = (toMember?.userId == curUid) || (s.toMemberId == curMember?.id) || (s.toMemberId == curUid);
-    final isTripCreator = widget.trip.creatorId == widget.currentUserId;
+    final isPayerCurrentUser = (curMember != null && s.fromMemberId == curMember.id) ||
+        (curUid.isNotEmpty && ((fromMember?.userId == curUid) || (s.fromMemberId == curUid)));
+    final isReceiverCurrentUser = (curMember != null && s.toMemberId == curMember.id) ||
+        (curUid.isNotEmpty && ((toMember?.userId == curUid) || (s.toMemberId == curUid)));
+    final isRecipientVirtual = toMember?.isVirtual ?? false;
+    final isTripCreator = (curUid.isNotEmpty && widget.trip.creatorId == curUid) ||
+        (curMember?.isCreator ?? false);
     final canRecord = isPayerCurrentUser || isReceiverCurrentUser || isTripCreator;
     final transferKey = s.fromMemberId + s.toMemberId;
     final isProcessing = _processingTransferIds.contains(transferKey);
@@ -2239,6 +2450,9 @@ class _SettlementSheetState extends State<SettlementSheet> {
     IconData actionButtonIcon;
     if (isReceiverCurrentUser) {
       actionButtonLabel = l10n.settlementMarkReceivedBtn;
+      actionButtonIcon = Icons.check_circle_outline_rounded;
+    } else if (isPayerCurrentUser && isRecipientVirtual) {
+      actionButtonLabel = 'Record Cash / Mark Settled';
       actionButtonIcon = Icons.check_circle_outline_rounded;
     } else if (isPayerCurrentUser) {
       actionButtonLabel = l10n.settlementPayPersonBtn(toName);
@@ -2651,7 +2865,7 @@ class _SettlementSheetState extends State<SettlementSheet> {
             ],
           ] else ...[
             // NORMAL UNPAID DEBT
-            if (toMember?.upiId != null) ...[
+            if (!isRecipientVirtual && toMember?.upiId != null) ...[
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
@@ -2784,9 +2998,14 @@ class _SettlementSheetState extends State<SettlementSheet> {
                     SizedBox(
                       height: 40,
                       child: ElevatedButton.icon(
+                        key: (isPayerCurrentUser && isRecipientVirtual)
+                            ? ValueKey('record_cash_virtual_btn_${s.fromMemberId}_${s.toMemberId}')
+                            : null,
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
-                          backgroundColor: AppColors.rauschPrimary,
+                          backgroundColor: (isPayerCurrentUser && isRecipientVirtual)
+                              ? const Color(0xFF0D9488)
+                              : AppColors.rauschPrimary,
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(100),

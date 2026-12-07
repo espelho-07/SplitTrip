@@ -56,6 +56,13 @@ class JoinTripViewModel extends ChangeNotifier {
       }
       _preview = p;
       return p;
+    } on ApiException catch (e) {
+      if (e.statusCode == 410 || e.code == 'TRIP_ALREADY_COMPLETED') {
+        _errorMessage = 'This trip has already been completed';
+      } else {
+        _errorMessage = KithErrorFormatter.format(e, context: 'join');
+      }
+      return null;
     } catch (e) {
       _errorMessage = KithErrorFormatter.format(e, context: 'join');
       return null;

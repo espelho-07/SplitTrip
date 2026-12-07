@@ -86,7 +86,15 @@ class _AppLockScreenState extends State<AppLockScreen> with SingleTickerProvider
     final newPinController = TextEditingController();
     final authVm = context.read<AuthViewModel>();
     final security = context.read<SecurityLockService>();
-    final actualKey = authVm.currentUser?.recoveryKey ?? 'KITH-SEC-9921-8842-7719';
+    final actualKey = authVm.currentUser?.recoveryKey;
+    if (actualKey == null || actualKey.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Recovery key unavailable. Please sign in again to reset your PIN.'),
+        ),
+      );
+      return;
+    }
 
     showDialog(
       context: context,
@@ -173,8 +181,13 @@ class _AppLockScreenState extends State<AppLockScreen> with SingleTickerProvider
       child: Scaffold(
         backgroundColor: const Color(0xFF06090B),
         body: SafeArea(
-          child: Column(
-            children: [
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: IntrinsicHeight(
+                  child: Column(
+                    children: [
               const Spacer(),
 
               // Shield Icon & Brand
@@ -311,6 +324,10 @@ class _AppLockScreenState extends State<AppLockScreen> with SingleTickerProvider
 
               const SizedBox(height: 20),
             ],
+          ),
+        ),
+      ),
+    ),
           ),
         ),
       ),

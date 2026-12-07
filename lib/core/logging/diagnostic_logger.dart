@@ -171,6 +171,25 @@ class DiagnosticLogger {
     );
   }
 
+  /// Logs an unhandled Flutter framework or platform isolate error.
+  void logUnhandledError({
+    required String source,
+    required Object error,
+    StackTrace? stackTrace,
+  }) {
+    _record(
+      correlationId: 'global_${DateTime.now().microsecondsSinceEpoch}',
+      operationType: 'UNHANDLED_ERROR',
+      syncState: 'FAILED',
+      errorCategory: source,
+      metadata: {
+        'error': _sanitizeString(error.toString()),
+        if (stackTrace != null)
+          'stack': _sanitizeString(stackTrace.toString().split('\n').take(6).join(' | ')),
+      },
+    );
+  }
+
   /// Logs a trip completion transition.
   void logTripCompletion({
     required String correlationId,

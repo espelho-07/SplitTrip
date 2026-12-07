@@ -588,4 +588,23 @@ router.delete('/:id/moments/:momentId', (req, res, next) => {
   }
 });
 
+// DELETE /api/trips/:id - Creator-only permanent cascade delete for active or completed trips
+router.delete('/:id', (req, res, next) => {
+  try {
+    const clientMutationId =
+      (req.body && req.body.clientMutationId) ||
+      req.headers['x-client-mutation-id'] ||
+      null;
+    const result = tripService.deleteTrip(
+      req.params.id,
+      req.user.id,
+      { clientMutationId },
+      realtimeHub
+    );
+    res.status(200).json({ data: result });
+  } catch (e) {
+    next(e);
+  }
+});
+
 module.exports = router;

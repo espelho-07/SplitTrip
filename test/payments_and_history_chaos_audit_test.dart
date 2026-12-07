@@ -81,10 +81,12 @@ void main() {
       ];
       final inFlight = <SettlementTransaction>[];
 
+      late StateSetter outerSetState;
       await tester.pumpWidget(
         MaterialApp(
           home: StatefulBuilder(
             builder: (context, setState) {
+              outerSetState = setState;
               return Scaffold(
                 body: SingleChildScrollView(
                   child: TripPaymentsTab(
@@ -120,8 +122,13 @@ void main() {
         ),
       );
 
-      // 1. Open Mark Paid and attempt ₹1,801 when ₹1,800 is owed -> rejected
-      await tester.tap(find.byKey(const ValueKey('mark_paid_btn_m2')));
+      // 1. Open MarkPaidProofSheet (from Settle Up) and attempt ₹1,801 when ₹1,800 is owed -> rejected
+      final sheetFuture = MarkPaidProofSheet.show(
+        tester.element(find.byType(TripPaymentsTab)),
+        receiverName: 'Rohan',
+        defaultAmountInPaise: 180000,
+        currencyCode: trip.currencyCode,
+      );
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('mark_paid_amount_field')),
@@ -131,7 +138,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Amount cannot exceed'), findsOneWidget);
 
-      // 2. Pay ₹600 partially -> remaining ₹1,200 stays payable + ₹600 outgoing pending
+      // 2. Pay ₹600 partially -> ₹600 outgoing pending appears in Payments & History
       await tester.enterText(
         find.byKey(const ValueKey('mark_paid_amount_field')),
         '600',
@@ -139,8 +146,25 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mark_paid_confirm_btn')));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('payable_card_m1_m2')), findsOneWidget);
-      expect(find.textContaining('1,200'), findsOneWidget);
+      final submission = await sheetFuture;
+      expect(submission, isNotNull);
+      outerSetState(() {
+        inFlight.add(
+          SettlementTransaction(
+            id: 'stl_partial_1',
+            fromMemberId: 'm1',
+            toMemberId: 'm2',
+            payerName: 'Darpan',
+            recipientName: 'Rohan',
+            amountInPaise: submission!.amountInPaise,
+            status: PaymentStatus.markedPaid,
+            markedPaidAt: now,
+          ),
+        );
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('payable_card_m1_m2')), findsNothing);
       expect(
         find.byKey(const ValueKey('outgoing_pending_card_stl_partial_1')),
         findsOneWidget,

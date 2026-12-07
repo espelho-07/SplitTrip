@@ -64,28 +64,34 @@ class ActiveTripHeroCard extends StatelessWidget {
                 Expanded(
                   child: Row(
                     children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.24),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.45),
-                            width: 1.2,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.15),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
+                      Hero(
+                        tag: 'trip_emoji_${trip.id}',
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.24),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.45),
+                                width: 1.2,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.15),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          trip.emoji,
-                          style: const TextStyle(fontSize: 24),
+                            alignment: Alignment.center,
+                            child: Text(
+                              trip.emoji,
+                              style: const TextStyle(fontSize: 24),
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -200,16 +206,22 @@ class ActiveTripHeroCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Trip Name & Destination
-                Text(
-                  trip.name,
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
-                    color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                Hero(
+                  tag: 'trip_title_${trip.id}',
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: Text(
+                      trip.name,
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.5,
+                        color: isDark ? AppColors.darkTextPrimary : const Color(0xFF0F172A),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
 
                 if (trip.description != null && trip.description!.trim().isNotEmpty) ...[

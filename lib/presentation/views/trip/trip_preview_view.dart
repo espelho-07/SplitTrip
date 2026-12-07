@@ -44,7 +44,7 @@ class _TripPreviewViewState extends State<TripPreviewView> {
   }
 
   Future<void> _fetchPreview() async {
-    final code = widget.code?.trim().toUpperCase() ?? '';
+    final code = widget.code?.trim().toUpperCase().replaceAll(RegExp(r'[\s\-]'), '') ?? '';
     if (code.isEmpty) {
       setState(() {
         _isLoading = false;
@@ -53,6 +53,14 @@ class _TripPreviewViewState extends State<TripPreviewView> {
       return;
     }
 
+    try {
+      final authVm = context.read<AuthViewModel?>();
+      if (authVm != null && authVm.currentUser == null) {
+        await authVm.ensureValidSession();
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
     final joinVm = context.read<JoinTripViewModel>();
     final preview = await joinVm.fetchPreview(code);
     if (mounted) {
@@ -60,7 +68,7 @@ class _TripPreviewViewState extends State<TripPreviewView> {
         _preview = preview;
         _isLoading = false;
         if (preview == null) {
-          _error = 'Trip not found or code expired';
+          _error = joinVm.errorMessage ?? 'No trip found for this invite code';
         }
       });
     }
@@ -294,18 +302,71 @@ class _TripPreviewViewState extends State<TripPreviewView> {
           ? const TripDetailSkeleton()
           : _error != null
               ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.error_outline_rounded, size: 48, color: AppColors.negativeRedDark),
-                      const SizedBox(height: 12),
-                      Text(_error!, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: () => context.pop(),
-                        child: const Text('Go Back'),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+                      decoration: BoxDecoration(
+                        color: isDark ? AppColors.darkSurfaceCard : const Color(0xFFFFFFFF),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : const Color(0xFFE2E8F0),
+                        ),
                       ),
-                    ],
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 150,
+                            height: 130,
+                            child: CustomPaint(
+                              key: const ValueKey('trip_preview_error_cartoon'),
+                              painter: _TripNotFoundTravelerPainter(isDark: isDark),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            _error!,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Double-check the 6-character code with your trip host, or ask them to sync their trip first',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 1.45,
+                              color: isDark ? Colors.white70 : const Color(0xFF475569),
+                            ),
+                          ),
+                          const SizedBox(height: 22),
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton(
+                              onPressed: () => context.pop(),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF0D9488),
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                shape: const StadiumBorder(),
+                              ),
+                              child: const Text(
+                                'Go Back',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 )
               : ListView(
@@ -613,4 +674,96 @@ class _TripPreviewViewState extends State<TripPreviewView> {
       ],
     );
   }
+}
+
+class _TripNotFoundTravelerPainter extends CustomPainter {
+  final bool isDark;
+
+  const _TripNotFoundTravelerPainter({required this.isDark});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final groundY = size.height - 10;
+    final outlineColor = isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A);
+
+    // Ground shadow
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, groundY), width: 96, height: 12),
+      Paint()..color = const Color(0xFF0F172A).withValues(alpha: 0.08),
+    );
+
+    // Traveler body (Ocean Teal coat)
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(cx - 8, groundY - 40), width: 40, height: 46),
+        const Radius.circular(14),
+      ),
+      Paint()..color = const Color(0xFF0D9488),
+    );
+
+    // Head
+    final headCenter = Offset(cx - 8, groundY - 78);
+    canvas.drawCircle(headCenter, 19, Paint()..color = const Color(0xFFFDE68A));
+    canvas.drawCircle(
+      headCenter,
+      19,
+      Paint()
+        ..color = outlineColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+
+    // Curious eyes
+    final eyePaint = Paint()..color = outlineColor;
+    canvas.drawCircle(Offset(headCenter.dx - 6, headCenter.dy - 2), 2.4, eyePaint);
+    canvas.drawCircle(Offset(headCenter.dx + 6, headCenter.dy - 2), 2.4, eyePaint);
+
+    // Small '?' bubble
+    final bubbleRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(cx + 18, 12, 34, 28),
+      const Radius.circular(12),
+    );
+    canvas.drawRRect(bubbleRect, Paint()..color = const Color(0xFFFFFFFF));
+    canvas.drawRRect(
+      bubbleRect,
+      Paint()
+        ..color = const Color(0xFFD97706)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    final tp = TextPainter(
+      text: const TextSpan(
+        text: '?',
+        style: TextStyle(
+          color: Color(0xFFD97706),
+          fontSize: 16,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(
+      canvas,
+      Offset(bubbleRect.center.dx - tp.width / 2, bubbleRect.center.dy - tp.height / 2),
+    );
+
+    // Folded map in hand
+    final mapRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(cx + 10, groundY - 52, 28, 34),
+      const Radius.circular(6),
+    );
+    canvas.drawRRect(mapRect, Paint()..color = const Color(0xFFFEF3C7));
+    canvas.drawRRect(
+      mapRect,
+      Paint()
+        ..color = outlineColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TripNotFoundTravelerPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
 }

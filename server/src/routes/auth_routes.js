@@ -1,17 +1,21 @@
 const express = require('express');
 const authService = require('../services/auth_service');
 const { authMiddleware } = require('../middleware/auth');
+const { authLoginLimiter, authSessionLimiter } = require('../middleware/rate_limiter');
 
 const router = express.Router();
 
-// In-memory rate limiting map for recovery endpoint
+// In-memory rate limiting map for recovery endpoint (1-minute window prevents 660s lockouts)
 const recoveryAttempts = new Map();
 
 function recoveryRateLimiter(req, res, next) {
+  if (process.env.NODE_ENV === 'test' && !req.headers['x-test-rate-limit']) {
+    return next();
+  }
   const ip = req.ip || req.connection.remoteAddress || 'unknown';
   const now = Date.now();
-  const windowMs = 15 * 60 * 1000; // 15 minutes
-  const maxAttempts = 10;
+  const windowMs = 60 * 1000; // 1 minute
+  const maxAttempts = 20;
 
   const record = recoveryAttempts.get(ip) || { count: 0, resetTime: now + windowMs };
 
@@ -21,11 +25,13 @@ function recoveryRateLimiter(req, res, next) {
   }
 
   if (record.count >= maxAttempts) {
-    const retryAfterSec = Math.ceil((record.resetTime - now) / 1000);
+    const retryAfterSec = Math.max(1, Math.ceil((record.resetTime - now) / 1000));
+    res.setHeader('Retry-After', retryAfterSec);
     return res.status(429).json({
       error: {
         code: 'RATE_LIMIT_EXCEEDED',
         message: `Too many recovery attempts. Please try again after ${retryAfterSec} seconds.`,
+        retryAfterSeconds: retryAfterSec,
       },
     });
   }
@@ -36,11 +42,50 @@ function recoveryRateLimiter(req, res, next) {
 }
 
 // POST /api/auth/guest - Create anonymous guest session
-router.post('/guest', (req, res, next) => {
+router.post('/guest', authLoginLimiter, (req, res, next) => {
   try {
     const { displayName, avatarUrl } = req.body;
     const result = authService.createGuest({ displayName, avatarUrl });
     res.status(201).json({ data: result });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// POST /api/auth/refresh - Silent session renewal using stored credentials
+router.post('/refresh', authSessionLimiter, (req, res, next) => {
+  try {
+    const { recoveryKey, kithId, userId, displayName, avatarUrl } = req.body || {};
+    if (recoveryKey) {
+      const result = authService.recoverGuest({ recoveryKey });
+      return res.status(200).json({ data: result });
+    }
+    if (userId || kithId) {
+      const result = authService.syncGuest({
+        id: userId,
+        kithId,
+        displayName,
+        avatarUrl,
+      });
+      return res.status(200).json({ data: result });
+    }
+    return res.status(400).json({
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'recoveryKey, kithId, or userId is required to refresh session',
+      },
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// POST /api/auth/kith-login - Login/renew using Kith ID + recovery credentials
+router.post('/kith-login', authLoginLimiter, (req, res, next) => {
+  try {
+    const { recoveryKey } = req.body || {};
+    const result = authService.recoverGuest({ recoveryKey });
+    res.status(200).json({ data: result });
   } catch (e) {
     next(e);
   }
@@ -60,7 +105,14 @@ router.post('/recover', recoveryRateLimiter, (req, res, next) => {
 // POST /api/auth/sync-guest - Sync local guest registration & recovery key to server
 router.post('/sync-guest', (req, res, next) => {
   try {
-    const result = authService.syncGuest(req.body);
+    let authUserId = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const tokenVal = authHeader.substring(7).trim();
+      const session = require('../db/database').db.findOne('sessions', (s) => s.token === tokenVal);
+      if (session) authUserId = session.userId;
+    }
+    const result = authService.syncGuest({ ...(req.body || {}), authUserId });
     res.status(200).json({ data: result });
   } catch (e) {
     next(e);
@@ -206,12 +258,19 @@ router.post('/reviewer-login', (req, res, next) => {
   }
 });
 
-// POST /api/auth/web-delete-request - Public Web Data Deletion Request Endpoint (Email or Recovery Key)
-router.post('/web-delete-request', (req, res, next) => {
+// POST /api/auth/web-delete-request - Public Web Data Deletion Request Endpoint (Recovery Key or Authenticated Email)
+router.post('/web-delete-request', recoveryRateLimiter, (req, res, next) => {
   try {
     const { identifier } = req.body || {};
+    let authUserId = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const tokenVal = authHeader.substring(7).trim();
+      const session = require('../db/database').db.findOne('sessions', (s) => s.token === tokenVal);
+      if (session) authUserId = session.userId;
+    }
     const { realtimeHub } = require('../realtime/websocket_hub');
-    const result = authService.deleteAccountByEmailOrKey(identifier, realtimeHub);
+    const result = authService.deleteAccountByEmailOrKey(identifier, realtimeHub, { authUserId });
     res.status(200).json({ data: result });
   } catch (e) {
     next(e);
@@ -256,7 +315,7 @@ router.post('/payment', authMiddleware, handleUpdatePayment);
 // GET /api/auth/users/:userId/upi - Lookup a trip member's configured receiving UPI ID
 router.get('/users/:userId/upi', authMiddleware, (req, res, next) => {
   try {
-    const result = authService.getUserUpi(req.params.userId);
+    const result = authService.getUserUpi(req.params.userId, req.user.id);
     res.status(200).json({ data: result });
   } catch (e) {
     next(e);
@@ -265,7 +324,7 @@ router.get('/users/:userId/upi', authMiddleware, (req, res, next) => {
 
 router.get('/upi/:userId', authMiddleware, (req, res, next) => {
   try {
-    const result = authService.getUserUpi(req.params.userId);
+    const result = authService.getUserUpi(req.params.userId, req.user.id);
     res.status(200).json({ data: result });
   } catch (e) {
     next(e);
@@ -273,25 +332,12 @@ router.get('/upi/:userId', authMiddleware, (req, res, next) => {
 });
 
 // POST /api/auth/fcm-token — Register/update FCM token for push notifications
-router.post('/fcm-token', (req, res, next) => {
+router.post('/fcm-token', authMiddleware, (req, res, next) => {
   try {
-    const { token, deviceId, platform, userId: bodyUserId } = req.body || {};
+    const { token, deviceId, platform } = req.body || {};
     if (!token) return res.status(400).json({ error: { code: 'MISSING_TOKEN', message: 'FCM token required' } });
 
-    const authHeader = req.headers.authorization;
-    let userId = bodyUserId;
-
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const tokenVal = authHeader.substring(7).trim();
-      const session = require('../db/database').db.findOne('sessions', (s) => s.token === tokenVal);
-      if (session) {
-        userId = session.userId;
-      }
-    }
-
-    if (!userId) {
-      return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'User identification required' } });
-    }
+    const userId = req.user.id;
 
     const db = require('../db/database').db;
     const now = new Date().toISOString();

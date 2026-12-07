@@ -3219,15 +3219,8 @@ class P2PSyncService {
 
         int appliedCount = 0;
 
-        final peerTombstones = json['tombstones'];
-        if (peerTombstones is Map && peerTombstones.isNotEmpty) {
-          appliedCount += await _applyIncomingTombstones(
-            tripId,
-            Map<String, dynamic>.from(peerTombstones),
-          );
-        }
-
         final processedIds = <String>[];
+        bool envelopeVerified = false;
 
         if (rawSealedEnvelope is Map) {
           try {
@@ -3237,6 +3230,7 @@ class P2PSyncService {
               rawEnvelope: Map<String, dynamic>.from(rawSealedEnvelope),
               expectedTripId: tripId,
             );
+            envelopeVerified = true;
             appliedCount += await _applyVerifiedMutations(
               verifiedMutations,
               processedIds: processedIds,
@@ -3247,6 +3241,16 @@ class P2PSyncService {
             await response.close();
             return;
           }
+        }
+
+        final peerTombstones = json['tombstones'];
+        if (peerTombstones is Map &&
+            peerTombstones.isNotEmpty &&
+            (envelopeVerified || (p2pSecret != null && p2pSecret.isNotEmpty))) {
+          appliedCount += await _applyIncomingTombstones(
+            tripId,
+            Map<String, dynamic>.from(peerTombstones),
+          );
         }
 
         if (opsList != null) {

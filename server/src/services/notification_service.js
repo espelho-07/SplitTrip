@@ -5,6 +5,46 @@ const crypto = require('crypto');
 const AppError = require('../middleware/error_handler').AppError;
 
 class NotificationService {
+  _isEligibleNotificationRecipient(m, excludeUserId = null) {
+    if (!m || m.isMerged || m.status === 'merged') return false;
+    if (!m.userId || typeof m.userId !== 'string') return false;
+    if (m.userId.startsWith('unclaimed_') || m.userId.startsWith('virtual_')) return false;
+    if (excludeUserId && m.userId === excludeUserId) return false;
+    if (m.isVirtual === true || m.isVirtualMember === true) return false;
+    if (m.isClaimed === false) return false;
+    if (
+      m.status === 'unclaimed' ||
+      m.status === 'left_virtual' ||
+      m.status === 'VIRTUAL_CONVERTED'
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  _getActiveNonVirtualMemberUserIds(tripId, excludeUserId = null) {
+    const members = db.find(
+      'trip_members',
+      (m) => m.tripId === tripId && !m.isMerged && m.status !== 'merged'
+    );
+    const recipientUserIds = new Set();
+    for (const m of members) {
+      if (this._isEligibleNotificationRecipient(m, excludeUserId)) {
+        recipientUserIds.add(m.userId);
+      }
+    }
+    return recipientUserIds;
+  }
+
+  _isActiveTripRecipient(tripId, recipientUserId) {
+    if (!tripId || !recipientUserId) return true;
+    const member = db.findOne(
+      'trip_members',
+      (m) => m.tripId === tripId && m.userId === recipientUserId && !m.isMerged && m.status !== 'merged'
+    );
+    return this._isEligibleNotificationRecipient(member);
+  }
+
   /**
    * Creates a persistent notification for a specific recipient user.
    */
@@ -27,6 +67,13 @@ class NotificationService {
   }) {
     if (!recipientUserId) {
       console.warn('[NotificationService] createNotification skipped: missing recipientUserId');
+      return null;
+    }
+
+    if (tripId && !this._isActiveTripRecipient(tripId, recipientUserId)) {
+      console.info(
+        `[NotificationService] createNotification skipped: recipient=${recipientUserId} is no longer an active non-virtual member of trip=${tripId}`
+      );
       return null;
     }
 
@@ -81,15 +128,8 @@ class NotificationService {
     const actorName = authMember?.displayName || actor.displayName || 'A member';
     const tripName = trip.name || 'Trip';
 
-    // 1. Resolve eligible active members of the trip, excluding the actor
-    const members = db.find('trip_members', (m) => m.tripId === trip.id && m.status !== 'merged');
-    const recipientUserIds = new Set();
-
-    for (const m of members) {
-      if (m.userId && !m.userId.startsWith('unclaimed_') && m.userId !== actor.id) {
-        recipientUserIds.add(m.userId);
-      }
-    }
+    // 1. Resolve eligible active non-virtual members of the trip, excluding the actor
+    const recipientUserIds = this._getActiveNonVirtualMemberUserIds(trip.id, actor.id);
 
     console.info(`[NotificationService] EXPENSE CREATED DISPATCH: trip=${trip.id}, expense=${expense.id}, recipients=${recipientUserIds.size}`);
 
@@ -157,14 +197,7 @@ class NotificationService {
     const actorName = authMember?.displayName || actor.displayName || 'A member';
     const tripName = trip.name || 'Trip';
 
-    const members = db.find('trip_members', (m) => m.tripId === trip.id && m.status !== 'merged');
-    const recipientUserIds = new Set();
-
-    for (const m of members) {
-      if (m.userId && !m.userId.startsWith('unclaimed_') && m.userId !== actor.id) {
-        recipientUserIds.add(m.userId);
-      }
-    }
+    const recipientUserIds = this._getActiveNonVirtualMemberUserIds(trip.id, actor.id);
 
     console.info(`[NotificationService] EXPENSE UPDATED DISPATCH: trip=${trip.id}, expense=${newExpense.id}, recipients=${recipientUserIds.size}`);
 
@@ -226,14 +259,7 @@ class NotificationService {
     const actorName = authMember?.displayName || actor.displayName || 'A member';
     const tripName = trip.name || 'Trip';
 
-    const members = db.find('trip_members', (m) => m.tripId === trip.id && m.status !== 'merged');
-    const recipientUserIds = new Set();
-
-    for (const m of members) {
-      if (m.userId && !m.userId.startsWith('unclaimed_') && m.userId !== actor.id) {
-        recipientUserIds.add(m.userId);
-      }
-    }
+    const recipientUserIds = this._getActiveNonVirtualMemberUserIds(trip.id, actor.id);
 
     console.info(`[NotificationService] EXPENSE DELETED DISPATCH: trip=${trip.id}, expense=${expense.id}, recipients=${recipientUserIds.size}`);
 
@@ -287,15 +313,8 @@ class NotificationService {
     const actorName = member.displayName || actor.displayName || 'A new member';
     const tripName = trip.name || 'Trip';
 
-    // 1. Resolve eligible active members of the trip, excluding the newly joined user
-    const members = db.find('trip_members', (m) => m.tripId === trip.id && m.status !== 'merged');
-    const recipientUserIds = new Set();
-
-    for (const m of members) {
-      if (m.userId && !m.userId.startsWith('unclaimed_') && m.userId !== actor.id) {
-        recipientUserIds.add(m.userId);
-      }
-    }
+    // 1. Resolve eligible active non-virtual members of the trip, excluding the newly joined user
+    const recipientUserIds = this._getActiveNonVirtualMemberUserIds(trip.id, actor.id);
 
     console.info(`[NotificationService] MEMBER JOINED DISPATCH: trip=${trip.id}, member=${member.id}, recipients=${recipientUserIds.size}`);
 
@@ -355,14 +374,7 @@ class NotificationService {
     const actorName = actor.displayName || 'Creator';
     const tripName = trip.name || 'Trip';
 
-    const members = db.find('trip_members', (m) => m.tripId === trip.id && m.status !== 'merged');
-    const recipientUserIds = new Set();
-
-    for (const m of members) {
-      if (m.userId && !m.userId.startsWith('unclaimed_') && m.userId !== actor.id) {
-        recipientUserIds.add(m.userId);
-      }
-    }
+    const recipientUserIds = this._getActiveNonVirtualMemberUserIds(trip.id, actor.id);
 
     console.info(`[NotificationService] TRIP COMPLETED DISPATCH: trip=${trip.id}, recipients=${recipientUserIds.size}`);
 
@@ -622,14 +634,7 @@ class NotificationService {
     const actorName = actor.displayName || 'Trip Owner';
     const tripName = trip.name || 'Trip';
 
-    const members = db.find('trip_members', (m) => m.tripId === trip.id && m.status !== 'merged');
-    const recipientUserIds = new Set();
-
-    for (const m of members) {
-      if (m.userId && !m.userId.startsWith('unclaimed_') && m.userId !== actor.id) {
-        recipientUserIds.add(m.userId);
-      }
-    }
+    const recipientUserIds = this._getActiveNonVirtualMemberUserIds(trip.id, actor.id);
 
     for (const recipientUserId of recipientUserIds) {
       const title = 'Trip Reopened';
@@ -668,10 +673,59 @@ class NotificationService {
   }
 
   /**
+   * Auto-deletes notifications linked to trips completed >= 7 days ago.
+   */
+  purgeExpiredCompletedTripNotifications(now = new Date()) {
+    const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+    if (!Number.isFinite(nowMs)) return 0;
+    const cutoffMs = nowMs - 7 * 24 * 60 * 60 * 1000;
+    const cutoffIso = new Date(cutoffMs).toISOString();
+
+    const expiredTrips = db.find('trips', (trip) => {
+      const state = (trip.lifecycleState || trip.status || '').toLowerCase();
+      const isCompleted = state === 'completed' || state === 'completed_with_pending_changes';
+      if (!isCompleted || !trip.completedAt) return false;
+      const completedMs = Date.parse(trip.completedAt);
+      return Number.isFinite(completedMs) && completedMs <= cutoffMs;
+    });
+    const expiredTripIds = new Set(expiredTrips.map((t) => t.id));
+
+    let purgedCount = 0;
+    if (expiredTripIds.size > 0) {
+      const stale = db.find(
+        'notifications',
+        (n) => n.tripId && expiredTripIds.has(n.tripId)
+      );
+      for (const n of stale) {
+        if (db.delete('notifications', n.id)) {
+          purgedCount++;
+        }
+      }
+    }
+
+    if (db.pgAdapter && db.pgAdapter.isConnected) {
+      db.pgAdapter
+        .query(
+          `DELETE FROM notifications n
+           USING trips t
+           WHERE n.trip_id = t.id
+             AND t.lifecycle_state IN ('completed', 'completed_with_pending_changes')
+             AND t.completed_at IS NOT NULL
+             AND t.completed_at <= $1`,
+          [cutoffIso]
+        )
+        .catch((err) => console.warn('[NotificationService] PG 7-day purge failed:', err.message));
+    }
+
+    return purgedCount;
+  }
+
+  /**
    * Retrieves all notifications for a specific user, strictly newest first with deterministic tiebreaker.
    */
   getNotificationsForUser(userId, { limit = 100, offset = 0, type = null } = {}) {
     if (!userId) return [];
+    this.purgeExpiredCompletedTripNotifications();
     let notifs = db.find('notifications', (r) => r.recipientUserId === userId && !r.deleted);
     if (type) {
       const typeLower = type.toLowerCase();
@@ -692,6 +746,7 @@ class NotificationService {
    */
   getUnreadCount(userId) {
     if (!userId) return 0;
+    this.purgeExpiredCompletedTripNotifications();
     const unread = db.find('notifications', (r) => r.recipientUserId === userId && r.status === 'UNREAD' && !r.deleted);
     return unread.length;
   }

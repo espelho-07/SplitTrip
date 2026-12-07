@@ -126,8 +126,8 @@ class SettlementService {
       }
     }
 
-    if (!Number.isInteger(amountInPaise) || amountInPaise <= 0) {
-      throw AppError.badRequest('Settlement amount must be a positive integer in paise');
+    if (!Number.isSafeInteger(amountInPaise) || amountInPaise <= 0) {
+      throw AppError.badRequest('Settlement amount must be a positive safe integer in paise');
     }
 
     const trip = db.get('trips', tripId);
@@ -140,8 +140,20 @@ class SettlementService {
     const authMember = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === user.id);
     if (!authMember) throw AppError.forbidden('You are not a member of this trip');
 
-    const fromMember = db.findOne('trip_members', (m) => m.tripId === tripId && (m.id === fromMemberId || m.userId === fromMemberId));
-    const toMember = db.findOne('trip_members', (m) => m.tripId === tripId && (m.id === toMemberId || m.userId === toMemberId));
+    const fromMember = db.findOne(
+      'trip_members',
+      (m) =>
+        m.tripId === tripId &&
+        !m.isMerged &&
+        (m.id === fromMemberId || m.userId === fromMemberId || (m.kithId && m.kithId === fromMemberId))
+    );
+    const toMember = db.findOne(
+      'trip_members',
+      (m) =>
+        m.tripId === tripId &&
+        !m.isMerged &&
+        (m.id === toMemberId || m.userId === toMemberId || (m.kithId && m.kithId === toMemberId))
+    );
 
     if (!fromMember || !toMember) {
       throw AppError.badRequest('Both settlement participants must be members of this trip');
@@ -221,6 +233,10 @@ class SettlementService {
       clientMutationId: cleanMutationId || null,
       fromMemberId: fromMember.id,
       toMemberId: toMember.id,
+      fromUserId: fromMember.userId || null,
+      toUserId: toMember.userId || null,
+      payerName: fromMember.displayName || 'Member',
+      recipientName: toMember.displayName || 'Member',
       amountInPaise,
       paymentReference: paymentReference || null,
       recipientUpiId: recipientUpiId || null,
@@ -392,6 +408,10 @@ class SettlementService {
       throw AppError.forbidden('Only the payment receiver or trip creator can confirm this payment');
     }
 
+    if (settlement.isSettled || settlement.status === 'confirmed') {
+      throw new AppError(409, 'SETTLEMENT_ALREADY_LOCKED', 'This settlement has already been confirmed and locked');
+    }
+
     const now = new Date().toISOString();
     const updatedSettlement = {
       ...settlement,
@@ -533,6 +553,10 @@ class SettlementService {
 
     if (!isReceiver && !isTripCreator) {
       throw AppError.forbidden('Only the payment receiver or trip creator can dispute this payment');
+    }
+
+    if (settlement.isSettled || settlement.status === 'confirmed' || settlement.status === 'disputed') {
+      throw new AppError(409, 'SETTLEMENT_ALREADY_LOCKED', 'This settlement has already been finalized and locked');
     }
 
     const now = new Date().toISOString();

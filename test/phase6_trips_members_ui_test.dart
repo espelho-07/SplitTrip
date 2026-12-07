@@ -355,8 +355,13 @@ void main() {
       // Hero card displays members count link
       expect(find.text('Members (4)'), findsOneWidget);
 
-      // Switch to Balances tab to inspect member list and VIRTUAL badges
-      await tester.tap(find.text('Balances'));
+      // Switch to Spending -> People tab to inspect member list and VIRTUAL badges
+      final spendingTab = find.text('Spending');
+      if (spendingTab.evaluate().isNotEmpty) {
+        await tester.tap(spendingTab);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('People'));
       await tester.pumpAndSettle();
 
       expect(find.text('Darpan Creator (You)'), findsWidgets);
@@ -365,7 +370,9 @@ void main() {
       expect(find.text('Charlie Placeholder'), findsWidgets);
       expect(find.text('VIRTUAL'), findsWidgets);
 
-      // Tapping member count navigates to TripMembersView
+      // Switch back to Overview to tap Members (4) link -> navigates to TripMembersView
+      await tester.tap(find.text('Overview'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Members (4)').first);
       await tester.pumpAndSettle();
 

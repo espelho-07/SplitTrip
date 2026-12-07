@@ -79,22 +79,21 @@ void main() {
 
       await storage.saveTrips([sharedTrip.toJson(), soloTrip.toJson()]);
 
-      // Creator leaves sharedTrip -> transfers host to m_early (earliest joined non-virtual)
-      final xferResult = await tripRepo.leaveTrip(
-        tripId: sharedTrip.id,
-        currentUserId: 'u_host',
+      // Creator cannot leave sharedTrip or soloTrip -> throws CreatorCannotLeaveException
+      await expectLater(
+        () => tripRepo.leaveTrip(
+          tripId: sharedTrip.id,
+          currentUserId: 'u_host',
+        ),
+        throwsA(isA<CreatorCannotLeaveException>()),
       );
-      expect(xferResult.creatorId, equals('u_early'));
-      expect(xferResult.members.firstWhere((m) => m.id == 'm_early').role, equals('creator'));
-      expect(xferResult.members.firstWhere((m) => m.id == 'm_host').isVirtualMember, isTrue);
-
-      // Creator leaves soloTrip -> auto-archives cleanly
-      final archResult = await tripRepo.leaveTrip(
-        tripId: soloTrip.id,
-        currentUserId: 'u_host',
+      await expectLater(
+        () => tripRepo.leaveTrip(
+          tripId: soloTrip.id,
+          currentUserId: 'u_host',
+        ),
+        throwsA(isA<CreatorCannotLeaveException>()),
       );
-      expect(archResult.lifecycleState, equals(TripLifecycle.settled));
-      expect(archResult.members.firstWhere((m) => m.id == 'm_host2').isVirtualMember, isTrue);
     });
 
     testWidgets(
@@ -182,8 +181,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Remaining ₹1,200 payable in Payments
-        expect(find.text('₹1,200'), findsOneWidget);
+        // Unpaid payables belong in Settle Up, so Payments tab shows Inbox Zero
+        expect(find.byKey(const ValueKey('payments_inbox_zero_card')), findsOneWidget);
+        expect(find.text('₹1,200'), findsNothing);
         // Confirmed ₹600 installment + View Proof in History
         expect(find.textContaining('₹600'), findsWidgets);
         expect(find.text('View Proof'), findsOneWidget);

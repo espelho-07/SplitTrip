@@ -59,10 +59,18 @@ if (fs.existsSync(envPath)) {
   }
 }
 
+const isTestRunner = process.argv.some((a) => a.includes('--test') || a.endsWith('.test.js'));
+const resolvedNodeEnv = process.env.NODE_ENV || 'development';
+const resolvedTokenSecret = process.env.TOKEN_SECRET;
+
+if (resolvedNodeEnv === 'production' && !isTestRunner && !resolvedTokenSecret) {
+  throw new Error('FATAL: TOKEN_SECRET environment variable must be set when NODE_ENV=production');
+}
+
 module.exports = {
   PORT: process.env.PORT || 4000,
   HOST: process.env.HOST || '0.0.0.0',
   DATA_DIR: process.env.DATA_DIR || path.join(__dirname, '..', '..', 'data_storage'),
-  NODE_ENV: process.env.NODE_ENV || 'development',
-  TOKEN_SECRET: process.env.TOKEN_SECRET || 'kith_secure_dev_secret_2026_deterministic',
+  NODE_ENV: resolvedNodeEnv,
+  TOKEN_SECRET: resolvedTokenSecret || 'kith_secure_dev_secret_2026_deterministic',
 };

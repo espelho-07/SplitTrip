@@ -107,87 +107,58 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
 
+      await tripDetailVm.loadTrip('trip_voice_test', 'user_darpan');
       await tester.pumpWidget(createAddExpenseScreen(initialTab: 0));
       await tester.pumpAndSettle();
 
-      expect(find.text('Voice Multi-Expense Entry'), findsOneWidget);
-      expect(find.byIcon(Icons.mic_rounded), findsWidgets);
-      expect(find.text('SPOKEN TRANSCRIPT'), findsOneWidget);
-      expect(find.text('TRY SAYING'), findsOneWidget);
-      expect(find.textContaining('Maine 4k train ke'), findsOneWidget);
+      expect(find.textContaining('upgrading Voice AI'), findsOneWidget);
+      expect(find.text('Switch to Manual Entry'), findsOneWidget);
 
       tripDetailVm.stopHeartbeat();
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
     });
 
-    testWidgets('Tapping example chip populates transcript and enables process button', (tester) async {
+    testWidgets('Tapping Switch to Manual Entry switches from Voice AI to Manual form', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
 
+      await tripDetailVm.loadTrip('trip_voice_test', 'user_darpan');
       await tester.pumpWidget(createAddExpenseScreen(initialTab: 0));
       await tester.pumpAndSettle();
 
-      // Find example chip and tap it
-      final example = find.textContaining('Maine 4k train ke');
-      expect(example, findsOneWidget);
-      await tester.tap(example);
+      expect(find.textContaining('upgrading Voice AI'), findsOneWidget);
+      await tester.tap(find.text('Switch to Manual Entry'));
       await tester.pumpAndSettle();
 
-      // Verify transcript text is populated
-      expect(find.textContaining('Maine 4k train ke, 5k club ke aur 800 food ke diye'), findsWidgets);
-
-      // Verify Process Spoken Expenses button is clickable
-      final processBtn = find.text('Process Spoken Expenses');
-      expect(processBtn, findsOneWidget);
-
-      await tester.tap(processBtn);
-      await tester.pumpAndSettle();
-
-      // Should transition to VoiceReviewView
-      expect(find.byType(VoiceReviewView), findsOneWidget);
-      expect(find.text('Review Spoken Expenses'), findsOneWidget);
-      expect(find.text('DETECTED EXPENSES (3)'), findsOneWidget);
-      expect(find.text('Confirm & Save (3)'), findsOneWidget);
+      expect(find.textContaining('upgrading Voice AI'), findsNothing);
+      expect(find.textContaining('Save Expense'), findsOneWidget);
 
       tripDetailVm.stopHeartbeat();
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
     });
 
-    testWidgets('Confirms and saves multi-expenses into trip repository', (tester) async {
+    testWidgets('Mode tabs switch cleanly between Manual, Voice AI, and Receipt Scan', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
 
-      await tester.pumpWidget(createAddExpenseScreen(initialTab: 0));
+      await tripDetailVm.loadTrip('trip_voice_test', 'user_darpan');
+      await tester.pumpWidget(createAddExpenseScreen(initialTab: 2));
       await tester.pumpAndSettle();
 
-      // Enter a custom 2-expense transcript
-      final textField = find.byType(TextField);
-      expect(textField, findsOneWidget);
-      await tester.enterText(textField, 'Train 4000, hotel 5000');
+      await tester.tap(find.text('Voice AI'));
       await tester.pumpAndSettle();
+      expect(find.textContaining('upgrading Voice AI'), findsOneWidget);
 
-      // Tap Process button
-      await tester.tap(find.text('Process Spoken Expenses'));
+      await tester.tap(find.text('Receipt Scan'));
       await tester.pumpAndSettle();
-
-      // In VoiceReviewView, confirm and save
-      expect(find.byType(VoiceReviewView), findsOneWidget);
-      expect(find.text('Confirm & Save (2)'), findsOneWidget);
-
-      await tester.tap(find.text('Confirm & Save (2)'));
-      await tester.pumpAndSettle();
-
-      // Verify expenses were saved to database / repository
-      final storedExpenses = await expenseRepo.getExpenses('trip_voice_test');
-      expect(storedExpenses.length, 2);
-      expect(storedExpenses.any((e) => e.title == 'Train'), isTrue);
-      expect(storedExpenses.any((e) => e.title == 'Hotel'), isTrue);
+      expect(find.textContaining('upgrading Receipt Scan'), findsOneWidget);
 
       tripDetailVm.stopHeartbeat();
+      await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
     });
   });

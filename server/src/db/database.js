@@ -125,6 +125,8 @@ class Database {
       startedAt: r.started_at ? new Date(r.started_at).toISOString() : null,
       completedAt: r.completed_at ? new Date(r.completed_at).toISOString() : null,
       completedBy: r.completed_by || null,
+      isDeletedByCreator: Boolean(r.is_deleted_by_creator),
+      hiddenForUserIds: Array.isArray(r.hidden_for_user_ids) ? r.hidden_for_user_ids : [],
       createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
       updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : new Date().toISOString(),
     }));
@@ -146,6 +148,10 @@ class Database {
       joinedAt: r.joined_at ? new Date(r.joined_at).toISOString() : new Date().toISOString(),
     }));
 
+    await this.pgAdapter
+      .query('ALTER TABLE expenses ADD COLUMN IF NOT EXISTS remaining_custodian_member_id VARCHAR(64)')
+      .catch(() => {});
+
     await loadTable('expenses', 'expenses', (r) => ({
       id: r.id,
       tripId: r.trip_id,
@@ -157,6 +163,7 @@ class Database {
         : Number(r.amount_in_paise || 0),
       remainingAmountInPaise: Number(r.remaining_amount_in_paise || 0),
       paymentStatus: r.payment_status || 'paid_full',
+      remainingCustodianMemberId: r.remaining_custodian_member_id || null,
       category: r.category || 'general',
       paidById: r.paid_by_id || r.paid_by_member_id,
       splitType: r.split_type || 'equal',
@@ -207,6 +214,58 @@ class Database {
       result: r.result_json || null,
       processedAt: r.processed_at ? new Date(r.processed_at).toISOString() : new Date().toISOString(),
     }));
+
+    this.sanitizeCorruptedPlaceholderMemberNames();
+  }
+
+  /**
+   * Idempotent startup repair: recovers real display names for any trip_members
+   * rows corrupted to synthetic "Member <hex>" placeholders.
+   */
+  sanitizeCorruptedPlaceholderMemberNames() {
+    const isCorrupted = (name) =>
+      typeof name === 'string' &&
+      /^Member\s+[0-9a-fA-F]{4,8}(\s*\(fast\))?$/i.test(name.trim());
+    const isValidReal = (name) =>
+      typeof name === 'string' &&
+      name.trim().length > 0 &&
+      !/^Member(\s+[a-zA-Z0-9_-]{4,})?(\s*\(fast\))?$/i.test(name.trim());
+
+    for (const m of this.tables.trip_members.values()) {
+      if (!isCorrupted(m.displayName)) continue;
+
+      let resolved = null;
+      if (m.userId) {
+        const u = this.tables.users.get(m.userId);
+        if (u && isValidReal(u.displayName)) {
+          resolved = u.displayName.trim();
+        }
+      }
+      if (!resolved) {
+        for (const e of this.tables.expenses.values()) {
+          if (e.tripId === m.tripId && e.paidById === m.id && isValidReal(e.paidByName)) {
+            resolved = e.paidByName.trim();
+            break;
+          }
+        }
+      }
+      if (!resolved) {
+        for (const s of this.tables.settlements.values()) {
+          if (s.tripId !== m.tripId) continue;
+          if (s.fromMemberId === m.id && isValidReal(s.payerName)) {
+            resolved = s.payerName.trim();
+            break;
+          }
+          if (s.toMemberId === m.id && isValidReal(s.recipientName)) {
+            resolved = s.recipientName.trim();
+            break;
+          }
+        }
+      }
+      if (resolved) {
+        this.update('trip_members', m.id, { displayName: resolved });
+      }
+    }
   }
 
   _mirrorToPostgres(action, tableName, record) {
@@ -269,8 +328,8 @@ class Database {
           ).catch((err) => this._logMirrorError(tableName, err));
         } else if (tableName === 'trips' && record.id) {
           this.pgAdapter.query(
-            `INSERT INTO trips (id, name, description, emoji, cover_gradient_index, currency_code, creator_id, invite_code, p2p_trip_secret, trip_mode, lifecycle_state, revision, created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            `INSERT INTO trips (id, name, description, emoji, cover_gradient_index, currency_code, creator_id, invite_code, p2p_trip_secret, trip_mode, lifecycle_state, completed_at, is_deleted_by_creator, hidden_for_user_ids, revision, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
              ON CONFLICT (id) DO UPDATE SET
                name = EXCLUDED.name,
                description = EXCLUDED.description,
@@ -278,6 +337,9 @@ class Database {
                cover_gradient_index = EXCLUDED.cover_gradient_index,
                p2p_trip_secret = COALESCE(EXCLUDED.p2p_trip_secret, trips.p2p_trip_secret),
                lifecycle_state = EXCLUDED.lifecycle_state,
+               completed_at = EXCLUDED.completed_at,
+               is_deleted_by_creator = EXCLUDED.is_deleted_by_creator,
+               hidden_for_user_ids = EXCLUDED.hidden_for_user_ids,
                revision = GREATEST(COALESCE(trips.revision, 1), EXCLUDED.revision),
                updated_at = EXCLUDED.updated_at`,
             [
@@ -292,6 +354,9 @@ class Database {
               record.p2pTripSecret || null,
               record.tripMode || 'split_only',
               record.lifecycleState || 'active',
+              record.completedAt || null,
+              Boolean(record.isDeletedByCreator),
+              JSON.stringify(Array.isArray(record.hiddenForUserIds) ? record.hiddenForUserIds : []),
               record.revision || 1,
               record.createdAt || new Date().toISOString(),
               record.updatedAt || new Date().toISOString(),
@@ -334,9 +399,10 @@ class Database {
             `INSERT INTO expenses (
                id, trip_id, title, amount_in_paise,
                is_partial_payment_enabled, paid_amount_in_paise, remaining_amount_in_paise, payment_status,
+               remaining_custodian_member_id,
                category, paid_by_id, split_type, splits, expense_composite_key, client_mutation_id, is_deleted, updated_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
              ON CONFLICT (id) DO UPDATE SET
                title = CASE WHEN expenses.is_deleted THEN expenses.title ELSE EXCLUDED.title END,
                amount_in_paise = CASE WHEN expenses.is_deleted THEN expenses.amount_in_paise ELSE EXCLUDED.amount_in_paise END,
@@ -344,6 +410,7 @@ class Database {
                paid_amount_in_paise = CASE WHEN expenses.is_deleted THEN expenses.paid_amount_in_paise ELSE EXCLUDED.paid_amount_in_paise END,
                remaining_amount_in_paise = CASE WHEN expenses.is_deleted THEN expenses.remaining_amount_in_paise ELSE EXCLUDED.remaining_amount_in_paise END,
                payment_status = CASE WHEN expenses.is_deleted THEN expenses.payment_status ELSE EXCLUDED.payment_status END,
+               remaining_custodian_member_id = CASE WHEN expenses.is_deleted THEN expenses.remaining_custodian_member_id ELSE EXCLUDED.remaining_custodian_member_id END,
                category = CASE WHEN expenses.is_deleted THEN expenses.category ELSE EXCLUDED.category END,
                splits = CASE WHEN expenses.is_deleted THEN expenses.splits ELSE EXCLUDED.splits END,
                expense_composite_key = COALESCE(expenses.expense_composite_key, EXCLUDED.expense_composite_key),
@@ -360,6 +427,7 @@ class Database {
               record.paidAmountInPaise !== undefined ? record.paidAmountInPaise : (record.amountInPaise || 0),
               record.remainingAmountInPaise !== undefined ? record.remainingAmountInPaise : 0,
               record.paymentStatus || 'paid_full',
+              record.remainingCustodianMemberId || null,
               record.category || 'general',
               record.paidById || record.paidByMemberId || 'unknown',
               record.splitType || 'equal',

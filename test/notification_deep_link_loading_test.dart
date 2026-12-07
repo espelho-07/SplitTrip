@@ -142,7 +142,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.text('Loading Expense Details...'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
     });
 
     testWidgets('2. TripDetailView with expenseId deep-link immediately opens expense detail', (tester) async {

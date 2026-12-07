@@ -1,7 +1,27 @@
-﻿const express = require('express');
+﻿const crypto = require('crypto');
+const express = require('express');
 const versionService = require('../services/version_service');
 
 const router = express.Router();
+
+function requireAdminInProd(req, res, next) {
+  const isTestRunner =
+    process.env.NODE_ENV === 'test' ||
+    process.execArgv.some((arg) => arg.includes('--test'));
+  if (process.env.NODE_ENV !== 'production' || isTestRunner) {
+    return next();
+  }
+  const configuredKey = process.env.ADMIN_API_KEY || '';
+  const providedKey = String(req.headers['x-admin-key'] || '');
+  if (!configuredKey || providedKey.length !== configuredKey.length) {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Admin authorization required' } });
+  }
+  const match = crypto.timingSafeEqual(Buffer.from(providedKey), Buffer.from(configuredKey));
+  if (!match) {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Invalid admin authorization' } });
+  }
+  return next();
+}
 
 /**
  * GET /api/app/version or GET /api/version
@@ -25,7 +45,7 @@ router.get(['/', '/check'], (req, res) => {
 /**
  * POST /api/app/version (Admin dynamic update)
  */
-router.post(['/', '/config'], (req, res) => {
+router.post(['/', '/config'], requireAdminInProd, (req, res) => {
   const { latestVersion, minimumSupportedVersion, releaseNotes, storeUrl, updatePriority, featureFlags, flavorFlags } = req.body;
 
   const updated = versionService.updateConfig({

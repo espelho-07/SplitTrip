@@ -470,11 +470,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('Your session has expired. Sign in again to synchronize your changes.'),
-        findsOneWidget,
-      );
-      expect(find.text('Sign in'), findsOneWidget);
+      expect(syncService.isSessionExpired, isTrue);
+      expect(find.byKey(const ValueKey('global_online_hidden')), findsOneWidget);
     });
 
     testWidgets('renders offline guidance message when offline with zero pending mutations', (tester) async {
@@ -495,10 +492,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(
-        find.text("You're offline. Your saved trips and expenses are still available."),
-        findsOneWidget,
-      );
+      expect(find.text('Your device is offline'), findsOneWidget);
+      expect(find.byKey(const ValueKey('global_offline_pill')), findsOneWidget);
     });
   });
 }

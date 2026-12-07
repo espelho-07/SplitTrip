@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'v3_social/state/v3_social_controller.dart';
@@ -9,6 +10,26 @@ import 'v3_social/views/intro/kith_v3_hero_intro.dart';
 /// Leaves `main_prod.dart` and `main_beta.dart` completely untouched.
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 64 << 20;
+
+  final previousOnError = FlutterError.onError;
+  FlutterError.onError = (FlutterErrorDetails details) {
+    if (kDebugMode) {
+      debugPrint('[Roamore/v3] Unhandled FlutterError: ${details.exception}');
+    }
+    if (previousOnError != null) {
+      previousOnError(details);
+    } else {
+      FlutterError.presentError(details);
+    }
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    if (kDebugMode) {
+      debugPrint('[Roamore/v3] Unhandled PlatformDispatcher error: $error');
+    }
+    return kReleaseMode;
+  };
+
   runApp(const KithV3App());
 }
 

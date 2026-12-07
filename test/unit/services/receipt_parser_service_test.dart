@@ -34,6 +34,7 @@ Payment: UPI / GPay
       final receipt = parser.parse(
         rawText: sampleText,
         imagePath: '/tmp/receipt1.jpg',
+        applyDefaultTax: true,
       );
 
       expect(receipt.merchant.name, 'PUNJABI DHABA & RESTAURANT');
@@ -120,6 +121,7 @@ Grand Total: 768.18
       final receipt = parser.parse(
         rawText: sampleText,
         imagePath: '/tmp/cafe.jpg',
+        applyDefaultTax: true,
       );
 
       expect(receipt.merchant.name, 'BLUE TOKAI COFFEE ROASTERS');

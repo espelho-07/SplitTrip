@@ -564,7 +564,8 @@ void main() {
       (tester) async {
         SharedPreferences.setMockInitialValues({});
         final db = LocalDatabaseService.inMemory();
-        final storage = await LocalStorageService.init(dbService: db);
+        final storage = await tester.runAsync(() => LocalStorageService.init(dbService: db)) ??
+            await LocalStorageService.init(dbService: db);
         await storage.saveDeviceId('dev_ui_10');
         await storage.saveUser({'id': 'u_m1', 'displayName': 'Real M1'});
         await storage.saveTrips([_manali10TripJson()]);

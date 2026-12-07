@@ -135,7 +135,19 @@ describe('Partial & Advance Expense Payment API & Settlement Conservation Suite'
     assert.strictEqual(summary.netBalancesInPaise[aliceMember.id], 175000);
     assert.strictEqual(summary.netBalancesInPaise[bobMember.id], -175000);
 
-    // 2. Reject overpayment (> 650,000p remaining)
+    // 2. Alice transfers remaining custody to Bob, then reject overpayment (> 650,000p remaining)
+    await fetch(
+      `${BASE_URL}/api/trips/${trip.id}/expenses/${expPayload.expense.id}/transfer-custody`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${alice.token}`,
+        },
+        body: JSON.stringify({ newCustodianMemberId: bobMember.id }),
+      }
+    );
+
     const overpayRes = await fetch(
       `${BASE_URL}/api/trips/${trip.id}/expenses/${expPayload.expense.id}/partial-payments`,
       {
@@ -197,7 +209,19 @@ describe('Partial & Advance Expense Payment API & Settlement Conservation Suite'
     assert.strictEqual(retryRes.status, 200);
     assert.strictEqual((await retryRes.json()).data.expense.paidAmountInPaise, 750000);
 
-    // 4. Alice records final ₹2,500 (250,000p) -> paid_full
+    // 4. Bob transfers custody back to Alice; Alice records final ₹2,500 (250,000p) -> paid_full
+    await fetch(
+      `${BASE_URL}/api/trips/${trip.id}/expenses/${expPayload.expense.id}/transfer-custody`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bob.token}`,
+        },
+        body: JSON.stringify({ newCustodianMemberId: aliceMember.id }),
+      }
+    );
+
     const inst3Res = await fetch(
       `${BASE_URL}/api/trips/${trip.id}/expenses/${expPayload.expense.id}/partial-payments`,
       {
@@ -325,6 +349,18 @@ describe('Partial & Advance Expense Payment API & Settlement Conservation Suite'
       assert.strictEqual(createExpRes.status, 201);
       const createdExp = (await createExpRes.json()).data.expense;
 
+      await fetch(
+        `${BASE_URL}/api/trips/${trip.id}/expenses/${createdExp.id}/transfer-custody`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${alice.token}`,
+          },
+          body: JSON.stringify({ newCustodianMemberId: bobMember.id }),
+        }
+      );
+
       const installmentRes = await fetch(
         `${BASE_URL}/api/trips/${trip.id}/expenses/${createdExp.id}/partial-payments`,
         {
@@ -348,7 +384,7 @@ describe('Partial & Advance Expense Payment API & Settlement Conservation Suite'
         const start = Date.now();
         const check = () => {
           const added = wsEvents.some((e) => e.type === 'expense_added');
-          const updated = wsEvents.some((e) => e.type === 'expense_updated');
+          const updated = wsEvents.some((e) => e.type === 'expense_updated' && e.data.partialPayment);
           if (added && updated) return resolve();
           if (Date.now() - start > 3000) {
             return reject(new Error(`Expected WS expense_added + expense_updated, got ${wsEvents.map((e) => e.type).join(',')}`));
@@ -362,7 +398,7 @@ describe('Partial & Advance Expense Payment API & Settlement Conservation Suite'
       assert.strictEqual(addedEvt.data.expense.paidAmountInPaise, 350000);
       assert.strictEqual(addedEvt.data.expense.remainingAmountInPaise, 650000);
 
-      const updatedEvt = wsEvents.find((e) => e.type === 'expense_updated');
+      const updatedEvt = wsEvents.find((e) => e.type === 'expense_updated' && e.data.partialPayment);
       assert.strictEqual(updatedEvt.data.expense.paidAmountInPaise, 750000);
       assert.strictEqual(updatedEvt.data.expense.remainingAmountInPaise, 250000);
       assert.strictEqual(updatedEvt.data.expense.paymentStatus, 'partially_paid');

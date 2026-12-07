@@ -10,6 +10,7 @@ import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/kith_components.dart';
 import '../../../core/widgets/member_avatar.dart';
 import '../../../core/widgets/tactile_pressable.dart';
+import '../../../data/services/auth_service.dart';
 import '../../../data/services/local_storage_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../widgets/progress/progress.dart';
@@ -78,7 +79,6 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
       return;
     }
 
-    final name = _nameController.text.trim();
     final phone = _phoneController.text.trim();
     final email = _emailController.text.trim();
     final upi = _upiController.text.trim();
@@ -100,8 +100,13 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
     HapticHelper.medium();
 
     final authVm = context.read<AuthViewModel>();
+    final storage = context.read<LocalStorageService>();
+    final user = authVm.currentUser;
+    final hasActiveTrips = AuthService.hasActiveTripsInStorage(storage, user?.id);
+    final effectiveName =
+        hasActiveTrips ? (user?.displayName ?? _nameController.text.trim()) : _nameController.text.trim();
     final updated = await authVm.updateUserProfile(
-      displayName: name,
+      displayName: effectiveName,
       phoneNumber: phone,
       avatarUrl: _selectedAvatarUrl,
       email: email,
@@ -133,8 +138,10 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final l10n = context.l10n;
     final authVm = context.watch<AuthViewModel>();
+    final storage = context.read<LocalStorageService>();
     final user = authVm.currentUser;
     final isNirniqLinked = user?.isNirniqLinked ?? false;
+    final hasActiveTrips = AuthService.hasActiveTripsInStorage(storage, user?.id);
 
     return Scaffold(
       backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
@@ -157,7 +164,7 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
                     child: KithBouncingDotsLoader(
                       dotSize: 5.0,
                       spacing: 4.0,
-                      dotColor: AppColors.rauschPrimary,
+                      dotColor: Color(0xFF0D9488),
                       elevatedPill: false,
                       padding: EdgeInsets.zero,
                     ),
@@ -165,7 +172,7 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
                 : TextButton(
                     onPressed: _handleSave,
                     style: TextButton.styleFrom(
-                      foregroundColor: AppColors.rauschPrimary,
+                      foregroundColor: const Color(0xFF0D9488),
                       textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                     ),
                     child: Text(l10n.actionSave),
@@ -240,7 +247,11 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
                               height: 28,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                image: DecorationImage(image: NetworkImage(url), fit: BoxFit.cover),
+                                image: DecorationImage(
+                                  image: NetworkImage(url),
+                                  fit: BoxFit.cover,
+                                  onError: (_, _) {},
+                                ),
                                 border: isSelected
                                     ? Border.all(color: const Color(0xFF14B8A6), width: 2)
                                     : Border.all(color: isDark ? Colors.white24 : Colors.black12),
@@ -319,8 +330,51 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
                   icon: Icons.person_outline_rounded,
                   hint: l10n.profileNameHint,
                   isDark: isDark,
+                  readOnly: hasActiveTrips,
+                  suffixIcon: hasActiveTrips
+                      ? const Icon(
+                          Icons.lock_outline_rounded,
+                          size: 18,
+                          color: Color(0xFFD97706),
+                        )
+                      : null,
                   validator: (v) => v == null || v.trim().isEmpty ? l10n.profileNameHint : null,
                 ),
+                if (hasActiveTrips) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    key: const ValueKey('active_trip_name_lock_banner'),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD97706).withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: const Color(0xFFD97706).withValues(alpha: 0.3),
+                      ),
+                    ),
+                    child: const Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.lock_outline_rounded,
+                          size: 16,
+                          color: Color(0xFFD97706),
+                        ),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Name locked during active trips — Complete or leave your active trip(s) to change your display name.',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFFD97706),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 14),
                 _buildFormField(
                   label: l10n.profilePhoneLabel,
@@ -429,6 +483,8 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
     required bool isDark,
     TextInputType keyboardType = TextInputType.text,
     int maxLines = 1,
+    bool readOnly = false,
+    Widget? suffixIcon,
     String? helperText,
     String? Function(String?)? validator,
   }) {
@@ -446,7 +502,9 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
         const SizedBox(height: 6),
         Container(
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF161D24) : AppColors.surface1,
+            color: readOnly
+                ? (isDark ? const Color(0xFF11161B) : const Color(0xFFF1F5F9))
+                : (isDark ? const Color(0xFF161D24) : AppColors.surface1),
             borderRadius: AppRadius.buttonBorder,
             border: Border.all(
               color: isDark ? AppColors.darkBorderSubtle : AppColors.borderSubtle,
@@ -458,18 +516,26 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
             children: [
               Padding(
                 padding: EdgeInsets.only(top: maxLines > 1 ? 12.0 : 0.0),
-                child: Icon(icon, size: 20, color: isDark ? AppColors.rauschPrimary : AppColors.rauschPrimary),
+                child: Icon(
+                  icon,
+                  size: 20,
+                  color: readOnly ? const Color(0xFF64748B) : const Color(0xFF0D9488),
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: TextFormField(
                   controller: controller,
+                  readOnly: readOnly,
+                  enabled: !readOnly,
                   keyboardType: keyboardType,
                   maxLines: maxLines,
                   style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w500,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary,
+                    color: readOnly
+                        ? (isDark ? AppColors.darkTextMuted : const Color(0xFF64748B))
+                        : (isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary),
                   ),
                   decoration: KithInputDecoration.borderless(
                     hintText: hint,
@@ -482,6 +548,10 @@ class _NirniqProfileViewState extends State<NirniqProfileView> {
                   validator: validator,
                 ),
               ),
+              if (suffixIcon != null) ...[
+                const SizedBox(width: 8),
+                suffixIcon,
+              ],
             ],
           ),
         ),

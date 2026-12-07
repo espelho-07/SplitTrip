@@ -363,6 +363,31 @@ class ExpenseMergeEngine {
           .clamp(0, amountInPaise);
     }
 
+    final String? mergedCustodianId;
+    if (base != null) {
+      final localChanged =
+          local.remainingCustodianMemberId != base.remainingCustodianMemberId;
+      final remoteChanged =
+          remote.remainingCustodianMemberId != base.remainingCustodianMemberId;
+      if (localChanged && !remoteChanged) {
+        mergedCustodianId = local.remainingCustodianMemberId;
+      } else if (remoteChanged && !localChanged) {
+        mergedCustodianId = remote.remainingCustodianMemberId;
+      } else {
+        mergedCustodianId = isLocalNewer
+            ? (local.remainingCustodianMemberId ??
+                remote.remainingCustodianMemberId)
+            : (remote.remainingCustodianMemberId ??
+                local.remainingCustodianMemberId);
+      }
+    } else {
+      mergedCustodianId = isLocalNewer
+          ? (local.remainingCustodianMemberId ??
+              remote.remainingCustodianMemberId)
+          : (remote.remainingCustodianMemberId ??
+              local.remainingCustodianMemberId);
+    }
+
     // 9. Timestamps (commutative & associative: never synthesize +1ms drift on one device)
     final latestUpdate = isLocalNewer ? local.updatedAt : remote.updatedAt;
     final DateTime effectiveUpdatedAt = latestUpdate;
@@ -396,6 +421,7 @@ class ExpenseMergeEngine {
         paidAmountInPaise: mergedPaidPaise,
         isPartialPaymentEnabled: mergedPartialEnabled,
       ),
+      remainingCustodianMemberId: mergedCustodianId,
       partialPayments: mergedPartialList,
     );
   }
@@ -406,6 +432,7 @@ class ExpenseMergeEngine {
     if (a.splitType != b.splitType) return true;
     if (a.isPartialPaymentEnabled != b.isPartialPaymentEnabled) return true;
     if (a.paidAmountInPaise != b.paidAmountInPaise) return true;
+    if (a.remainingCustodianMemberId != b.remainingCustodianMemberId) return true;
     if (!_splitsEqual(a.splits, b.splits)) return true;
     if (!_mapsEqual(a.paidByMap, b.paidByMap)) return true;
     if (!_partialPaymentsEqual(a.partialPayments, b.partialPayments)) return true;
@@ -465,6 +492,7 @@ class ExpenseMergeEngine {
         a.paidAmountInPaise == b.paidAmountInPaise &&
         a.remainingAmountInPaise == b.remainingAmountInPaise &&
         a.paymentStatus == b.paymentStatus &&
+        a.remainingCustodianMemberId == b.remainingCustodianMemberId &&
         _partialPaymentsEqual(a.partialPayments, b.partialPayments) &&
         _splitsEqual(a.splits, b.splits) &&
         _mapsEqual(a.paidByMap, b.paidByMap);

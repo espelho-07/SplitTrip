@@ -95,12 +95,17 @@ class KithResponsiveShell extends StatelessWidget {
     if (!context.isTabletOrFoldable) {
       return child;
     }
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxWidth),
-        child: child,
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (!constraints.hasBoundedWidth || constraints.maxWidth <= maxWidth) {
+          return child;
+        }
+        final horizontalInset = (constraints.maxWidth - maxWidth) / 2;
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: horizontalInset),
+          child: child,
+        );
+      },
     );
   }
 }

@@ -112,23 +112,23 @@ void main() {
 
   group('AddExpenseView Receipt Scanner Integration Tests', () {
     testWidgets('renders Receipt Scanner Tab when initialTab is 1', (tester) async {
+      await tripDetailVm.loadTrip('trip_receipt_test', 'user_darpan');
       await tester.pumpWidget(createAddExpenseScreen(initialTab: 1));
       await tester.pumpAndSettle();
 
-      expect(find.text('Scan Any Receipt or Bill'), findsOneWidget);
-      expect(find.text('Scan with Camera'), findsOneWidget);
-      expect(find.text('Import from Gallery'), findsOneWidget);
-      expect(find.text('TIPS FOR BEST ACCURACY'), findsOneWidget);
+      expect(find.textContaining('upgrading Receipt Scan'), findsOneWidget);
+      expect(find.text('Switch to Manual Entry'), findsOneWidget);
 
       await tester.pump(const Duration(seconds: 3));
       tripDetailVm.stopHeartbeat();
     });
 
     testWidgets('switching between tabs updates displayed view', (tester) async {
+      await tripDetailVm.loadTrip('trip_receipt_test', 'user_darpan');
       await tester.pumpWidget(createAddExpenseScreen(initialTab: 1));
       await tester.pumpAndSettle();
 
-      expect(find.text('Scan Any Receipt or Bill'), findsOneWidget);
+      expect(find.textContaining('upgrading Receipt Scan'), findsOneWidget);
 
       // Tap "Manual" tab
       final manualTab = find.text('Manual');
@@ -137,7 +137,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Manual form should now be visible
-      expect(find.text('Scan Any Receipt or Bill'), findsNothing);
+      expect(find.textContaining('upgrading Receipt Scan'), findsNothing);
       expect(find.textContaining('Save Expense'), findsOneWidget);
 
       await tester.pump(const Duration(seconds: 3));
@@ -145,6 +145,7 @@ void main() {
     });
 
     testWidgets('applyReceiptData pre-fills form, displays attached badge, and sets receiptUrl', (tester) async {
+      await tripDetailVm.loadTrip('trip_receipt_test', 'user_darpan');
       await tester.pumpWidget(createAddExpenseScreen(initialTab: 1));
       await tester.pumpAndSettle();
 

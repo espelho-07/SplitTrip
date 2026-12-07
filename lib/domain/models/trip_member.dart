@@ -35,7 +35,16 @@ class TripMember {
   });
 
   bool get isCreator => role.toLowerCase() == 'creator';
-  bool get isUnclaimed => !isClaimed || status == 'unclaimed';
+  bool get isUnclaimed =>
+      !isMerged &&
+      (!isClaimed ||
+          isVirtual ||
+          status == 'unclaimed' ||
+          status == 'left_virtual' ||
+          status == 'VIRTUAL_CONVERTED' ||
+          userId.isEmpty ||
+          userId.startsWith('unclaimed_') ||
+          userId.startsWith('virtual_'));
   bool get isMerged => status == 'merged' || mergedIntoMemberId != null;
 
   /// Authoritative check: A registered member has an active, authenticated account ID,
@@ -107,6 +116,33 @@ class TripMember {
     'isVirtualMember': isVirtual,
   };
 
+  static final RegExp _placeholderNameRegex = RegExp(
+    r'^Member(\s+[a-zA-Z0-9_-]{4,})?(\s*\(fast\))?$',
+    caseSensitive: false,
+  );
+  static final RegExp _fastSuffixRegex = RegExp(r'\s*\(fast\)$', caseSensitive: false);
+
+  /// Returns true if [name] is empty or a synthetic placeholder like `"Member"` or `"Member a1b2c3 (fast)"`.
+  static bool isPlaceholderDisplayName(String? name) {
+    final trimmed = name?.trim() ?? '';
+    if (trimmed.isEmpty) return true;
+    return _placeholderNameRegex.hasMatch(trimmed);
+  }
+
+  /// Strips any synthetic `(fast)` suffix and resolves real display names over placeholders.
+  static String sanitizeDisplayName(String? rawName, {String? fallbackName}) {
+    final cleanedRaw = (rawName ?? '').trim().replaceAll(_fastSuffixRegex, '').trim();
+    final cleanedFallback = (fallbackName ?? '').trim().replaceAll(_fastSuffixRegex, '').trim();
+
+    if (!isPlaceholderDisplayName(cleanedRaw)) {
+      return cleanedRaw;
+    }
+    if (!isPlaceholderDisplayName(cleanedFallback)) {
+      return cleanedFallback;
+    }
+    return cleanedRaw.isNotEmpty ? cleanedRaw : 'Member';
+  }
+
   factory TripMember.fromJson(Map<String, dynamic> json) {
     final rawUserId = json['userId'] as String? ?? json['user_id'] as String? ?? '';
     final rawStatus = json['status'] as String?;
@@ -122,7 +158,13 @@ class TripMember {
     final String status;
     final bool isVirtual;
 
-    if (hasRealUserId && rawClaimed != false && rawStatus != 'unclaimed') {
+    final isDepartedVirtualStatus =
+        rawStatus == 'VIRTUAL_CONVERTED' || rawStatus == 'left_virtual';
+
+    if (hasRealUserId &&
+        rawClaimed != false &&
+        rawStatus != 'unclaimed' &&
+        !isDepartedVirtualStatus) {
       // Authoritative: A registered user with a valid UID who is claimed is NEVER virtual
       isClaimed = true;
       status = rawStatus ?? 'claimed';
@@ -132,14 +174,25 @@ class TripMember {
       final isExplicitVirtual = json['isVirtual'] == true ||
           json['is_virtual'] == true ||
           json['isVirtualMember'] == true;
-      isClaimed = rawClaimed ?? (!isExplicitVirtual && rawStatus != 'unclaimed' && hasRealUserId);
+      isClaimed = isDepartedVirtualStatus
+          ? false
+          : (rawClaimed ??
+              (!isExplicitVirtual && rawStatus != 'unclaimed' && hasRealUserId));
       status = rawStatus ?? (isClaimed ? 'claimed' : 'unclaimed');
-      isVirtual = isExplicitVirtual || !isClaimed || status == 'unclaimed' || !hasRealUserId || role == 'virtual';
+      isVirtual = isDepartedVirtualStatus ||
+          isExplicitVirtual ||
+          !isClaimed ||
+          status == 'unclaimed' ||
+          !hasRealUserId ||
+          role == 'virtual';
       cleanRole = json['role'] as String? ?? (isVirtual ? 'virtual' : 'member');
     }
 
     final rawName = (json['displayName'] as String?) ?? (json['display_name'] as String?);
-    final cleanName = (rawName != null && rawName.trim().isNotEmpty) ? rawName.trim() : 'Member';
+    final fallbackName = (json['originalDisplayName'] as String?) ??
+        (json['original_display_name'] as String?) ??
+        (json['name'] as String?);
+    final cleanName = sanitizeDisplayName(rawName, fallbackName: fallbackName);
 
     return TripMember(
       id: (json['id'] as String?) ?? '',

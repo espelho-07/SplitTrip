@@ -1022,7 +1022,14 @@ class ReceiptParserService {
   );
 
   bool _isNonItemSummaryOrTaxLine(String line) {
-    final trimmed = line.trim();
+    var trimmed = line.trim();
+    if (trimmed.isEmpty) return true;
+    trimmed = trimmed
+        .replaceAll(
+          RegExp(r'\b(?:hsn(?:\/sac)?|sac)(?:\s*(?:code|no|num))?[:\s\.-]*[0-9]{4,8}\b', caseSensitive: false),
+          '',
+        )
+        .trim();
     if (trimmed.isEmpty) return true;
     return _nonItemSummaryOrTaxRegex.hasMatch(trimmed);
   }

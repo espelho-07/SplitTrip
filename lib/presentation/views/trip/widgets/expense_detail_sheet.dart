@@ -15,6 +15,7 @@ import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/currency_display.dart';
 import '../../../../core/widgets/member_avatar.dart';
 import '../../../../core/widgets/tactile_pressable.dart';
+import '../../../../data/repositories/expense_repository.dart';
 import '../../../../domain/enums/split_type.dart';
 import '../../../../domain/models/expense.dart';
 import '../../../../domain/models/trip.dart';
@@ -789,16 +790,15 @@ class _ExpenseDetailSheetState extends State<ExpenseDetailSheet> {
         ? (expense.paidAmountInPaise / expense.amountInPaise).clamp(0.0, 1.0)
         : 0.0;
     final bool isSettled = expense.remainingAmountInPaise == 0;
+    final bool canManageCustody = ExpenseRepository.canManageRemainingCustody(
+      expense: expense,
+      trip: trip,
+      currentUserId: widget.currentUserId,
+    );
     final Color statusColor = isSettled
-        ? (isDark ? AppColors.positiveGreenDark : AppColors.airbnbSuccess)
-        : AppColors.rauschPrimary;
-    final Color pillBgColor = isSettled
-        ? (isDark
-            ? AppColors.positiveGreenDark.withValues(alpha: 0.16)
-            : AppColors.successSoftTint)
-        : (isDark
-            ? AppColors.rauschPrimary.withValues(alpha: 0.16)
-            : AppColors.rauschSoftTint);
+        ? (isDark ? AppColors.positiveGreenDark : const Color(0xFF16A34A))
+        : const Color(0xFFD97706);
+    final Color pillBgColor = statusColor.withValues(alpha: isDark ? 0.16 : 0.12);
     final Color titleColor =
         isDark ? AppColors.darkTextPrimary : AppColors.inkPrimary;
     final Color subtitleColor =
@@ -853,16 +853,23 @@ class _ExpenseDetailSheetState extends State<ExpenseDetailSheet> {
             ],
           ),
           const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: ratio,
-              minHeight: 7,
-              backgroundColor: isDark
-                  ? Colors.white.withValues(alpha: 0.1)
-                  : AppColors.surface2,
-              valueColor: AlwaysStoppedAnimation<Color>(statusColor),
-            ),
+          TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0.0, end: ratio),
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOutCubic,
+            builder: (context, animatedRatio, _) {
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: animatedRatio,
+                  minHeight: 7,
+                  backgroundColor: isDark
+                      ? Colors.white.withValues(alpha: 0.1)
+                      : AppColors.surface2,
+                  valueColor: AlwaysStoppedAnimation<Color>(statusColor),
+                ),
+              );
+            },
           ),
           if (expense.partialPayments.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -927,7 +934,8 @@ class _ExpenseDetailSheetState extends State<ExpenseDetailSheet> {
           ],
           if (!isSettled &&
               trip.lifecycleState.allowsExpenses &&
-              widget.onRecordPartialPayment != null) ...[
+              widget.onRecordPartialPayment != null &&
+              canManageCustody) ...[
             const SizedBox(height: 12),
             TactilePressable(
               key: const ValueKey('record_partial_payment_btn'),
@@ -943,7 +951,7 @@ class _ExpenseDetailSheetState extends State<ExpenseDetailSheet> {
                       ? (isDark
                           ? AppColors.darkSurfaceSubtle
                           : AppColors.surface2)
-                      : AppColors.rauschPrimary,
+                      : const Color(0xFF0D9488),
                   borderRadius: BorderRadius.circular(100),
                 ),
                 child: Row(

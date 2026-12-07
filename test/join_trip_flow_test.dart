@@ -199,7 +199,8 @@ void main() {
       final joined = await joinVm.joinTrip(testUserB);
 
       expect(joined, isNull);
-      expect(joinVm.errorMessage, contains('No trip found for invite code "XYZ999"'));
+      expect(joinVm.errorMessage, contains('XYZ999'));
+      expect(joinVm.errorMessage, contains('not found'));
     });
 
     test('4. joinTrip locks re-entrancy to prevent rapid double-tap bugs', () async {

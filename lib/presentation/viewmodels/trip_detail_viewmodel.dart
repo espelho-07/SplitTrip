@@ -208,8 +208,41 @@ class TripDetailViewModel extends ChangeNotifier {
 
   void _subscribeToRealtimeEvents() {
     if (realtimeClient == null) return;
-    _realtimeSubscription = realtimeClient!.events.listen((event) {
+    _realtimeSubscription = realtimeClient!.events.listen((event) async {
       if (_trip == null || event.tripId != _trip!.id) return;
+
+      if (event.type == 'trip_deleted_by_creator' ||
+          event.type == 'TRIP_DELETED_BY_CREATOR') {
+        final rawTrip = event.data['trip'] is Map
+            ? Map<String, dynamic>.from(event.data['trip'] as Map)
+            : null;
+        await tripRepo.handleCreatorDeletedTrip(
+          event.tripId,
+          tripJson: rawTrip,
+        );
+        _trip = tripRepo
+            .getCachedTrips()
+            .where((t) => t.id == event.tripId)
+            .firstOrNull;
+        notifyListeners();
+        _notificationEventController.add({
+          'eventType': 'TRIP_DELETED_BY_CREATOR',
+          'tripId': event.tripId,
+          'deletedBy': event.data['deletedBy'],
+        });
+        return;
+      }
+
+      if (event.type == 'trip_deleted' || event.type == 'TRIP_DELETED') {
+        await tripRepo.handleRemoteTripDeleted(event.tripId);
+        realtimeClient?.unsubscribeFromTrip(event.tripId);
+        _notificationEventController.add({
+          'eventType': 'TRIP_DELETED',
+          'tripId': event.tripId,
+          'deletedBy': event.data['deletedBy'],
+        });
+        return;
+      }
 
       // ── Settlement lifecycle events (Bug 1 fix) ─────────────────────────────
       // Each event carries a 'notification' sub-map with recipientUserId.
@@ -388,18 +421,19 @@ class TripDetailViewModel extends ChangeNotifier {
         if (event.data['expense'] is Map<String, dynamic>) {
           final expense = Expense.fromJson(event.data['expense'] as Map<String, dynamic>);
           _expenses.removeWhere((e) => e.id == expense.id);
-          _expenses = DeterministicLedgerReconciler.sortExpenses([..._expenses, expense]);
+          _expenses = ExpenseRepository.sortExpensesNewestFirst([..._expenses, expense]);
           _recomputeLocalBalances();
           _activityLogs = tripRepo.getCachedActivityLogs(_trip!.id);
           notifyListeners();
           return;
         }
-      } else if (event.type == 'expense_updated') {
+      } else if (event.type == 'expense_updated' ||
+          event.type == 'EXPENSE_CUSTODY_TRANSFERRED') {
         if (event.data['expense'] is Map<String, dynamic>) {
           final expense = Expense.fromJson(event.data['expense'] as Map<String, dynamic>);
           final updated = _expenses.where((e) => e.id != expense.id).toList()
             ..add(expense);
-          _expenses = DeterministicLedgerReconciler.sortExpenses(updated);
+          _expenses = ExpenseRepository.sortExpensesNewestFirst(updated);
           _recomputeLocalBalances();
           _activityLogs = tripRepo.getCachedActivityLogs(_trip!.id);
           notifyListeners();
@@ -638,7 +672,7 @@ class TripDetailViewModel extends ChangeNotifier {
   }) async {
     if (_trip == null) return;
     try {
-      final settlements = List.of(_balanceSummary.simplifiedSettlements);
+      final settlements = List.of(_balanceSummary.defaultSettlements);
       for (final s in settlements) {
         final fromMember = _trip!.members.where((m) => m.id == s.fromMemberId).firstOrNull;
         final toMember = _trip!.members.where((m) => m.id == s.toMemberId).firstOrNull;
@@ -881,6 +915,7 @@ class TripDetailViewModel extends ChangeNotifier {
         amountInPaise: amountInPaise,
         note: note,
         paymentMethod: paymentMethod,
+        currentUserId: currentUserId,
       );
       _expenses = expenseRepo.getCachedExpenses(_trip!.id);
       final cachedSettlements = expenseRepo.getCachedSettlements(_trip!.id);
@@ -891,6 +926,32 @@ class TripDetailViewModel extends ChangeNotifier {
         currentUserId: currentUserId,
       );
       _activityLogs = tripRepo.getCachedActivityLogs(_trip!.id);
+      notifyListeners();
+      return updated;
+    } catch (e) {
+      _errorMessage = KithErrorFormatter.format(e);
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Transfers custody of the remaining unpaid balance on [expenseId] to
+  /// [newCustodianMemberId].
+  Future<Expense?> transferRemainingCustody({
+    required String expenseId,
+    required String newCustodianMemberId,
+    required String currentUserId,
+  }) async {
+    if (_trip == null) return null;
+    _errorMessage = null;
+    try {
+      final updated = await expenseRepo.transferRemainingCustody(
+        tripId: _trip!.id,
+        expenseId: expenseId,
+        newCustodianMemberId: newCustodianMemberId,
+        currentUserId: currentUserId,
+      );
+      _expenses = expenseRepo.getCachedExpenses(_trip!.id);
       notifyListeners();
       return updated;
     } catch (e) {
@@ -925,6 +986,15 @@ class TripDetailViewModel extends ChangeNotifier {
     if (_trip == null) return;
     await tripRepo.deleteTripMemory(_trip!.id, memoryId);
     _tripMemories = tripRepo.getCachedTripMemories(_trip!.id);
+    notifyListeners();
+  }
+
+  Future<void> deleteTrip() async {
+    if (_trip == null) return;
+    final id = _trip!.id;
+    await tripRepo.deleteTrip(id);
+    realtimeClient?.unsubscribeFromTrip(id);
+    _trip = null;
     notifyListeners();
   }
 

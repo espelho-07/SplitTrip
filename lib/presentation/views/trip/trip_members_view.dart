@@ -610,7 +610,53 @@ class _TripMembersViewState extends State<TripMembersView> {
                       color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                     ),
                   ),
-                  TactilePressable(
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isCreatorUser) ...[
+                        TactilePressable(
+                          key: ValueKey('rename_virtual_member_btn_${member.id}'),
+                          pressedScale: 0.96,
+                          onTap: () => _showRenameVirtualMemberDialog(
+                            context: context,
+                            trip: trip,
+                            member: member,
+                            currentUserId: currentUserId,
+                            isDark: isDark,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0D9488).withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(100),
+                              border: Border.all(
+                                color: const Color(0xFF0D9488).withValues(alpha: 0.3),
+                              ),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.edit_rounded,
+                                  size: 13,
+                                  color: Color(0xFF0D9488),
+                                ),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Rename',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF0D9488),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      TactilePressable(
                     pressedScale: 0.96,
                     onTap: () {
                       HapticHelper.light();
@@ -661,6 +707,8 @@ class _TripMembersViewState extends State<TripMembersView> {
                       ),
                     ),
                   ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -668,6 +716,40 @@ class _TripMembersViewState extends State<TripMembersView> {
         ],
       ),
     );
+  }
+
+  Future<void> _showRenameVirtualMemberDialog({
+    required BuildContext context,
+    required Trip trip,
+    required TripMember member,
+    required String currentUserId,
+    required bool isDark,
+  }) async {
+    final tripRepo = context.read<TripRepository>();
+    final detailVm = context.read<TripDetailViewModel>();
+    final initialText = TripMember.isPlaceholderDisplayName(member.displayName)
+        ? ''
+        : member.displayName;
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (_) => _RenameVirtualMemberDialog(
+        memberId: member.id,
+        initialText: initialText,
+        isDark: isDark,
+      ),
+    );
+    if (newName == null || newName.isEmpty || !mounted) return;
+    try {
+      await tripRepo.renameMember(
+        tripId: trip.id,
+        memberId: member.id,
+        newDisplayName: newName,
+      );
+      if (mounted) {
+        setState(() {});
+        await detailVm.refresh(currentUserId);
+      }
+    } catch (_) {}
   }
 
   /// Empty state for empty tabs
@@ -1058,6 +1140,80 @@ class _QuickAddFriendSheetState extends State<_QuickAddFriendSheet> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _RenameVirtualMemberDialog extends StatefulWidget {
+  final String memberId;
+  final String initialText;
+  final bool isDark;
+
+  const _RenameVirtualMemberDialog({
+    required this.memberId,
+    required this.initialText,
+    required this.isDark,
+  });
+
+  @override
+  State<_RenameVirtualMemberDialog> createState() =>
+      _RenameVirtualMemberDialogState();
+}
+
+class _RenameVirtualMemberDialogState
+    extends State<_RenameVirtualMemberDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: widget.isDark ? AppColors.darkSurfaceCard : Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: const Text(
+        'Rename Virtual Member',
+        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+      ),
+      content: TextField(
+        key: ValueKey('rename_virtual_member_input_${widget.memberId}'),
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: TextCapitalization.words,
+        decoration: const InputDecoration(
+          labelText: 'Display Name',
+          hintText: 'e.g. Nil',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: ValueKey('rename_virtual_member_save_${widget.memberId}'),
+          onPressed: () {
+            final trimmed = _controller.text.trim();
+            if (trimmed.isNotEmpty) {
+              Navigator.of(context).pop(trimmed);
+            }
+          },
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF0D9488),
+          ),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

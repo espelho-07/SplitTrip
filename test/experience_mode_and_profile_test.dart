@@ -125,12 +125,12 @@ themeVm = ThemeViewModel(storage: storage);
       await tester.pumpWidget(wrapWithProviders(const HomeView()));
       await tester.pumpAndSettle();
 
-      // Redesigned 3-tab navigation: Trips, Balances, Profile
-      expect(find.text('Trips'), findsOneWidget);
-      expect(find.text('Balances'), findsOneWidget);
+      // Redesigned 3-tab navigation: Home, Trips, Profile
+      expect(find.text('Home'), findsWidgets);
+      expect(find.text('Trips'), findsWidgets);
       expect(find.text('Expenses'), findsNothing);
       expect(find.text('IPO'), findsNothing);
-      expect(find.text('Profile'), findsOneWidget);
+      expect(find.text('Profile'), findsWidgets);
     });
 
     testWidgets('3. ProfileHomeTab displays email vertically stacked below Google Connected badge',

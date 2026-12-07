@@ -61,7 +61,14 @@ class AuthService {
       unawaited(handleAccountDeletedGlobally(reason: reason));
     };
 
-    // 1b. Silent session recovery hook when any non-auth HTTP call encounters 401 Unauthorized
+    // 1b. Single-flight silent session renewal when any non-auth HTTP call encounters 401
+    apiClient.onRefreshSession = () async {
+      final ok = await refreshSession();
+      if (!ok) return null;
+      return getCurrentUser()?.anonymousToken;
+    };
+
+    // 1c. Fallback session revocation cleanup when silent renewal genuinely fails
     apiClient.onSessionRevoked = () {
       if (_isRecoveringSession || _inFlightRefresh != null) return;
       unawaited(ensureValidSession());
@@ -1078,7 +1085,7 @@ class AuthService {
             );
         try {
           final backendRes = await apiClient.post(
-            '/auth/recover',
+            '/auth/refresh',
             body: {
               'recoveryKey': cleanKey,
               if (storedKithId != null && storedKithId.isNotEmpty)
@@ -1105,6 +1112,8 @@ class AuthService {
               e.statusCode == 403 ||
               e.message.toLowerCase().contains('permanently deleted')) {
             await handleAccountDeletedGlobally(reason: e.message);
+          } else if (e.statusCode == 404) {
+            await logout();
           }
           debugPrint('[AuthService] Silent session refresh rejected (${e.statusCode}): ${e.message}');
           completer.complete(false);
@@ -1210,17 +1219,33 @@ class AuthService {
     }
 
     if (current != null) {
-      // 1. Delete on Render PostgreSQL backend (DELETE /api/account, fallback to /auth/account on 404)
+      // 1. Delete on Render PostgreSQL backend (DELETE /api/account, fallback to /auth/account on 404).
+      // ApiClient automatically attempts 1 single-flight silent session renewal on 401.
+      // If the account is already deleted or missing on the server (401/404/AccountDeletedException),
+      // proceed with wiping local SQLite, FlutterSecureStorage, and cached trip state so the user is never stranded.
       try {
         await apiClient.delete('/account');
+      } on AccountDeletedException catch (e) {
+        debugPrint('[AuthService] Account already deleted on server: $e');
       } on ApiException catch (e) {
         if (e.statusCode == 404) {
           try {
             await apiClient.delete('/auth/account');
+          } on AccountDeletedException catch (fallbackDeleted) {
+            debugPrint('[AuthService] Fallback account already deleted: $fallbackDeleted');
+          } on ApiException catch (fallbackErr) {
+            if (fallbackErr.statusCode != 404 &&
+                fallbackErr.statusCode != 401 &&
+                hasConnectivity) {
+              rethrow;
+            }
+            debugPrint('[AuthService] Fallback deleteAccount notice: $fallbackErr');
           } catch (fallbackErr) {
             if (hasConnectivity) rethrow;
             debugPrint('[AuthService] Fallback deleteAccount notice: $fallbackErr');
           }
+        } else if (e.statusCode == 401) {
+          debugPrint('[AuthService] Session invalid/missing on server during deleteAccount; proceeding with local wipe: $e');
         } else {
           if (hasConnectivity) {
             rethrow;
@@ -1332,6 +1357,37 @@ class AuthService {
     return updated;
   }
 
+  /// Returns true if [userId] is an active non-virtual member of any active trip.
+  static bool hasActiveTripsInStorage(
+    LocalStorageService storage,
+    String? userId,
+  ) {
+    if (userId == null || userId.isEmpty) return false;
+    final leftIds = storage.getLeftTripIds(userId: userId);
+    final kithId = storage.getSavedUser()?['kithId']?.toString();
+    for (final rawTrip in storage.getSavedTrips()) {
+      final trip = Trip.fromJson(rawTrip);
+      if (leftIds.contains(trip.id)) continue;
+      if (trip.lifecycleState.name != 'active') continue;
+      final isActiveMember = trip.members.any(
+        (m) =>
+            !m.isMerged &&
+            !m.isVirtual &&
+            m.isClaimed &&
+            (m.userId == userId ||
+                m.id == userId ||
+                (kithId != null &&
+                    kithId.isNotEmpty &&
+                    m.userId == kithId)),
+      );
+      if (isActiveMember) return true;
+    }
+    return false;
+  }
+
+  bool hasActiveTripsForUser(String? userId) =>
+      hasActiveTripsInStorage(storage, userId);
+
   Future<GuestUser> updateUserProfile({
     required String displayName,
     String? phoneNumber,
@@ -1344,13 +1400,78 @@ class AuthService {
     if (current == null) {
       throw Exception('No active user session');
     }
+    final trimmedNew = displayName.trim();
+    final trimmedCurrent = current.displayName.trim();
+    final isNameChanging =
+        trimmedNew.isNotEmpty && trimmedNew != trimmedCurrent;
+
+    if (isNameChanging && hasActiveTripsForUser(current.id)) {
+      throw const ApiException(
+        statusCode: 409,
+        code: 'ACTIVE_TRIP_NAME_LOCKED',
+        message:
+            'Name locked during active trips — Complete or leave your active trip(s) to change your display name.',
+      );
+    }
+
+    final effectiveName = trimmedNew.isNotEmpty ? trimmedNew : trimmedCurrent;
+    try {
+      await apiClient.patch(
+        '/users/me',
+        body: {
+          'displayName': effectiveName,
+          'avatarUrl': ?avatarUrl,
+          'email': ?email,
+          'upiId': ?upiId,
+        },
+      );
+    } on ApiException catch (e) {
+      if (e.statusCode == 409 || e.code == 'ACTIVE_TRIP_NAME_LOCKED') {
+        rethrow;
+      }
+      // Transient backend unavailability falls back to local save + guest sync
+    } catch (_) {
+      // Offline fallback
+    }
+
     final updated = current.copyWith(
-      displayName: displayName,
+      displayName: effectiveName,
       avatarUrl: avatarUrl ?? current.avatarUrl,
       email: email ?? current.email,
       upiId: upiId ?? current.upiId,
     );
     await storage.saveUser(updated.toJson());
+
+    // Propagate updated displayName cleanly to local trip_members without altering id/userId/kithId
+    if (isNameChanging) {
+      final savedTrips = storage.getSavedTrips();
+      final updatedTrips = <Map<String, dynamic>>[];
+      bool changed = false;
+      for (final rawTrip in savedTrips) {
+        final trip = Trip.fromJson(rawTrip);
+        bool tripChanged = false;
+        final nextMembers = trip.members.map((m) {
+          if (!m.isMerged &&
+              (m.userId == current.id ||
+                  (current.kithId.isNotEmpty &&
+                      m.userId == current.kithId))) {
+            tripChanged = true;
+            return m.copyWith(displayName: effectiveName);
+          }
+          return m;
+        }).toList();
+        if (tripChanged) {
+          changed = true;
+          updatedTrips.add(trip.copyWith(members: nextMembers).toJson());
+        } else {
+          updatedTrips.add(rawTrip);
+        }
+      }
+      if (changed) {
+        await storage.saveTrips(updatedTrips);
+      }
+    }
+
     syncLocalGuestSession(updated);
     return updated;
   }

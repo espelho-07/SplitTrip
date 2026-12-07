@@ -70,3 +70,16 @@ class MeshSyncCompletedEvent extends AppEvent {
   final int appliedCount;
   MeshSyncCompletedEvent({required this.tripId, required this.appliedCount});
 }
+
+/// Emitted when a trip is permanently deleted by its creator (locally or via remote sync).
+class TripDeletedEvent extends AppEvent {
+  final String tripId;
+  final String? deletedBy;
+  TripDeletedEvent({required this.tripId, this.deletedBy});
+}
+
+/// Emitted when expired completed-trip notifications are purged.
+class NotificationsPurgedEvent extends AppEvent {
+  final int purgedCount;
+  NotificationsPurgedEvent({required this.purgedCount});
+}
