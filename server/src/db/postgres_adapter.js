@@ -17,7 +17,9 @@ class PostgresAdapter {
                     process.env.NODE_ENV === 'staging' ||
                     process.env.NODE_ENV === 'production';
 
-    const rejectUnauthorized = process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false';
+    // Hosted PostgreSQL providers (Supabase pooler, Render) present self-signed/intermediate chains;
+    // default rejectUnauthorized to false on cloud connections unless explicitly set to 'true'.
+    const rejectUnauthorized = process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true';
     this.pool = new Pool({
       connectionString: this.connectionString,
       ssl: isCloud ? { rejectUnauthorized } : false,

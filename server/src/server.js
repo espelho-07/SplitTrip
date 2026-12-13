@@ -28,9 +28,13 @@ async function startServer() {
       dbMaintenanceService.start();
       console.log('[Kith] Application ready');
     } catch (err) {
-      console.error('[Kith] Database initialization error:', err.message);
+      console.error('[Kith] Database initialization error:', err.stack || err.message);
       if (process.env.NODE_ENV === 'production') {
-        console.error('[Kith] FATAL: Refusing to serve production traffic without initialized PostgreSQL.');
+        console.error(
+          '[Kith] FATAL: Refusing to serve production traffic without initialized PostgreSQL.\n' +
+          '  -> Check DATABASE_URL in Render Dashboard -> Environment.\n' +
+          '  -> If using Supabase pooler, ensure the connection string is valid and reachable.'
+        );
         process.exit(1);
       }
     }
@@ -42,16 +46,18 @@ async function startServer() {
   });
 }
 
-// Global process exception safety handlers
-process.on('unhandledRejection', (reason, promise) => {
-  console.error('[Kith] Unhandled Rejection at:', promise, 'reason:', reason);
+// Global process exception safety handlers — log full stack traces cleanly
+// without crashing the entire Render instance on transient single-request errors.
+process.on('unhandledRejection', (reason) => {
+  const detail = reason instanceof Error ? (reason.stack || reason.message) : String(reason);
+  console.error(`[Kith] [${new Date().toISOString()}] Unhandled Rejection:`, detail);
 });
 
 process.on('uncaughtException', (err) => {
-  console.error('[Kith] Uncaught Exception thrown:', err);
-  if (process.env.NODE_ENV === 'production') {
-    process.exit(1);
-  }
+  console.error(
+    `[Kith] [${new Date().toISOString()}] Uncaught Exception:`,
+    err && err.stack ? err.stack : err
+  );
 });
 
 // Graceful shutdown handling

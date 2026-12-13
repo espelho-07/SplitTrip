@@ -61,9 +61,13 @@ if (fs.existsSync(envPath)) {
 
 const isTestRunner = process.argv.some((a) => a.includes('--test') || a.endsWith('.test.js'));
 const resolvedNodeEnv = process.env.NODE_ENV || 'development';
-const resolvedTokenSecret = process.env.TOKEN_SECRET;
+const resolvedTokenSecret = process.env.TOKEN_SECRET || process.env.SESSION_SECRET;
 
 if (resolvedNodeEnv === 'production' && !isTestRunner && !resolvedTokenSecret) {
+  console.error(
+    '[Kith Startup] Missing required auth secret in NODE_ENV=production.\n' +
+    '  -> Set TOKEN_SECRET (or SESSION_SECRET) in your Render Dashboard -> Environment.'
+  );
   throw new Error('FATAL: TOKEN_SECRET environment variable must be set when NODE_ENV=production');
 }
 
