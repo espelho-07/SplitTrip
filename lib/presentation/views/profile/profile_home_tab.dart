@@ -675,6 +675,19 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
               onTap: () => context.push('/cloud-settings'),
             ),
             _buildMenuItem(
+              icon: Icons.delete_outline_rounded,
+              iconColor: const Color(0xFF0D9488),
+              title: 'Deleted Trips',
+              subtitle: () {
+                final count = storage.getSavedDeletedTrips().length;
+                return count > 0
+                    ? '$count deleted trip${count == 1 ? '' : 's'} • Reopen or erase'
+                    : 'Reopen or permanently erase deleted trips';
+              }(),
+              isDark: isDark,
+              onTap: () => context.push('/deleted-trips'),
+            ),
+            _buildMenuItem(
               icon: Icons.payment_rounded,
               title: l10n.profilePaymentMethods,
               subtitle: storage.hasPaymentMethodConfigured()

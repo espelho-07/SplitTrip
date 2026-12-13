@@ -16,10 +16,12 @@ import '../../../core/widgets/kith_illustrated_badges.dart';
 import '../../../core/widgets/shimmer_skeleton.dart';
 import '../../../core/widgets/tactile_pressable.dart';
 import '../../../data/repositories/expense_repository.dart';
+import '../../../data/repositories/trip_repository.dart';
 import '../../../data/services/local_storage_service.dart';
 import '../../../domain/models/payment_verification_request.dart';
 import '../../../domain/services/notification_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
+import '../../viewmodels/home_viewmodel.dart';
 import '../payment/payment_verification_view.dart';
 
 enum _DateGroup {
@@ -534,6 +536,192 @@ class _NotificationsViewState extends State<NotificationsView> {
     );
   }
 
+  Future<void> _showReopenRequestReviewSheet(
+    BuildContext context, {
+    required AppNotificationItem item,
+    required String tripId,
+    String? requestId,
+  }) async {
+    final tripName = item.tripName ?? 'Trip';
+    final actorName = item.actorName ?? 'A member';
+    bool isSubmitting = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFFFFFFFF),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFCBD5E1),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.lock_open_rounded,
+                    color: Color(0xFF0D9488),
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Reopen "$tripName"?',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '$actorName requested to reopen this trip. Reopening will restore it to Active for all members.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: Color(0xFF475569),
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        key: const Key('reopen_notif_decline_btn'),
+                        onPressed: isSubmitting
+                            ? null
+                            : () async {
+                                setSheetState(() => isSubmitting = true);
+                                try {
+                                  final repo = Provider.of<TripRepository?>(
+                                    context,
+                                    listen: false,
+                                  );
+                                  if (repo != null && requestId != null && requestId.isNotEmpty) {
+                                    await repo.reviewTripReopening(
+                                      tripId,
+                                      requestId,
+                                      action: 'REJECT',
+                                    );
+                                  }
+                                } catch (_) {}
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Reopen request declined'),
+                                      backgroundColor: Color(0xFF0F172A),
+                                      behavior: SnackBarBehavior.floating,
+                                    ),
+                                  );
+                                }
+                              },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF475569),
+                          side: const BorderSide(color: Color(0xFFCBD5E1)),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: const StadiumBorder(),
+                        ),
+                        child: const Text(
+                          'Decline',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        key: const Key('reopen_notif_approve_btn'),
+                        onPressed: isSubmitting
+                            ? null
+                            : () async {
+                                setSheetState(() => isSubmitting = true);
+                                try {
+                                  final repo = context.read<TripRepository>();
+                                  final homeVm = Provider.of<HomeViewModel?>(
+                                    context,
+                                    listen: false,
+                                  );
+                                  final authVm = Provider.of<AuthViewModel?>(
+                                    context,
+                                    listen: false,
+                                  );
+                                  await repo.reopenTrip(
+                                    tripId,
+                                    requestId: requestId,
+                                  );
+                                  if (homeVm != null && authVm?.currentUser != null) {
+                                    await homeVm.refresh(authVm!.currentUser!.id);
+                                  }
+                                  if (ctx.mounted) Navigator.pop(ctx);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          '"$tripName" reopened and restored to active ✓',
+                                        ),
+                                        backgroundColor: const Color(0xFF16A34A),
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
+                                    );
+                                  }
+                                } catch (e) {
+                                  setSheetState(() => isSubmitting = false);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Could not reopen trip: ${e.toString().replaceAll('Exception: ', '')}',
+                                        ),
+                                        backgroundColor: const Color(0xFFDC2626),
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
+                                    );
+                                  }
+                                }
+                              },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0D9488),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: const StadiumBorder(),
+                        ),
+                        child: const Text(
+                          'Reopen Trip',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildGroupedList(List<AppNotificationItem> items, bool isDark) {
     final grouped = <_DateGroup, List<AppNotificationItem>>{};
     for (final item in items) {
@@ -725,6 +913,31 @@ class _NotificationsViewState extends State<NotificationsView> {
         }
 
         try {
+          final sub = item.subtype?.toUpperCase() ?? '';
+          final isReopenRequest =
+              sub == 'TRIP_REOPEN_REQUESTED' ||
+              sub == 'TRIP_REOPENING_REQUESTED' ||
+              (item.route != null && item.route!.contains('action=review_reopen'));
+          if (isReopenRequest && mounted) {
+            final routeUri = item.route != null ? Uri.tryParse(item.route!) : null;
+            final tripId = item.tripId ??
+                (routeUri != null && routeUri.pathSegments.length >= 2
+                    ? routeUri.pathSegments[1]
+                    : null);
+            final requestId = routeUri?.queryParameters['requestId'];
+            if (tripId != null && tripId.isNotEmpty) {
+              setState(() => _loadingNotificationId = null);
+              await _showReopenRequestReviewSheet(
+                context,
+                item: item,
+                tripId: tripId,
+                requestId: requestId,
+              );
+              if (mounted) _loadNotifications();
+              return;
+            }
+          }
+
           if (item.type == NotificationType.settlement) {
             final currentUserId = authVm?.currentUser?.id;
             if (currentUserId != null) {

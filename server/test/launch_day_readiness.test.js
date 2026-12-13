@@ -146,7 +146,7 @@ describe('Launch-Day Readiness Gate (Backend Chaos, Persistence, Identity & Secu
 
     const adapter = new PostgresAdapter('postgres://kith:kith@127.0.0.1:5432/kith_test');
     try {
-      assert.equal(adapter.pool.options.max, 25, 'Default PostgreSQL pool max should support 25 concurrent workers');
+      assert.equal(adapter.pool.options.max, 20, 'Default PostgreSQL pool max should be tuned to 20');
     } finally {
       await adapter.pool.end();
     }

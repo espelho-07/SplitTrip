@@ -35,6 +35,7 @@ class Trip {
   final DateTime? completedAt;
   final String? completedBy;
   final bool isDeletedByCreator;
+  final DateTime? deletedAt;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -59,6 +60,7 @@ class Trip {
     this.completedAt,
     this.completedBy,
     this.isDeletedByCreator = false,
+    this.deletedAt,
     required this.createdAt,
     required this.updatedAt,
   }) : startedAt = startedAt ?? createdAt;
@@ -82,6 +84,7 @@ class Trip {
     DateTime? completedAt,
     String? completedBy,
     bool? isDeletedByCreator,
+    DateTime? deletedAt,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -104,6 +107,7 @@ class Trip {
       completedAt: completedAt ?? this.completedAt,
       completedBy: completedBy ?? this.completedBy,
       isDeletedByCreator: isDeletedByCreator ?? this.isDeletedByCreator,
+      deletedAt: deletedAt ?? this.deletedAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -183,9 +187,17 @@ class Trip {
             !otherMember.userId.startsWith('unclaimed_') &&
             !otherMember.userId.startsWith('virtual_');
 
-        final bool isNowClaimed = otherMember.isClaimed || existing.isClaimed || existingHasRealUid || otherHasRealUid;
+        final otherStatusUpper = (otherMember.status ?? '').toUpperCase();
+        final bool otherConvertedToVirtual =
+            otherStatusUpper == 'VIRTUAL_CONVERTED' || otherStatusUpper == 'LEFT_VIRTUAL';
+
+        final bool isNowClaimed = otherConvertedToVirtual
+            ? false
+            : (otherMember.isClaimed || existing.isClaimed || existingHasRealUid || otherHasRealUid);
         final String chosenUserId;
-        if (existingHasRealUid) {
+        if (otherConvertedToVirtual) {
+          chosenUserId = '';
+        } else if (existingHasRealUid) {
           chosenUserId = existing.userId;
         } else if (otherHasRealUid) {
           chosenUserId = otherMember.userId;
@@ -215,36 +227,18 @@ class Trip {
           role: effectiveRole,
           upiId: otherMember.upiId ?? existing.upiId,
           isClaimed: isNowClaimed,
-          status: isNowClaimed ? 'claimed' : (otherMember.status ?? existing.status),
+          status: otherConvertedToVirtual
+              ? otherMember.status
+              : (isNowClaimed ? 'claimed' : (otherMember.status ?? existing.status)),
           claimToken: otherMember.claimToken ?? existing.claimToken,
           mergedIntoMemberId:
               otherMember.mergedIntoMemberId ?? existing.mergedIntoMemberId,
           isVirtualMember: !isNowClaimed,
         );
 
-        // Deduplication self-healing: collapse any other local unclaimed virtual members
-        // sharing the exact display name into otherMember.id (authoritative canonical member)
-        final otherName = otherMember.displayName.trim().toLowerCase();
-        if (otherName.isNotEmpty && otherName != 'member' && otherName != 'traveler') {
-          final duplicateUnclaimed = mergedMembersMap.values
-              .where((m) =>
-                  m.id != otherMember.id &&
-                  !m.isMerged &&
-                  m.isVirtual &&
-                  !m.isClaimed &&
-                  (m.userId.startsWith('unclaimed_') || m.userId.isEmpty) &&
-                  m.displayName.trim().toLowerCase() == otherName &&
-                  !other.members.any((sm) =>
-                      sm.id != otherMember.id &&
-                      sm.claimToken != null &&
-                      sm.claimToken!.isNotEmpty &&
-                      sm.claimToken == m.claimToken))
-              .toList();
-          for (final dup in duplicateUnclaimed) {
-            memberIdMap[dup.id] = otherMember.id;
-            mergedMembersMap.remove(dup.id);
-          }
-        }
+        // NOTE: Do NOT collapse other unclaimed virtual members by displayName —
+        // two distinct members (e.g., original virtual "Darpan" and a newly-left
+        // virtual "Darpan") must remain separate memberId rows.
       } else {
         // 2a. Match by claimToken if present
         TripMember? matchedByToken;
@@ -269,75 +263,10 @@ class Trip {
               .firstOrNull;
         }
 
-        // 2c. Identity reconciliation:
-        //  - Valid claimToken matching (2a)
-        //  - Trusted, authenticated userId matching (2b)
-        //  - Name-based reconciliation:
-        //      * Unclaimed virtual to unclaimed virtual
-        //      * Real claimed member to unclaimed virtual placeholder (e.g. user joins after being added virtually)
-        //      * Unclaimed virtual placeholder to real claimed member
-        TripMember? matchedByName;
-        if (matchedByToken == null && matchedByUserId == null) {
-          final otherName = otherMember.displayName.trim().toLowerCase();
-          if (otherName.isNotEmpty && otherName != 'member' && otherName != 'traveler') {
-            // Case 1: otherMember is virtual/unclaimed, matching a virtual/unclaimed candidate
-            if (otherMember.isVirtual &&
-                !otherMember.isClaimed &&
-                (otherMember.userId.startsWith('unclaimed_') || otherMember.userId.isEmpty)) {
-              final candidates = mergedMembersMap.values
-                  .where((m) =>
-                      !m.isMerged &&
-                      m.isVirtual &&
-                      !m.isClaimed &&
-                      (m.userId.startsWith('unclaimed_') || m.userId.isEmpty) &&
-                      m.displayName.trim().toLowerCase() == otherName)
-                  .toList();
-              if (candidates.length == 1) {
-                matchedByName = candidates.first;
-              }
-            }
-
-            // Case 2: otherMember is a REAL CLAIMED member, matching an unclaimed virtual placeholder in mergedMembersMap
-            if (matchedByName == null &&
-                !otherMember.isVirtual &&
-                otherMember.isClaimed &&
-                otherMember.userId.isNotEmpty &&
-                !otherMember.userId.startsWith('unclaimed_')) {
-              final candidates = mergedMembersMap.values
-                  .where((m) =>
-                      !m.isMerged &&
-                      m.isVirtual &&
-                      !m.isClaimed &&
-                      (m.userId.startsWith('unclaimed_') || m.userId.isEmpty) &&
-                      m.displayName.trim().toLowerCase() == otherName)
-                  .toList();
-              if (candidates.length == 1) {
-                matchedByName = candidates.first;
-              }
-            }
-
-            // Case 3: otherMember is an UNCLAIMED VIRTUAL placeholder, matching a real claimed member in mergedMembersMap
-            if (matchedByName == null &&
-                otherMember.isVirtual &&
-                !otherMember.isClaimed &&
-                (otherMember.userId.startsWith('unclaimed_') || otherMember.userId.isEmpty)) {
-              final candidates = mergedMembersMap.values
-                  .where((m) =>
-                      !m.isMerged &&
-                      !m.isVirtual &&
-                      m.isClaimed &&
-                      m.userId.isNotEmpty &&
-                      !m.userId.startsWith('unclaimed_') &&
-                      m.displayName.trim().toLowerCase() == otherName)
-                  .toList();
-              if (candidates.length == 1) {
-                matchedByName = candidates.first;
-              }
-            }
-          }
-        }
-
-        final matched = matchedByToken ?? matchedByUserId ?? matchedByName;
+        // 2c. Strict identity reconciliation ONLY by claimToken (2a) or authenticated userId (2b).
+        // Never auto-merge distinct members by displayName (e.g. a user "Darpan" choosing
+        // "Join as New Member" alongside an existing virtual "Darpan").
+        final matched = matchedByToken ?? matchedByUserId;
 
         // If identity cannot be established, preserve original IDs
         // and track unresolved virtual candidates for auditability.
@@ -516,6 +445,7 @@ class Trip {
       completedAt: other.completedAt ?? completedAt,
       completedBy: other.completedBy ?? completedBy,
       isDeletedByCreator: isDeletedByCreator || other.isDeletedByCreator,
+      deletedAt: other.deletedAt ?? deletedAt,
       createdAt: createdAt.isBefore(other.createdAt)
           ? createdAt
           : other.createdAt,
@@ -620,6 +550,7 @@ class Trip {
     'completedAt': completedAt?.toIso8601String(),
     'completedBy': completedBy,
     'isDeletedByCreator': isDeletedByCreator,
+    'deletedAt': deletedAt?.toIso8601String(),
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
   };
@@ -698,6 +629,11 @@ class Trip {
           (json['isDeletedByCreator'] as bool?) ??
           (json['is_deleted_by_creator'] as bool?) ??
           false,
+      deletedAt: json['deletedAt'] != null
+          ? DateTime.tryParse(json['deletedAt'] as String)
+          : (json['deleted_at'] != null
+                ? DateTime.tryParse(json['deleted_at'] as String)
+                : null),
       createdAt: parsedCreatedAt,
       updatedAt: json['updatedAt'] != null
           ? DateTime.tryParse(json['updatedAt'] as String) ?? parsedCreatedAt

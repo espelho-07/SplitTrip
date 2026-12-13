@@ -74,7 +74,11 @@ class _TripPreviewViewState extends State<TripPreviewView> {
     }
   }
 
-  Future<void> _executeJoin({String? claimMemberId, String? claimToken}) async {
+  Future<void> _executeJoin({
+    String? claimMemberId,
+    String? claimToken,
+    bool joinAsNewMember = false,
+  }) async {
     if (_preview == null) return;
     final authVm = context.read<AuthViewModel>();
     final joinVm = context.read<JoinTripViewModel>();
@@ -130,7 +134,13 @@ class _TripPreviewViewState extends State<TripPreviewView> {
       if (mounted) stageNotifier.value = 2;
     });
 
-    final trip = await joinVm.joinTrip(user, _preview!.inviteCode, claimMemberId, claimToken);
+    final trip = await joinVm.joinTrip(
+      user,
+      _preview!.inviteCode,
+      claimMemberId,
+      claimToken,
+      joinAsNewMember || (claimMemberId == null || claimMemberId.isEmpty),
+    );
     if (mounted) {
       Navigator.of(context, rootNavigator: true).pop();
       if (trip != null) {
@@ -605,7 +615,7 @@ class _TripPreviewViewState extends State<TripPreviewView> {
                     GestureDetector(
                       onTap: () {
                         HapticHelper.medium();
-                        _executeJoin();
+                        _executeJoin(joinAsNewMember: true);
                       },
                       child: Container(
                         height: 52,

@@ -411,8 +411,9 @@ class SettlementService {
       throw AppError.forbidden('Only the payment receiver or trip creator can confirm this payment');
     }
 
-    if (settlement.isSettled || settlement.status === 'confirmed') {
-      throw new AppError(409, 'SETTLEMENT_ALREADY_LOCKED', 'This settlement has already been confirmed and locked');
+    const finalStatuses = new Set(['confirmed', 'confirmed_received', 'settled', 'paid', 'disputed', 'not_received', 'not_received_disputed', 'rejected']);
+    if (settlement.isSettled || finalStatuses.has(String(settlement.status || '').toLowerCase())) {
+      throw new AppError(409, 'SETTLEMENT_ALREADY_VERIFIED', 'You already marked this payment. Once verified, this status cannot be changed.');
     }
 
     const now = new Date().toISOString();
@@ -558,8 +559,9 @@ class SettlementService {
       throw AppError.forbidden('Only the payment receiver or trip creator can dispute this payment');
     }
 
-    if (settlement.isSettled || settlement.status === 'confirmed' || settlement.status === 'disputed') {
-      throw new AppError(409, 'SETTLEMENT_ALREADY_LOCKED', 'This settlement has already been finalized and locked');
+    const finalStatuses = new Set(['confirmed', 'confirmed_received', 'settled', 'paid', 'disputed', 'not_received', 'not_received_disputed', 'rejected']);
+    if (settlement.isSettled || finalStatuses.has(String(settlement.status || '').toLowerCase())) {
+      throw new AppError(409, 'SETTLEMENT_ALREADY_VERIFIED', 'You already marked this payment. Once verified, this status cannot be changed.');
     }
 
     const now = new Date().toISOString();

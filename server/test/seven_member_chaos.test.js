@@ -196,7 +196,7 @@ describe('7-Member Trip Stress & Chaos E2E Suite (Goa Mega Squad)', () => {
 
     assert.throws(
       () => settlementService.disputeSettlement(darpan, trip.id, settlement.id, { reason: 'Oops' }),
-      (err) => err.statusCode === 409 && err.code === 'SETTLEMENT_ALREADY_LOCKED'
+      (err) => err.statusCode === 409 && err.code === 'SETTLEMENT_ALREADY_VERIFIED'
     );
 
     // ── PHASE 3: Offline Idempotency, Leave/Reclaim & Creator Delete ──

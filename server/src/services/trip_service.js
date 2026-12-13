@@ -50,6 +50,7 @@ class TripService {
       completedAt: trip.completedAt || null,
       completedBy: trip.completedBy || null,
       isDeletedByCreator: Boolean(trip.isDeletedByCreator),
+      deletedAt: trip.deletedAt || null,
       hiddenForUserIds: Array.isArray(trip.hiddenForUserIds) ? trip.hiddenForUserIds : [],
       members: members.map((m) => {
         const u = m.userId ? (db.get('users', m.userId) || {}) : {};
@@ -359,6 +360,117 @@ class TripService {
     return trips.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   }
 
+  /**
+   * Returns creator-deleted trips residing in the creator's Deleted Trips bin.
+   */
+  getDeletedTripsForCreator(userId) {
+    const deletedTrips = db.find('trips', (t) => {
+      if (!t || !t.isDeletedByCreator) return false;
+      if (t.creatorId === userId) return true;
+      const creatorMember = db.findOne(
+        'trip_members',
+        (m) => m.tripId === t.id && m.userId === userId && m.role === 'creator'
+      );
+      return Boolean(creatorMember);
+    });
+    return deletedTrips
+      .map((t) => this._enrichTrip(t))
+      .sort((a, b) => new Date(b.deletedAt || b.updatedAt) - new Date(a.deletedAt || a.updatedAt));
+  }
+
+  /**
+   * Creator-only: Reopens a deleted (or completed) trip back to `active`,
+   * clearing `isDeletedByCreator` / `deletedAt` and restoring access for everyone.
+   */
+  reopenTrip(tripId, currentUserId, { requestId = null } = {}, realtimeHub = null) {
+    const trip = db.get('trips', tripId);
+    if (!trip) throw AppError.notFound('Trip not found');
+
+    const authMember = db.findOne(
+      'trip_members',
+      (m) => m.tripId === tripId && m.userId === currentUserId && !m.isMerged && m.status !== 'merged'
+    );
+    const isCreator = trip.creatorId === currentUserId || (authMember && authMember.role === 'creator');
+    if (!isCreator) {
+      throw AppError.forbidden('Only the trip creator can reopen this trip');
+    }
+
+    const now = new Date().toISOString();
+    const hiddenSet = new Set(Array.isArray(trip.hiddenForUserIds) ? trip.hiddenForUserIds : []);
+    hiddenSet.delete(currentUserId);
+
+    let updatedTrip;
+    db.runInTransaction(() => {
+      updatedTrip = db.update('trips', tripId, {
+        lifecycleState: 'active',
+        isDeletedByCreator: false,
+        deletedAt: null,
+        hiddenForUserIds: Array.from(hiddenSet),
+        revision: (trip.revision || 1) + 1,
+        updatedAt: now,
+      });
+
+      const pendingRequests = db.find(
+        'trip_reopening_requests',
+        (r) => r.tripId === tripId && r.status === 'PENDING' && (!requestId || r.id === requestId)
+      );
+      for (const req of pendingRequests) {
+        db.update('trip_reopening_requests', req.id, {
+          status: 'APPROVED',
+          reviewedBy: currentUserId,
+          reviewedAt: now,
+          updatedAt: now,
+        });
+      }
+
+      db.insert('trip_lifecycle_history', {
+        id: 'tlh_' + crypto.randomUUID().replace(/-/g, '').substring(0, 12),
+        tripId,
+        previousStatus: trip.isDeletedByCreator ? 'deleted' : (trip.lifecycleState || 'completed'),
+        newStatus: 'active',
+        changedBy: currentUserId,
+        reason: 'Reopened by trip creator',
+        relatedRequestId: requestId || null,
+        createdAt: now,
+      });
+    });
+
+    const actorName = (authMember && authMember.displayName) || (db.get('users', currentUserId) || {}).displayName || 'Trip Owner';
+    const enriched = this._enrichTrip(updatedTrip);
+
+    this.logActivity(tripId, {
+      type: 'trip_reopened',
+      actorId: currentUserId,
+      actorName,
+      description: `${actorName} reopened "${trip.name}"`,
+      metadata: { tripId, requestId: requestId || null },
+    });
+
+    notificationService.notifyTripReopened({
+      trip: enriched,
+      actor: { id: currentUserId, displayName: actorName },
+      realtimeHub,
+    });
+
+    if (realtimeHub) {
+      const payload = {
+        tripId,
+        reviewedByUserId: currentUserId,
+        reviewedByName: actorName,
+        trip: enriched,
+        timestamp: now,
+      };
+      realtimeHub.broadcastToTrip(tripId, 'trip_reopened', payload);
+      for (const m of enriched.members || []) {
+        if (m.userId && m.userId !== currentUserId && !m.isVirtual && !m.userId.startsWith('unclaimed_')) {
+          realtimeHub.broadcastToUser(m.userId, 'trip_reopened', payload);
+        }
+      }
+    }
+
+    return enriched;
+  }
+
   _normalizeCode(raw) {
     if (!raw) return '';
     return raw.toString().trim().toUpperCase().replace(/[\s\-]/g, '');
@@ -448,7 +560,7 @@ class TripService {
     };
   }
 
-  joinTripByCode(user, inviteCode, { claimMemberId, claimToken } = {}, realtimeHub = null) {
+  joinTripByCode(user, inviteCode, { claimMemberId, claimToken, joinAsNewMember = false, autoClaimByName = false } = {}, realtimeHub = null) {
     if (!inviteCode || !inviteCode.toString().trim()) {
       throw AppError.badRequest('Join code is required');
     }
@@ -539,25 +651,29 @@ class TripService {
         metadata: { memberId: activeMember.id, claimed: true, originalDisplayName: targetMember.displayName },
       });
     } else {
-      // 3. Check for matching unclaimed virtual placeholder by display name
-      const candidateVirtual = db.findOne('trip_members', (m) =>
-        m.tripId === trip.id &&
-        !m.isMerged &&
-        m.status !== 'merged' &&
-        (
-          m.status === 'unclaimed' ||
-          m.status === 'left_virtual' ||
-          m.status === 'VIRTUAL_CONVERTED' ||
-          (m.userId && (m.userId.startsWith('unclaimed_') || m.userId.startsWith('virtual_'))) ||
-          !m.userId ||
-          m.isClaimed === false ||
-          m.isVirtual === true ||
-          m.isVirtualMember === true
-        ) &&
-        m.displayName &&
-        user.displayName &&
-        m.displayName.trim().toLowerCase() === user.displayName.trim().toLowerCase()
-      );
+      // 3. Only auto-claim by displayName if explicitly requested AND NOT joining as new member.
+      // When user taps "Join as New Member" (claimMemberId == null / joinAsNewMember == true),
+      // ALWAYS insert a brand-new trip_members row (even if another member shares the same name).
+      const candidateVirtual = (autoClaimByName && !joinAsNewMember)
+        ? db.findOne('trip_members', (m) =>
+            m.tripId === trip.id &&
+            !m.isMerged &&
+            m.status !== 'merged' &&
+            (
+              m.status === 'unclaimed' ||
+              m.status === 'left_virtual' ||
+              m.status === 'VIRTUAL_CONVERTED' ||
+              (m.userId && (m.userId.startsWith('unclaimed_') || m.userId.startsWith('virtual_'))) ||
+              !m.userId ||
+              m.isClaimed === false ||
+              m.isVirtual === true ||
+              m.isVirtualMember === true
+            ) &&
+            m.displayName &&
+            user.displayName &&
+            m.displayName.trim().toLowerCase() === user.displayName.trim().toLowerCase()
+          )
+        : null;
 
       if (candidateVirtual) {
         // Automatically claim the matching placeholder to prevent duplicate members
@@ -1146,7 +1262,7 @@ class TripService {
    *   hides only for this user (`hiddenForUserIds`). If all remaining members are virtual
    *   (or last real member deletes), permanently purges the trip.
    */
-  deleteTrip(tripId, currentUserId, { clientMutationId = null } = {}, realtimeHub = null) {
+  deleteTrip(tripId, currentUserId, { clientMutationId = null, permanent = false } = {}, realtimeHub = null) {
     if (clientMutationId) {
       const existingMutation = db.get('processed_mutations', clientMutationId);
       if (existingMutation && existingMutation.tripId === tripId && existingMutation.type === 'delete_trip') {
@@ -1252,20 +1368,31 @@ class TripService {
       };
     };
 
-    // If no other real members remain (only virtuals or solo), permanently purge!
-    if (otherRealMembers.length === 0) {
+    // Permanent purge requested explicitly by creator ("Delete Forever")
+    if (permanent) {
+      if (!isCreator) {
+        throw AppError.forbidden('Only the trip creator can permanently delete this trip');
+      }
       return purgeTripCompletely();
     }
 
-    // Other real members remain:
+    // If no other real members remain (only virtuals or solo), permanently purge completed trips
+    // (Active trips deleted by creator move to the creator's Deleted Trips bin so they can be reopened!)
+    if (otherRealMembers.length === 0 && isCompleted) {
+      return purgeTripCompletely();
+    }
+
+    // Other real members remain (or creator soft-deleting an active trip into the Deleted Trips bin):
     if (!isCompleted) {
-      // Case A: Creator deletes active trip -> hide for creator, auto-complete with isDeletedByCreator for joined members
+      // Case A: Creator deletes active trip -> move to Deleted Trips bin for creator,
+      // auto-complete with isDeletedByCreator for joined members
       let updatedTrip;
       db.runInTransaction(() => {
         hiddenSet.add(currentUserId);
         updatedTrip = db.update('trips', tripId, {
           lifecycleState: 'completed',
           isDeletedByCreator: true,
+          deletedAt: now,
           completedAt: trip.completedAt || now,
           completedBy: trip.completedBy || currentUserId,
           hiddenForUserIds: Array.from(hiddenSet),
@@ -1288,6 +1415,7 @@ class TripService {
           tripId,
           mode: 'auto_completed_for_members',
           isDeletedByCreator: true,
+          deletedAt: now,
           completedAt: enriched.completedAt,
           deletedBy: currentUserId,
           trip: enriched,
@@ -1303,8 +1431,8 @@ class TripService {
         mode: 'auto_completed_for_members',
         isDeletedByCreator: true,
         tripId,
-        completedAt: enriched.completedAt,
         deletedAt: now,
+        completedAt: enriched.completedAt,
       };
     }
 
@@ -2347,15 +2475,31 @@ class TripService {
     return enriched;
   }
 
-  requestTripReopening(tripId, currentUserId, { reasonCategory = 'OTHER', note = null } = {}, realtimeHub = null) {
+  requestTripReopening(tripId, currentUserId, { reasonCategory = 'OTHER', note = null, isDeletedTripRequest = false } = {}, realtimeHub = null) {
     const trip = db.get('trips', tripId);
     if (!trip) throw AppError.notFound('Trip not found');
 
     const authMember = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === currentUserId);
     if (!authMember) throw AppError.forbidden('Not a member of this trip');
 
-    if (trip.lifecycleState !== 'completed' && trip.lifecycleState !== 'completed_with_pending_changes' && trip.lifecycleState !== 'settled') {
-      throw AppError.badRequest('Only completed or settled trips can be requested for reopening');
+    const isCompletedOrDeleted =
+      Boolean(trip.isDeletedByCreator) ||
+      trip.lifecycleState === 'completed' ||
+      trip.lifecycleState === 'completed_with_pending_changes' ||
+      trip.lifecycleState === 'settled';
+    if (!isCompletedOrDeleted) {
+      throw AppError.badRequest('Only completed, settled, or deleted trips can be requested for reopening');
+    }
+
+    // Prevent duplicate spam when member already has a pending reopen request
+    if (isDeletedTripRequest) {
+      const existingPending = db.findOne(
+        'trip_reopening_requests',
+        (r) => r.tripId === tripId && r.requestedBy === currentUserId && r.status === 'PENDING'
+      );
+      if (existingPending) {
+        return { ...existingPending, alreadyPending: true };
+      }
     }
 
     const validCategories = ['MISSING_EXPENSE', 'INCORRECT_PAYER', 'WRONG_SPLIT', 'PAYMENT_DISPUTE', 'OTHER'];
@@ -2370,6 +2514,7 @@ class TripService {
       id: requestId,
       tripId,
       requestedBy: currentUserId,
+      requestedByName: authMember.displayName || 'A member',
       reasonCategory: cat,
       note: note ? note.trim() : null,
       status: 'PENDING',
@@ -2380,12 +2525,13 @@ class TripService {
     };
     db.insert('trip_reopening_requests', record);
 
+    const isDeletedTrip = Boolean(isDeletedTripRequest || trip.isDeletedByCreator);
     this.logActivity(tripId, {
-      type: 'trip_reopening_requested',
+      type: isDeletedTrip ? 'trip_reopen_requested' : 'trip_reopening_requested',
       actorId: currentUserId,
       actorName: authMember.displayName,
-      description: `${authMember.displayName} requested to reopen the trip (${cat.replace(/_/g, ' ')})`,
-      metadata: { requestId, reasonCategory: cat, note },
+      description: `${authMember.displayName} requested to reopen the trip${isDeletedTrip ? '' : ` (${cat.replace(/_/g, ' ')})`}`,
+      metadata: { requestId, reasonCategory: cat, note, isDeletedTrip },
     });
 
     notificationService.notifyTripReopeningRequested({
@@ -2394,17 +2540,20 @@ class TripService {
       reasonCategory: cat,
       note,
       request: record,
+      eventType: isDeletedTrip ? 'TRIP_REOPEN_REQUESTED' : 'TRIP_REOPENING_REQUESTED',
+      isDeletedTrip,
       realtimeHub,
     });
 
     if (realtimeHub) {
-      realtimeHub.broadcastToTrip(tripId, 'trip_reopening_requested', {
+      realtimeHub.broadcastToTrip(tripId, isDeletedTrip ? 'trip_reopen_requested' : 'trip_reopening_requested', {
         tripId,
         requestId,
         requestedByUserId: currentUserId,
         requestedByName: authMember.displayName,
         reasonCategory: cat,
         note,
+        isDeletedTrip,
         timestamp: now,
       });
     }
@@ -2453,6 +2602,9 @@ class TripService {
       const newRevision = (trip.revision || 1) + 1;
       const updatedTrip = db.update('trips', tripId, {
         lifecycleState: 'active',
+        isDeletedByCreator: false,
+        deletedAt: null,
+        hiddenForUserIds: (Array.isArray(trip.hiddenForUserIds) ? trip.hiddenForUserIds : []).filter((uid) => uid !== currentUserId),
         revision: newRevision,
         updatedAt: now,
       });
@@ -2637,33 +2789,9 @@ class TripService {
       }
     }
 
-    // 2. Deduplicate by normalized display name (claimed member takes priority over unclaimed placeholder)
-    const membersByName = db.find('trip_members', (m) => m.tripId === tripId && m.status !== 'merged');
-    const byName = new Map();
-    for (const m of membersByName) {
-      const cleanName = (m.displayName || '').trim().toLowerCase();
-      if (!cleanName || cleanName === 'member' || cleanName === 'traveler') continue;
-      if (!byName.has(cleanName)) {
-        byName.set(cleanName, []);
-      }
-      byName.get(cleanName).push(m);
-    }
-
-    for (const [cleanName, nameMembers] of byName.entries()) {
-      if (nameMembers.length > 1) {
-        nameMembers.sort((a, b) => {
-          const aClaimed = a.isClaimed && a.userId && !a.userId.startsWith('unclaimed_') && !a.userId.startsWith('virtual_') ? 1 : 0;
-          const bClaimed = b.isClaimed && b.userId && !b.userId.startsWith('unclaimed_') && !b.userId.startsWith('virtual_') ? 1 : 0;
-          if (aClaimed !== bClaimed) return bClaimed - aClaimed;
-          return new Date(a.joinedAt || 0) - new Date(b.joinedAt || 0);
-        });
-        const primary = nameMembers[0];
-        const duplicates = nameMembers.slice(1);
-        for (const dup of duplicates) {
-          mergeDuplicate(primary, dup);
-        }
-      }
-    }
+    // NOTE: Do NOT deduplicate by displayName! Two distinct members (e.g., an existing
+    // virtual "Darpan" and a real user "Darpan" who tapped "Join as New Member", or two
+    // departed virtual "Darpan" records) must remain separate rows with their own memberId.
 
     if (changed) {
       db.update('trips', tripId, { updatedAt: new Date().toISOString() });

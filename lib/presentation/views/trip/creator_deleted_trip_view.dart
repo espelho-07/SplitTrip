@@ -7,12 +7,16 @@ class CreatorDeletedTripView extends StatefulWidget {
   final String tripName;
   final VoidCallback onViewSummary;
   final VoidCallback onBackToTrips;
+  final Future<void> Function()? onRequestReopen;
+  final bool requestAlreadySent;
 
   const CreatorDeletedTripView({
     super.key,
     required this.tripName,
     required this.onViewSummary,
     required this.onBackToTrips,
+    this.onRequestReopen,
+    this.requestAlreadySent = false,
   });
 
   @override
@@ -22,14 +26,35 @@ class CreatorDeletedTripView extends StatefulWidget {
 class _CreatorDeletedTripViewState extends State<CreatorDeletedTripView>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  late bool _requestSent;
+  bool _isRequesting = false;
 
   @override
   void initState() {
     super.initState();
+    _requestSent = widget.requestAlreadySent;
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2400),
     )..repeat(reverse: true);
+  }
+
+  Future<void> _handleRequestReopen() async {
+    if (_requestSent || _isRequesting || widget.onRequestReopen == null) return;
+    setState(() => _isRequesting = true);
+    try {
+      await widget.onRequestReopen!.call();
+      if (mounted) {
+        setState(() {
+          _isRequesting = false;
+          _requestSent = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isRequesting = false);
+      }
+    }
   }
 
   @override
@@ -118,29 +143,95 @@ class _CreatorDeletedTripViewState extends State<CreatorDeletedTripView>
                           height: 1.45,
                         ),
                       ),
-                      const SizedBox(height: 26),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton(
-                          onPressed: widget.onViewSummary,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF0D9488),
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 24,
-                              vertical: 15,
+                      const SizedBox(height: 24),
+                      if (widget.onRequestReopen != null) ...[
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            key: const Key('request_owner_reopen_btn'),
+                            onPressed: (_requestSent || _isRequesting)
+                                ? null
+                                : _handleRequestReopen,
+                            icon: Icon(
+                              _requestSent
+                                  ? Icons.check_circle_rounded
+                                  : Icons.lock_open_rounded,
+                              size: 18,
                             ),
-                            shape: const StadiumBorder(),
-                          ),
-                          child: const Text(
-                            'View Final Hisab & Summary',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
+                            label: Text(
+                              _requestSent
+                                  ? 'Reopen Request Sent ✓'
+                                  : (_isRequesting
+                                      ? 'Sending Request...'
+                                      : 'Request Owner to Reopen'),
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _requestSent
+                                  ? const Color(0xFF16A34A).withValues(alpha: 0.14)
+                                  : const Color(0xFF0D9488),
+                              foregroundColor: _requestSent
+                                  ? const Color(0xFF16A34A)
+                                  : Colors.white,
+                              disabledBackgroundColor:
+                                  const Color(0xFF16A34A).withValues(alpha: 0.14),
+                              disabledForegroundColor: const Color(0xFF16A34A),
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                                vertical: 14,
+                              ),
+                              shape: const StadiumBorder(),
                             ),
                           ),
                         ),
+                        const SizedBox(height: 10),
+                      ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: widget.onRequestReopen != null
+                            ? OutlinedButton(
+                                onPressed: widget.onViewSummary,
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF0F172A),
+                                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 24,
+                                    vertical: 14,
+                                  ),
+                                  shape: const StadiumBorder(),
+                                ),
+                                child: const Text(
+                                  'View Final Hisab & Summary',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              )
+                            : ElevatedButton(
+                                onPressed: widget.onViewSummary,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF0D9488),
+                                  foregroundColor: Colors.white,
+                                  elevation: 0,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 24,
+                                    vertical: 15,
+                                  ),
+                                  shape: const StadiumBorder(),
+                                ),
+                                child: const Text(
+                                  'View Final Hisab & Summary',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
                       ),
                       const SizedBox(height: 10),
                       TextButton(

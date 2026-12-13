@@ -29,6 +29,7 @@ class PaymentVerificationView extends StatefulWidget {
 
   static final Set<String> _activePaymentDialogIds = <String>{};
   static final Set<String> _handledPaymentEventIds = <String>{};
+  static final Map<String, String> _handledPaymentStatuses = <String, String>{};
 
   static bool isResolvedStatus(String? status) {
     return isConfirmedPaidStatus(status) || isNotReceivedDisputedStatus(status);
@@ -65,14 +66,55 @@ class PaymentVerificationView extends StatefulWidget {
     return ids;
   }
 
-  static void markResolvedInCache(PaymentVerificationRequest req) {
-    _handledPaymentEventIds.addAll(_canonicalIds(req));
+  static void markResolvedInCache(
+    PaymentVerificationRequest req, {
+    String status = 'confirmed',
+  }) {
+    final normalized = isNotReceivedDisputedStatus(status) ? 'disputed' : 'confirmed';
+    for (final id in _canonicalIds(req)) {
+      _handledPaymentEventIds.add(id);
+      _handledPaymentStatuses[id] = normalized;
+    }
+  }
+
+  static void markResolvedByIds({
+    required String settlementId,
+    String? verificationId,
+    String status = 'confirmed',
+  }) {
+    final normalized = isNotReceivedDisputedStatus(status) ? 'disputed' : 'confirmed';
+    final ids = <String>{};
+    if (settlementId.trim().isNotEmpty) {
+      final sid = settlementId.trim();
+      ids.add(sid);
+      ids.add('pvr_$sid');
+    }
+    if (verificationId != null && verificationId.trim().isNotEmpty) {
+      final vid = verificationId.trim();
+      ids.add(vid);
+      if (vid.startsWith('pvr_') && vid.length > 4) {
+        ids.add(vid.substring(4));
+      }
+    }
+    for (final id in ids) {
+      _handledPaymentEventIds.add(id);
+      _handledPaymentStatuses[id] = normalized;
+    }
+  }
+
+  static String? _cachedStatusForIds(Set<String> ids) {
+    for (final id in ids) {
+      final status = _handledPaymentStatuses[id];
+      if (status != null) return status;
+    }
+    return null;
   }
 
   @visibleForTesting
   static void resetGuardsForTesting() {
     _activePaymentDialogIds.clear();
     _handledPaymentEventIds.clear();
+    _handledPaymentStatuses.clear();
   }
 
   static PaymentVerificationRequest resolveLatestRequest(
@@ -148,10 +190,11 @@ class PaymentVerificationView extends StatefulWidget {
       return null;
     }
 
+    final cachedStatus = _cachedStatusForIds(ids);
     final displayRequest =
         (_handledPaymentEventIds.any(ids.contains) &&
-            !isConfirmedPaidStatus(effectiveRequest.status))
-        ? effectiveRequest.copyWith(status: 'confirmed')
+            !isResolvedStatus(effectiveRequest.status))
+        ? effectiveRequest.copyWith(status: cachedStatus ?? 'confirmed')
         : effectiveRequest;
 
     _activePaymentDialogIds.addAll(ids);
@@ -250,7 +293,10 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
         tripId: widget.request.tripId,
       );
 
-      PaymentVerificationView.markResolvedInCache(widget.request);
+      PaymentVerificationView.markResolvedInCache(
+        widget.request,
+        status: 'confirmed',
+      );
 
       if (tripDetailVm != null && tripDetailVm.trip?.id == widget.request.tripId) {
         await tripDetailVm.refresh(currentUserId);
@@ -272,6 +318,15 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
       }
     } catch (e) {
       if (mounted) {
+        final latest = PaymentVerificationView.resolveLatestRequest(context, widget.request);
+        if (PaymentVerificationView.isResolvedStatus(latest.status)) {
+          setState(() {
+            _isProcessing = false;
+            _localResolvedStatus = latest.status;
+            _errorMessage = null;
+          });
+          return;
+        }
         setState(() {
           _isProcessing = false;
           _errorMessage = 'Unable to confirm payment. Please check your connection and try again.';
@@ -332,11 +387,17 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
         tripId: widget.request.tripId,
       );
 
+      PaymentVerificationView.markResolvedInCache(
+        widget.request,
+        status: 'disputed',
+      );
+
       if (tripDetailVm != null && tripDetailVm.trip?.id == widget.request.tripId) {
         await tripDetailVm.refresh(currentUserId);
       }
 
       if (mounted) {
+        _localResolvedStatus = 'disputed';
         Navigator.pop(context, false);
         widget.onVerified?.call();
         ScaffoldMessenger.of(context).showSnackBar(
@@ -351,6 +412,15 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
       }
     } catch (e) {
       if (mounted) {
+        final latest = PaymentVerificationView.resolveLatestRequest(context, widget.request);
+        if (PaymentVerificationView.isResolvedStatus(latest.status)) {
+          setState(() {
+            _isProcessing = false;
+            _localResolvedStatus = latest.status;
+            _errorMessage = null;
+          });
+          return;
+        }
         setState(() {
           _isProcessing = false;
           _errorMessage = 'Unable to report issue. Please try again.';
@@ -656,16 +726,20 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
                               children: [
                                 const Icon(Icons.attachment_rounded, size: 18, color: AppColors.emeraldLight),
                                 const SizedBox(width: 8),
-                                const Text(
-                                  'PAYMENT PROOF ATTACHED',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 12,
-                                    letterSpacing: 0.8,
-                                    color: AppColors.emeraldLight,
+                                const Expanded(
+                                  child: Text(
+                                    'PAYMENT PROOF ATTACHED',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12,
+                                      letterSpacing: 0.8,
+                                      color: AppColors.emeraldLight,
+                                    ),
                                   ),
                                 ),
-                                const Spacer(),
+                                const SizedBox(width: 8),
                                 if (_effectiveProofUrl != null &&
                                     _effectiveProofUrl!.isNotEmpty)
                                   GestureDetector(
@@ -808,9 +882,7 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              _isAlreadyConfirmed
-                                  ? "You've already confirmed this payment. This status is locked and cannot be changed."
-                                  : "You've already flagged this payment as not received. This status is locked and cannot be changed.",
+                              'You already marked this payment. Once verified, this status cannot be changed.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 13.5,
@@ -870,7 +942,7 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
                           ),
                           onPressed: () => Navigator.pop(context),
                           child: const Text(
-                            'Back to Trip',
+                            'Close',
                             style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                           ),
                         ),
@@ -905,19 +977,27 @@ class _PaymentVerificationViewState extends State<PaymentVerificationView> {
             color: isDark ? Colors.white54 : Colors.black54,
           ),
         ),
-        const Spacer(),
-        if (valueWidget != null)
-          valueWidget
-        else if (value != null)
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              fontFamily: isMonospace ? 'monospace' : null,
-              color: isDark ? Colors.white : Colors.black87,
-            ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: valueWidget ??
+                (value != null
+                    ? Text(
+                        value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: isMonospace ? 'monospace' : null,
+                          color: isDark ? Colors.white : Colors.black87,
+                        ),
+                      )
+                    : const SizedBox.shrink()),
           ),
+        ),
       ],
     );
   }

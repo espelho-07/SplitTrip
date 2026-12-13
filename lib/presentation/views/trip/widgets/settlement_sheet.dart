@@ -2423,13 +2423,11 @@ class _SettlementSheetState extends State<SettlementSheet> {
     final isProcessing = _processingTransferIds.contains(transferKey);
     final isPaid = _paidTransferKeys.contains(transferKey);
 
-    final isAlreadySettledInCache = cachedSettlements.any((cs) {
-      final matchesPair = (cs['fromMemberId'] == s.fromMemberId && cs['toMemberId'] == s.toMemberId) ||
-          (fromMember?.userId != null && cs['fromUserId'] == fromMember!.userId && toMember?.userId != null && cs['toUserId'] == toMember!.userId);
-      final isSettled = cs['isSettled'] as bool? ?? false;
-      final st = cs['status'] as String?;
-      return matchesPair && (isSettled || st == 'paid' || st == 'confirmed' || st == 'completed' || st == 'manual_settled');
-    });
+    // Strict invariant: SettlementEngine already subtracts all historical confirmed
+    // settlements when computing transfer rows. Any transfer row with amountInPaise > 0
+    // is an ACTIVE UNSETTLED residual debt and MUST NEVER render the "✓ Settled" pill
+    // just because an earlier payment between the same pair exists in Settlement History.
+    final isAlreadySettledInCache = s.amountInPaise <= 0;
 
     // Look up in-flight settlement state for this pair
     final inFlight = cachedSettlements.where((cs) {

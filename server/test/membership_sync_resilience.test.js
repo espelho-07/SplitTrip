@@ -90,17 +90,21 @@ test('Membership Sync Resilience & Auto-Healing (Manali Trek Scenario)', async (
     };
     db.insert('expenses', stayExpense);
 
-    // Call reconcileDuplicateMembers
+    // Call reconcileDuplicateMembers — must NOT silently merge distinct members by displayName
     const healedTrip = tripService.reconcileDuplicateMembers(trip.id);
-    assert.strictEqual(healedTrip.members.length, 2);
+    assert.strictEqual(healedTrip.members.length, 3);
 
-    const activeNeel = healedTrip.members.find((m) => m.displayName === 'Neel Vyas');
-    assert.strictEqual(activeNeel.id, 'mbr_neel_claimed');
+    const activeNeel = healedTrip.members.find((m) => m.id === 'mbr_neel_claimed');
+    assert.ok(activeNeel);
     assert.strictEqual(activeNeel.isClaimed, true);
 
-    // Verify stayExpense split was re-linked to mbr_neel_claimed
+    const remainingVirtualNeel = healedTrip.members.find((m) => m.id === 'mbr_neel_virtual');
+    assert.ok(remainingVirtualNeel);
+    assert.strictEqual(remainingVirtualNeel.isVirtual, true);
+
+    // Original expense remains accurately linked to mbr_neel_virtual
     const updatedExpense = db.get('expenses', 'exp_stay');
-    assert.strictEqual(updatedExpense.splits[1].memberId, 'mbr_neel_claimed');
+    assert.strictEqual(updatedExpense.splits[1].memberId, 'mbr_neel_virtual');
   });
 
   await t.test('3. updateExpense auto-creates missing expense gracefully without throwing 404', () => {

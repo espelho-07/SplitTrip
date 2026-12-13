@@ -77,6 +77,7 @@ class JoinTripViewModel extends ChangeNotifier {
     String? directCode,
     String? claimMemberId,
     String? claimToken,
+    bool joinAsNewMember = false,
   ]) async {
     if (_isJoining) return null;
 
@@ -98,6 +99,7 @@ class JoinTripViewModel extends ChangeNotifier {
         user: user,
         claimMemberId: claimMemberId,
         claimToken: claimToken,
+        joinAsNewMember: joinAsNewMember || (claimMemberId == null || claimMemberId.isEmpty),
       );
 
       return trip;

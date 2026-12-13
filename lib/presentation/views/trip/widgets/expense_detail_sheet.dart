@@ -11,6 +11,7 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/utils/haptic_feedback_helper.dart';
+import '../../../../core/utils/payer_summary_formatter.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/currency_display.dart';
 import '../../../../core/widgets/member_avatar.dart';
@@ -122,7 +123,6 @@ class _ExpenseDetailSheetState extends State<ExpenseDetailSheet> {
     final trip = widget.trip;
     final currentUserId = widget.currentUserId;
     final payer = _findMember(expense.paidById);
-    final payerName = payer?.displayName ?? 'Member';
     final isPayerCurrentUser = payer?.userId == currentUserId;
     final isTripCreator = trip.creatorId == currentUserId;
     final canDelete =
@@ -262,46 +262,142 @@ class _ExpenseDetailSheetState extends State<ExpenseDetailSheet> {
               ),
               const SizedBox(height: 18),
 
-              // Payer Info Card
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-                decoration: BoxDecoration(
-                  color: subSurface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: border, width: 1),
-                ),
-                child: Row(
-                  children: [
-                    MemberAvatar(name: payerName, size: 38),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Paid by ${isPayerCurrentUser ? "You" : payerName}',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14.5,
-                              color: inkPrimary,
+              // Paid By Breakdown Card (supports single & multi-payer)
+              Builder(
+                builder: (_) {
+                  final payerEntries = resolvePayerEntries(expense, trip.members);
+                  final isNetZero = isExpenseNetZero(expense, trip.members);
+                  final paidByTotal = payerEntries.fold<int>(
+                    0,
+                    (sum, e) => sum + e.amountInPaise,
+                  );
+                  return Container(
+                    key: const Key('expense_detail_paid_by_card'),
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: subSurface,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: border, width: 1),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              payerEntries.length > 1
+                                  ? 'Paid By (${payerEntries.length})'
+                                  : 'Paid By',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: inkPrimary,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            DateFormatter.formatRelative(expense.createdAt),
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: inkMuted,
-                            ),
+                            if (isNetZero)
+                              Container(
+                                key: const Key('expense_detail_net_zero_badge'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF16A34A).withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(100),
+                                ),
+                                child: const Text(
+                                  'Settled • Net ₹0',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF16A34A),
+                                  ),
+                                ),
+                              )
+                            else
+                              Text(
+                                DateFormatter.formatRelative(expense.createdAt),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: inkMuted,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        for (int i = 0; i < payerEntries.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              MemberAvatar(name: payerEntries[i].name, size: 32),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  payerEntries.length == 1 &&
+                                          (payerEntries[i].member?.userId == currentUserId ||
+                                              payerEntries[i].memberId == currentUserId)
+                                      ? 'You (${payerEntries[i].name})'
+                                      : '${payerEntries[i].name} • ${CurrencyFormatter.formatPaise(payerEntries[i].amountInPaise, currencyCode: trip.currencyCode)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14,
+                                    color: inkPrimary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                CurrencyFormatter.formatPaise(
+                                  payerEntries[i].amountInPaise,
+                                  currencyCode: trip.currencyCode,
+                                ),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                  color: Color(0xFF0D9488),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
-                      ),
+                        if (payerEntries.length > 1) ...[
+                          const SizedBox(height: 10),
+                          Divider(height: 1, color: border),
+                          const SizedBox(height: 8),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Total paid · ${DateFormatter.formatRelative(expense.createdAt)}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: inkMuted,
+                                ),
+                              ),
+                              Text(
+                                CurrencyFormatter.formatPaise(
+                                  paidByTotal,
+                                  currencyCode: trip.currencyCode,
+                                ),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                  color: inkPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
                     ),
-                  ],
-                ),
+                  );
+                },
               ),
 
               if (showPartialUi &&
@@ -542,7 +638,7 @@ class _ExpenseDetailSheetState extends State<ExpenseDetailSheet> {
 
               // Split Breakdown Header
               Text(
-                'Split between ${expense.splits.length} ${expense.splits.length == 1 ? 'person' : 'people'}',
+                'Split Between (${expense.splits.length})',
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
@@ -590,7 +686,9 @@ class _ExpenseDetailSheetState extends State<ExpenseDetailSheet> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      isCurrentMember ? 'You' : memberName,
+                                      isCurrentMember
+                                          ? "$memberName's share (You)"
+                                          : "$memberName's share",
                                       style: TextStyle(
                                         fontWeight: FontWeight.w700,
                                         fontSize: 14,

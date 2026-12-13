@@ -23,6 +23,7 @@ import '../views/onboarding/walkthrough_view.dart';
 import '../views/profile/account_deleted_farewell_view.dart';
 import '../views/splash/splash_view.dart';
 import '../views/trip/create_trip_view.dart';
+import '../views/trip/deleted_trips_view.dart';
 import '../views/trip/join_trip_view.dart';
 import '../views/trip/qr_scanner_view.dart';
 import '../views/trip/trip_detail_view.dart';
@@ -572,6 +573,13 @@ class AppRouter {
         pageBuilder: (context, state) => _smoothPage(
           state: state,
           child: const NirniqProfileView(),
+        ),
+      ),
+      GoRoute(
+        path: '/deleted-trips',
+        pageBuilder: (context, state) => _smoothPage(
+          state: state,
+          child: const DeletedTripsView(),
         ),
       ),
       GoRoute(

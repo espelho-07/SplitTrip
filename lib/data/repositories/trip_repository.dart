@@ -493,6 +493,7 @@ class TripRepository {
     String? claimToken,
     String? p2pTripSecret,
     bool autoClaimByName = false,
+    bool joinAsNewMember = false,
   }) async {
     final cleanCode = inviteCodeOrId.trim().toUpperCase().replaceAll(
       RegExp(r'[\s\-]'),
@@ -517,6 +518,8 @@ class TripRepository {
       if (claimMemberId != null && claimMemberId.isNotEmpty)
         'claimMemberId': claimMemberId,
       if (claimToken != null && claimToken.isNotEmpty) 'claimToken': claimToken,
+      if (joinAsNewMember || ((claimMemberId == null || claimMemberId.isEmpty) && !autoClaimByName))
+        'joinAsNewMember': true,
     };
 
     try {
@@ -1468,11 +1471,24 @@ class TripRepository {
     queue.add(mutation);
 
     final remainingTrips = trips.where((t) => t.id != tripId).toList();
+    if (isCreator) {
+      final deletedSnapshot = trip.copyWith(
+        lifecycleState: TripLifecycle.completed,
+        isDeletedByCreator: true,
+        deletedAt: now,
+        completedAt: trip.completedAt ?? now,
+        completedBy: trip.completedBy ?? currentUserId,
+        updatedAt: now,
+      );
+      await storage.addDeletedTrip(deletedSnapshot.toJson());
+    }
     await storage.commitAtomicMutationBatch(
       updatedTrips: remainingTrips.map((t) => t.toJson()).toList(),
       updatedOutbox: queue.map((m) => m.toJson()).toList(),
     );
-    await storage.deleteTripCascade(tripId);
+    if (!isCreator) {
+      await storage.deleteTripCascade(tripId);
+    }
     _cachedTripsInMemory = remainingTrips;
     eventBus?.emit(TripDeletedEvent(tripId: tripId, deletedBy: currentUserId));
 
@@ -1496,6 +1512,162 @@ class TripRepository {
     } catch (_) {
       // Offline / transient network failure remains safely queued in outbox
     }
+  }
+
+  /// Returns creator-deleted trips stored in the creator's Deleted Trips bin.
+  Future<List<Trip>> getDeletedTrips({bool syncRemote = true}) async {
+    final currentUserId = storage.getSavedUser()?['id']?.toString();
+    final localById = <String, Trip>{};
+    for (final raw in storage.getSavedDeletedTrips()) {
+      final t = Trip.fromJson(raw);
+      if (currentUserId == null || t.isCreator(currentUserId)) {
+        localById[t.id] = t;
+      }
+    }
+
+    if (syncRemote && currentUserId != null && currentUserId.isNotEmpty) {
+      try {
+        final res = await apiClient.get('/trips/deleted');
+        if (res is List) {
+          final remoteList = <Map<String, dynamic>>[];
+          for (final item in res) {
+            if (item is Map) {
+              final map = Map<String, dynamic>.from(item);
+              final t = Trip.fromJson(map);
+              localById[t.id] = t;
+              remoteList.add(t.toJson());
+            }
+          }
+          if (remoteList.isNotEmpty) {
+            await storage.saveDeletedTrips(
+              localById.values.map((t) => t.toJson()).toList(),
+            );
+          }
+        }
+      } catch (_) {
+        // Offline / transient errors fall back to local bin cache.
+      }
+    }
+
+    final result = localById.values.toList()
+      ..sort((a, b) => (b.deletedAt ?? b.updatedAt).compareTo(a.deletedAt ?? a.updatedAt));
+    return result;
+  }
+
+  /// Creator-only: Reopens a deleted (or completed) trip back to `active`,
+  /// restoring it from the Deleted Trips bin into the main active trips list.
+  Future<Trip> reopenTrip(String tripId, {String? requestId}) async {
+    final currentUserId = storage.getSavedUser()?['id']?.toString();
+    if (currentUserId == null || currentUserId.isEmpty) {
+      throw StateError('No active user found');
+    }
+
+    Trip? restored;
+    try {
+      final res = await apiClient.post(
+        '/trips/$tripId/reopen',
+        body: requestId != null ? {'requestId': requestId} : {},
+      );
+      if (res is Map<String, dynamic>) {
+        restored = Trip.fromJson(res);
+      } else if (res is Map) {
+        restored = Trip.fromJson(Map<String, dynamic>.from(res));
+      }
+    } on ApiException catch (e) {
+      if (e.statusCode == 403) rethrow;
+      // Offline / transient network errors fall back to local reopen.
+    } catch (_) {
+      // Offline fallback below
+    }
+
+    final now = DateTime.now();
+    if (restored == null) {
+      final binTrip = storage
+          .getSavedDeletedTrips()
+          .where((t) => t['id']?.toString() == tripId)
+          .firstOrNull;
+      final cachedTrip = getCachedTrips().where((t) => t.id == tripId).firstOrNull;
+      final base = binTrip != null ? Trip.fromJson(binTrip) : cachedTrip;
+      if (base == null) {
+        throw StateError('Trip not found in Deleted Trips bin');
+      }
+      if (!base.isCreator(currentUserId)) {
+        throw ApiException(
+          statusCode: 403,
+          code: 'FORBIDDEN',
+          message: 'Only the trip creator can reopen this trip',
+        );
+      }
+      restored = base.copyWith(
+        lifecycleState: TripLifecycle.active,
+        isDeletedByCreator: false,
+        updatedAt: now,
+      );
+    }
+
+    // Remove from bin & clear deletedAt in raw JSON
+    await storage.removeDeletedTrip(tripId);
+    await storage.clearReopenRequestSent(tripId);
+
+    final restoredJson = restored.toJson()
+      ..['deletedAt'] = null
+      ..['isDeletedByCreator'] = false
+      ..['lifecycleState'] = TripLifecycle.active.name;
+    final cleanRestored = Trip.fromJson(restoredJson);
+
+    final trips = getCachedTrips()..removeWhere((t) => t.id == tripId);
+    trips.insert(0, cleanRestored);
+    await storage.saveTrips(trips.map((t) => t.toJson()).toList());
+    _cachedTripsInMemory = trips;
+    eventBus?.emit(TripUpdatedEvent(trip: cleanRestored));
+    return cleanRestored;
+  }
+
+  /// Creator-only: Permanently purges a trip from the Deleted Trips bin and backend.
+  Future<void> deleteTripForever(String tripId) async {
+    final currentUserId = storage.getSavedUser()?['id']?.toString();
+    if (currentUserId == null || currentUserId.isEmpty) {
+      throw StateError('No active user found');
+    }
+
+    try {
+      await apiClient.deleteWithOptions('/trips/$tripId?permanent=true');
+    } on ApiException catch (e) {
+      if (e.statusCode == 403) rethrow;
+      // 404 or transient errors still purge locally.
+    } catch (_) {}
+
+    await storage.removeDeletedTrip(tripId);
+    await storage.clearReopenRequestSent(tripId);
+    await storage.deleteTripCascade(tripId);
+    final remaining = getCachedTrips()..removeWhere((t) => t.id == tripId);
+    await storage.saveTrips(remaining.map((t) => t.toJson()).toList());
+    _cachedTripsInMemory = remaining;
+    eventBus?.emit(TripDeletedEvent(tripId: tripId, deletedBy: currentUserId));
+  }
+
+  /// Joined member: Sends a reopen request for a creator-deleted trip (`POST /api/trips/:tripId/reopen-request`).
+  /// Falls back cleanly to marking the request sent locally in pure-offline mode.
+  Future<bool> requestReopenFromDeletedTrip(String tripId, {String? note}) async {
+    if (storage.hasSentReopenRequest(tripId)) {
+      return true;
+    }
+    try {
+      await apiClient.post(
+        '/trips/$tripId/reopen-request',
+        body: {
+          'reasonCategory': 'OTHER',
+          if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+        },
+      );
+    } on ApiException catch (e) {
+      if (e.statusCode == 403 || e.statusCode == 404) rethrow;
+      // Transient/offline: still mark locally so UX prevents spam.
+    } catch (_) {
+      // Pure-offline fallback.
+    }
+    await storage.markReopenRequestSent(tripId);
+    return true;
   }
 
   /// Cleans up local trip state when a remote `TRIP_DELETED` event is received.

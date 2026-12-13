@@ -31,6 +31,16 @@ router.get('/', (req, res, next) => {
   }
 });
 
+// GET /api/trips/deleted - List creator's deleted trips bin
+router.get('/deleted', (req, res, next) => {
+  try {
+    const trips = tripService.getDeletedTripsForCreator(req.user.id);
+    res.status(200).json({ data: trips });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // POST /api/trips - Create new trip
 router.post('/', (req, res, next) => {
   try {
@@ -66,11 +76,16 @@ router.get('/code/:code', (req, res, next) => {
 // POST /api/trips/join - Join trip by invite code
 router.post('/join', (req, res, next) => {
   try {
-    const { inviteCode, code, tripCode, claimMemberId, claimToken } = req.body || {};
+    const { inviteCode, code, tripCode, claimMemberId, claimToken, joinAsNewMember, autoClaimByName } = req.body || {};
     const trip = tripService.joinTripByCode(
       req.user,
       inviteCode || code || tripCode,
-      { claimMemberId, claimToken },
+      {
+        claimMemberId,
+        claimToken,
+        joinAsNewMember: joinAsNewMember === true,
+        autoClaimByName: autoClaimByName === true,
+      },
       realtimeHub
     );
     res.status(200).json({ data: trip });
@@ -220,6 +235,38 @@ router.get('/:id/completion-requests', (req, res, next) => {
   try {
     const requests = tripService.getCompletionRequests(req.params.id, req.user.id);
     res.status(200).json({ data: requests });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// POST /api/trips/:id/reopen-request - Joined member requests owner to reopen deleted/completed trip
+router.post('/:id/reopen-request', (req, res, next) => {
+  try {
+    const { reasonCategory, note } = req.body || {};
+    const request = tripService.requestTripReopening(
+      req.params.id,
+      req.user.id,
+      { reasonCategory: reasonCategory || 'OTHER', note: note || null, isDeletedTripRequest: true },
+      realtimeHub
+    );
+    res.status(request.alreadyPending ? 200 : 201).json({ data: request });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// POST /api/trips/:id/reopen - Creator-only direct reopen of a deleted/completed trip
+router.post('/:id/reopen', (req, res, next) => {
+  try {
+    const { requestId } = req.body || {};
+    const trip = tripService.reopenTrip(
+      req.params.id,
+      req.user.id,
+      { requestId: requestId || null },
+      realtimeHub
+    );
+    res.status(200).json({ data: trip });
   } catch (e) {
     next(e);
   }
@@ -588,17 +635,21 @@ router.delete('/:id/moments/:momentId', (req, res, next) => {
   }
 });
 
-// DELETE /api/trips/:id - Creator-only permanent cascade delete for active or completed trips
+// DELETE /api/trips/:id - Creator-only soft delete (bin) or permanent purge (?permanent=true)
 router.delete('/:id', (req, res, next) => {
   try {
     const clientMutationId =
       (req.body && req.body.clientMutationId) ||
       req.headers['x-client-mutation-id'] ||
       null;
+    const permanent =
+      req.query.permanent === 'true' ||
+      req.query.permanent === '1' ||
+      Boolean(req.body && req.body.permanent === true);
     const result = tripService.deleteTrip(
       req.params.id,
       req.user.id,
-      { clientMutationId },
+      { clientMutationId, permanent },
       realtimeHub
     );
     res.status(200).json({ data: result });

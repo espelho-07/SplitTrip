@@ -2,6 +2,7 @@ const http = require('http');
 const app = require('./app');
 const env = require('./config/env');
 const { dbManager } = require('./db/db_manager');
+const { dbMaintenanceService } = require('./services/db_maintenance_service');
 const { realtimeHub } = require('./realtime/websocket_hub');
 
 console.log('[Kith] Starting server...');
@@ -24,6 +25,7 @@ async function startServer() {
     // Perform database initialization and migrations asynchronously with timeout protection
     try {
       await dbManager.init();
+      dbMaintenanceService.start();
       console.log('[Kith] Application ready');
     } catch (err) {
       console.error('[Kith] Database initialization error:', err.message);
@@ -60,6 +62,10 @@ async function shutdownGracefully(signal) {
     process.exit(1);
   }, 10000);
   if (forceTimer.unref) forceTimer.unref();
+
+  try {
+    dbMaintenanceService.stop();
+  } catch (_) {}
 
   try {
     realtimeHub.close();

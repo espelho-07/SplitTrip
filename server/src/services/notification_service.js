@@ -576,7 +576,7 @@ class NotificationService {
   /**
    * Dispatches notifications when a member requests reopening a completed trip.
    */
-  async notifyTripReopeningRequested({ trip, actor, reasonCategory, note, request, realtimeHub = null }) {
+  async notifyTripReopeningRequested({ trip, actor, reasonCategory, note, request, eventType = 'TRIP_REOPENING_REQUESTED', isDeletedTrip = false, realtimeHub = null }) {
     if (!trip || !actor || !request) return;
     const pushService = require('./push_notification_service');
     const actorName = actor.displayName || 'A member';
@@ -585,8 +585,10 @@ class NotificationService {
 
     if (!recipientUserId || recipientUserId === actor.id) return;
 
-    const title = 'Trip Reopening Requested';
-    const body = `${actorName} requested to reopen "${tripName}" (${reasonCategory.replace(/_/g, ' ')})${note ? `: "${note}"` : '.'}`;
+    const title = isDeletedTrip ? 'Reopen Request' : 'Trip Reopening Requested';
+    const body = isDeletedTrip
+      ? `${actorName} requested to reopen '${tripName}'`
+      : `${actorName} requested to reopen "${tripName}" (${reasonCategory.replace(/_/g, ' ')})${note ? `: "${note}"` : '.'}`;
     const route = `/trip/${trip.id}?action=review_reopen&requestId=${request.id}`;
 
     const notification = this.createNotification({
@@ -595,7 +597,7 @@ class NotificationService {
       actorName,
       tripId: trip.id,
       tripName,
-      type: 'TRIP_REOPENING_REQUESTED',
+      type: eventType,
       title,
       body,
       route,
@@ -603,20 +605,26 @@ class NotificationService {
         tripId: trip.id,
         requestId: request.id,
         reasonCategory,
+        isDeletedTrip: Boolean(isDeletedTrip),
         note: note || null,
       },
     });
+
+    if (realtimeHub) {
+      realtimeHub.broadcastToUser(recipientUserId, 'notification', notification);
+    }
 
     pushService.sendToUser(db, recipientUserId, {
       title,
       body,
       data: {
-        type: 'trip_reopening_requested',
+        type: eventType.toLowerCase(),
         tripId: trip.id,
         tripName,
         requestId: request.id,
         actorUserId: actor.id,
         actorName,
+        isDeletedTrip: String(Boolean(isDeletedTrip)),
         route,
         channelId: 'kith_activity',
       },

@@ -504,6 +504,19 @@ class LocalDatabaseService {
     _db.execute(
       'CREATE INDEX IF NOT EXISTS idx_trip_members_client_mut_id ON trip_members(client_mutation_id);',
     );
+    // High-scale composite lookup indexes (sub-10ms queries on large local ledgers)
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_trip_members_trip_user ON trip_members(trip_id, user_id);',
+    );
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_expenses_trip_created_desc ON expenses(trip_id, created_at DESC);',
+    );
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_settlements_trip_settled ON settlements(trip_id, is_settled);',
+    );
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_settlements_to_member_settled ON settlements(to_member_id, is_settled);',
+    );
 
       if (isInMemory) {
         _db.execute(
@@ -518,6 +531,27 @@ class LocalDatabaseService {
       } catch (_) {}
       rethrow;
     }
+  }
+
+  /// Lightweight idempotent SQLite storage hygiene:
+  /// - Purges already-synced outbox mutations older than 30 days (keeps pending/failed untouched)
+  /// - Runs `PRAGMA optimize;` so query planner stats stay fresh
+  int runStorageMaintenance({DateTime? now}) {
+    if (_isDisposed) return 0;
+    final ref = now ?? DateTime.now();
+    final cutoffIso = ref.subtract(const Duration(days: 30)).toIso8601String();
+    int purgedOutbox = 0;
+    try {
+      _db.execute(
+        "DELETE FROM mutation_outbox WHERE LOWER(status) IN ('synced', 'acked', 'completed') AND created_at <= ?;",
+        [cutoffIso],
+      );
+      purgedOutbox = _db.updatedRows;
+    } catch (_) {}
+    try {
+      _db.execute('PRAGMA optimize;');
+    } catch (_) {}
+    return purgedOutbox;
   }
 
   /// Closes database connection.

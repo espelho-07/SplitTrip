@@ -473,7 +473,19 @@ class _TripMembersViewState extends State<TripMembersView> {
                       children: [
                         Flexible(
                           child: Text(
-                            member.displayName,
+                            () {
+                              final normalized = member.displayName.trim().toLowerCase();
+                              final hasDuplicateName = trip.members.where((m) =>
+                                  !m.isMerged &&
+                                  m.displayName.trim().toLowerCase() == normalized).length > 1;
+                              if (hasDuplicateName && isSelf) {
+                                return '${member.displayName} (You)';
+                              }
+                              if (hasDuplicateName && isVirtual) {
+                                return '${member.displayName} • VIRTUAL';
+                              }
+                              return member.displayName;
+                            }(),
                             style: AppTypography.titleSmall(isDark: isDark),
                             overflow: TextOverflow.ellipsis,
                           ),

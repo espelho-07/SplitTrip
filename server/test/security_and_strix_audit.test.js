@@ -109,7 +109,7 @@ describe('Strix Adversarial Penetration & Security Audit Suite', () => {
     });
   });
 
-  test('3. Settlement Re-Vote Lock: Confirmed and Disputed settlements reject re-voting with 409 SETTLEMENT_ALREADY_LOCKED', () => {
+  test('3. Settlement Re-Vote Lock: Confirmed and Disputed settlements reject re-voting with 409 SETTLEMENT_ALREADY_VERIFIED', () => {
     const { user: receiver } = authService.createGuest({ displayName: 'Receiver' });
     const { user: payer } = authService.createGuest({ displayName: 'Payer' });
 
@@ -141,11 +141,11 @@ describe('Strix Adversarial Penetration & Security Audit Suite', () => {
     // Re-confirming or disputing an already confirmed settlement must fail with 409
     assert.throws(
       () => settlementService.confirmSettlement(receiver, trip.id, s1.id),
-      (err) => err.statusCode === 409 && err.code === 'SETTLEMENT_ALREADY_LOCKED'
+      (err) => err.statusCode === 409 && err.code === 'SETTLEMENT_ALREADY_VERIFIED'
     );
     assert.throws(
       () => settlementService.disputeSettlement(receiver, trip.id, s1.id, { reason: 'Changed mind' }),
-      (err) => err.statusCode === 409 && err.code === 'SETTLEMENT_ALREADY_LOCKED'
+      (err) => err.statusCode === 409 && err.code === 'SETTLEMENT_ALREADY_VERIFIED'
     );
 
     const { settlement: s2 } = settlementService.recordSettlement(payer, trip.id, {
@@ -156,10 +156,14 @@ describe('Strix Adversarial Penetration & Security Audit Suite', () => {
     });
     settlementService.disputeSettlement(receiver, trip.id, s2.id, { reason: 'Not received' });
 
-    // Disputing an already disputed settlement must fail with 409
+    // Disputing or confirming an already disputed settlement must fail with 409
     assert.throws(
       () => settlementService.disputeSettlement(receiver, trip.id, s2.id, { reason: 'Double dispute' }),
-      (err) => err.statusCode === 409 && err.code === 'SETTLEMENT_ALREADY_LOCKED'
+      (err) => err.statusCode === 409 && err.code === 'SETTLEMENT_ALREADY_VERIFIED'
+    );
+    assert.throws(
+      () => settlementService.confirmSettlement(receiver, trip.id, s2.id),
+      (err) => err.statusCode === 409 && err.code === 'SETTLEMENT_ALREADY_VERIFIED'
     );
   });
 

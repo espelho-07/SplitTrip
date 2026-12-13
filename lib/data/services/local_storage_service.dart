@@ -2017,31 +2017,30 @@ class LocalStorageService {
   }) async {
     final current = getSavedPaymentVerifications();
 
-    final idx = current.indexWhere(
-      (item) => item['id'] == id || item['settlementId'] == id,
-    );
-
-    if (idx != -1) {
-      current[idx]['status'] = status;
-
-      current[idx]['respondedAt'] = DateTime.now().toIso8601String();
-
-      if (reason != null) {
-        current[idx]['disputeReason'] = reason;
+    bool updated = false;
+    final nowIso = DateTime.now().toIso8601String();
+    for (int i = 0; i < current.length; i++) {
+      final item = current[i];
+      if (item['id'] == id || item['settlementId'] == id) {
+        current[i]['status'] = status;
+        current[i]['respondedAt'] = nowIso;
+        if (reason != null) {
+          current[i]['disputeReason'] = reason;
+        }
+        if (transactionRef != null) {
+          current[i]['transactionRef'] = transactionRef;
+        }
+        if (proofImageUrl != null) {
+          current[i]['proofImageUrl'] = proofImageUrl;
+        }
+        if (proofNote != null) {
+          current[i]['proofNote'] = proofNote;
+        }
+        updated = true;
       }
+    }
 
-      if (transactionRef != null) {
-        current[idx]['transactionRef'] = transactionRef;
-      }
-
-      if (proofImageUrl != null) {
-        current[idx]['proofImageUrl'] = proofImageUrl;
-      }
-
-      if (proofNote != null) {
-        current[idx]['proofNote'] = proofNote;
-      }
-
+    if (updated) {
       await savePaymentVerifications(current);
     }
   }
@@ -2417,5 +2416,60 @@ class LocalStorageService {
         debugPrint('[LocalStorageService] Error in clear data listener: $e');
       }
     }
+  }
+
+  // ── Creator-only Deleted Trips Bin & Reopen Request Tracking ─────────────
+  static const String _deletedTripsBinKey = 'kith_deleted_trips_bin_v1';
+  static const String _reopenRequestsSentKey = 'kith_reopen_requests_sent_v1';
+
+  List<Map<String, dynamic>> getSavedDeletedTrips() {
+    final raw = _prefs.getString(_deletedTripsBinKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<void> saveDeletedTrips(List<Map<String, dynamic>> trips) async {
+    await _prefs.setString(_deletedTripsBinKey, jsonEncode(trips));
+  }
+
+  Future<void> addDeletedTrip(Map<String, dynamic> tripJson) async {
+    final id = tripJson['id']?.toString();
+    if (id == null || id.isEmpty) return;
+    final list = getSavedDeletedTrips()..removeWhere((t) => t['id']?.toString() == id);
+    list.insert(0, Map<String, dynamic>.from(tripJson));
+    await saveDeletedTrips(list);
+  }
+
+  Future<void> removeDeletedTrip(String tripId) async {
+    final list = getSavedDeletedTrips()..removeWhere((t) => t['id']?.toString() == tripId);
+    await saveDeletedTrips(list);
+  }
+
+  Set<String> _getSentReopenRequestTripIds() {
+    final raw = _prefs.getStringList(_reopenRequestsSentKey);
+    return raw == null ? <String>{} : raw.toSet();
+  }
+
+  bool hasSentReopenRequest(String tripId) {
+    return _getSentReopenRequestTripIds().contains(tripId);
+  }
+
+  Future<void> markReopenRequestSent(String tripId) async {
+    final set = _getSentReopenRequestTripIds()..add(tripId);
+    await _prefs.setStringList(_reopenRequestsSentKey, set.toList());
+  }
+
+  Future<void> clearReopenRequestSent(String tripId) async {
+    final set = _getSentReopenRequestTripIds()..remove(tripId);
+    await _prefs.setStringList(_reopenRequestsSentKey, set.toList());
   }
 }

@@ -166,8 +166,8 @@ test('Trip Member Claim & Duplicate Prevention Tests', async (t) => {
 
     const neelUser = { id: 'usr_neel_123', displayName: 'Neel Vyas', avatarUrl: null, upiId: 'neel@upi' };
 
-    // Neel joins by code without specifying claimMemberId (auto-claims by display name)
-    const joinedTrip = tripService.joinTripByCode(neelUser, trip.inviteCode);
+    // Neel explicitly opts in to auto-claim by display name
+    const joinedTrip = tripService.joinTripByCode(neelUser, trip.inviteCode, { autoClaimByName: true });
     assert.strictEqual(joinedTrip.members.length, 2);
 
     const neelMember = joinedTrip.members.find((m) => m.userId === neelUser.id);

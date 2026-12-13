@@ -14,6 +14,7 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/error_formatter.dart';
 import '../../../core/utils/date_formatter.dart';
+import '../../../core/utils/payer_summary_formatter.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/currency_display.dart';
@@ -1306,8 +1307,27 @@ class _TripDetailViewState extends State<TripDetailView> {
     final isCreator = user != null && trip.creatorId == user.id;
 
     if (trip.isDeletedByCreator && !_viewingCreatorDeletedSummary) {
+      final storage = Provider.of<LocalStorageService?>(context, listen: false);
+      final tripRepo = Provider.of<TripRepository?>(context, listen: false);
       return CreatorDeletedTripView(
         tripName: trip.name,
+        requestAlreadySent: storage?.hasSentReopenRequest(trip.id) ?? false,
+        onRequestReopen: (!isCreator && tripRepo != null)
+            ? () async {
+                await tripRepo.requestReopenFromDeletedTrip(trip.id);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'Reopen request sent to the owner of "${trip.name}" ✓',
+                      ),
+                      backgroundColor: const Color(0xFF16A34A),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
+              }
+            : null,
         onViewSummary: () {
           setState(() => _viewingCreatorDeletedSummary = true);
         },
@@ -2542,20 +2562,6 @@ class _TripDetailViewState extends State<TripDetailView> {
       payer = trip.members.where((m) => m.isCreator || m.userId == trip.creatorId).firstOrNull;
     }
 
-    final isPayerSelf = payer?.userId == currentUserId ||
-        payer?.id == currentUserId ||
-        expense.paidById == currentUserId;
-
-    final String payerDisplayName;
-    if (isPayerSelf) {
-      payerDisplayName = l10n.tripDetailYou;
-    } else if (payer != null && payer.displayName.trim().isNotEmpty) {
-      payerDisplayName = payer.displayName.trim();
-    } else {
-      final creator = trip.members.where((m) => m.isCreator).firstOrNull;
-      payerDisplayName = creator?.displayName ?? 'Friend';
-    }
-
     final userMember = trip.members.where((m) => m.userId == currentUserId || m.id == currentUserId).firstOrNull;
     final userMemberIds = <String>{currentUserId};
     if (userMember != null) {
@@ -2572,12 +2578,14 @@ class _TripDetailViewState extends State<TripDetailView> {
       }
     }
     final userSplit = expense.splits.where((s) => userMemberIds.contains(s.memberId)).firstOrNull;
-    final userSharePaise = userSplit?.amountInPaise ??
-        (isPayerSelf
-            ? expense.amountInPaise
-            : (expense.splits.isNotEmpty
-                ? (expense.amountInPaise ~/ expense.splits.length)
-                : 0));
+    final userSharePaise = userSplit?.amountInPaise ?? 0;
+    final payerSummary = formatPayerSummary(
+      expense,
+      trip.members,
+      currentUserId,
+      currencyCode: trip.currencyCode,
+      selfLabel: l10n.tripDetailYou,
+    );
 
     return SurfaceCard(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -2612,7 +2620,7 @@ class _TripDetailViewState extends State<TripDetailView> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '$payerDisplayName paid · ${DateFormatter.formatRelative(expense.createdAt)}',
+                  '$payerSummary · ${DateFormatter.formatRelative(expense.createdAt)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -3048,6 +3056,10 @@ class _TripDetailViewState extends State<TripDetailView> {
                           receiverName: s.recipientName,
                           amountInPaise: s.amountInPaise,
                         );
+                        PaymentVerificationView.markResolvedByIds(
+                          settlementId: sid,
+                          status: 'confirmed',
+                        );
                         await vm.refresh(currentUserId);
                       },
                       onMarkNotReceived: (s) async {
@@ -3061,6 +3073,10 @@ class _TripDetailViewState extends State<TripDetailView> {
                           receiverName: s.recipientName,
                           amountInPaise: s.amountInPaise,
                           reason: 'Marked not received by receiver',
+                        );
+                        PaymentVerificationView.markResolvedByIds(
+                          settlementId: sid,
+                          status: 'disputed',
                         );
                         await vm.refresh(currentUserId);
                       },
@@ -3843,6 +3859,14 @@ class _TripDetailViewState extends State<TripDetailView> {
               }
               final userSplit = expense.splits.where((s) => userMemberIds.contains(s.memberId)).firstOrNull;
 
+              final spendingPayerSummary = formatPayerSummary(
+                expense,
+                trip.members,
+                currentUserId,
+                currencyCode: trip.currencyCode,
+                selfLabel: l10n.tripDetailYou,
+              );
+
               return SurfaceCard(
                 onTap: () => _showExpenseDetailSheet(expense, trip, currentUserId),
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -3878,7 +3902,7 @@ class _TripDetailViewState extends State<TripDetailView> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${isPayerCurrentUser ? l10n.tripDetailYou : (payer?.displayName ?? 'Someone')} paid • ${DateFormatter.formatRelative(expense.createdAt)}',
+                            '$spendingPayerSummary • ${DateFormatter.formatRelative(expense.createdAt)}',
                             style: AppTypography.bodySmall(isDark: isDark),
                           ),
                           if (expense.splits.length < trip.members.length) ...[

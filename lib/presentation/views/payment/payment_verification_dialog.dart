@@ -12,6 +12,7 @@ import '../../../domain/models/payment_verification_request.dart';
 import '../../../domain/services/notification_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/trip_detail_viewmodel.dart';
+import 'payment_verification_view.dart';
 import 'upi_payment_dialog.dart';
 
 /// Modal bottom sheet shown to the Receiver (Payee) when a Payer marks payment as done.
@@ -78,6 +79,11 @@ class _PaymentVerificationSheetState extends State<PaymentVerificationSheet> {
         tripId: widget.request.tripId,
       );
 
+      PaymentVerificationView.markResolvedInCache(
+        widget.request,
+        status: 'confirmed',
+      );
+
       if (tripDetailVm != null && tripDetailVm.trip?.id == widget.request.tripId) {
         await tripDetailVm.refresh(currentUserId);
       }
@@ -132,6 +138,11 @@ class _PaymentVerificationSheetState extends State<PaymentVerificationSheet> {
         receiverName: widget.request.receiverName,
         amountInPaise: widget.request.amountInPaise,
         tripId: widget.request.tripId,
+      );
+
+      PaymentVerificationView.markResolvedInCache(
+        widget.request,
+        status: 'disputed',
       );
 
       if (tripDetailVm != null && tripDetailVm.trip?.id == widget.request.tripId) {
@@ -657,6 +668,11 @@ class _PaymentProofSheetState extends State<PaymentProofSheet> {
         tripId: widget.request.tripId,
       );
 
+      PaymentVerificationView.markResolvedInCache(
+        widget.request,
+        status: 'confirmed',
+      );
+
       if (tripDetailVm != null && tripDetailVm.trip?.id == widget.request.tripId) {
         await tripDetailVm.refresh(currentUserId);
       }
@@ -710,6 +726,11 @@ class _PaymentProofSheetState extends State<PaymentProofSheet> {
         receiverName: widget.request.receiverName,
         amountInPaise: widget.request.amountInPaise,
         tripId: widget.request.tripId,
+      );
+
+      PaymentVerificationView.markResolvedInCache(
+        widget.request,
+        status: 'disputed',
       );
 
       if (tripDetailVm != null && tripDetailVm.trip?.id == widget.request.tripId) {

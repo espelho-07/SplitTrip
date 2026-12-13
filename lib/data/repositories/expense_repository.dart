@@ -3,6 +3,7 @@ import '../../core/config/feature_flags.dart';
 import '../../core/events/app_event_bus.dart';
 import '../../core/events/app_events.dart';
 import '../../core/network/api_client.dart';
+import '../../core/network/api_exceptions.dart';
 import '../../core/network/realtime_client.dart';
 import '../../core/services/connectivity_service.dart';
 import '../../domain/engine/balance_engine.dart';
@@ -1043,6 +1044,18 @@ class ExpenseRepository {
     unawaited(syncService.flushQueue(apiClient));
   }
 
+  bool _isFinalVerificationStatus(String? status) {
+    final s = status?.toLowerCase().trim() ?? '';
+    return s == 'confirmed' ||
+        s == 'confirmed_received' ||
+        s == 'settled' ||
+        s == 'paid' ||
+        s == 'disputed' ||
+        s == 'not_received' ||
+        s == 'not_received_disputed' ||
+        s == 'rejected';
+  }
+
   /// Confirm payment receipt by Receiver (Payee Handshake)
   Future<void> confirmSettlementVerification({
     required String tripId,
@@ -1052,13 +1065,17 @@ class ExpenseRepository {
     String? payerName,
     int? amountInPaise,
   }) async {
-    // 1. Update verification request status
-    await storage.updatePaymentVerificationStatus(verificationId, 'confirmed');
-
-    // 2. Update settlement in local trip storage
     final settlements = storage.getSavedTripSettlements(tripId);
     final verifs = storage.getSavedPaymentVerifications();
-    final v = verifs.where((x) => x['id'] == verificationId || x['settlementId'] == settlementId).firstOrNull;
+    final v = verifs
+        .where(
+          (x) =>
+              x['id'] == verificationId ||
+              x['id'] == settlementId ||
+              x['settlementId'] == settlementId ||
+              x['settlementId'] == verificationId,
+        )
+        .firstOrNull;
 
     final payerMemId = v?['payerMemberId'] as String?;
     final receiverMemId = v?['receiverMemberId'] as String?;
@@ -1068,6 +1085,24 @@ class ExpenseRepository {
     int idx = settlements.indexWhere((s) => s['id'] == settlementId || s['id'] == verificationId);
     if (idx == -1 && payerMemId != null && receiverMemId != null) {
       idx = settlements.indexWhere((s) => s['fromMemberId'] == payerMemId && s['toMemberId'] == receiverMemId);
+    }
+
+    final existingStatus = idx != -1
+        ? settlements[idx]['status']?.toString()
+        : v?['status']?.toString();
+    final existingSettled = idx != -1 && settlements[idx]['isSettled'] == true;
+    if (existingSettled ||
+        _isFinalVerificationStatus(existingStatus) ||
+        _isFinalVerificationStatus(v?['status']?.toString())) {
+      throw const ConflictException(
+        message: 'You already marked this payment. Once verified, this status cannot be changed.',
+      );
+    }
+
+    // 1. Update all matching verification request records
+    await storage.updatePaymentVerificationStatus(verificationId, 'confirmed');
+    if (settlementId != verificationId) {
+      await storage.updatePaymentVerificationStatus(settlementId, 'confirmed');
     }
 
     final nowStr = DateTime.now().toIso8601String();
@@ -1131,6 +1166,7 @@ class ExpenseRepository {
       backgroundApiClient: apiClient,
     );
 
+    eventBus?.emit(SettlementRecordedEvent(tripId: tripId));
     // Drain background sync immediately
     unawaited(syncService.flushQueue(apiClient));
   }
@@ -1145,23 +1181,74 @@ class ExpenseRepository {
     int? amountInPaise,
     String? reason,
   }) async {
-    // 1. Update verification request status
+    final settlements = storage.getSavedTripSettlements(tripId);
+    final verifs = storage.getSavedPaymentVerifications();
+    final v = verifs
+        .where(
+          (x) =>
+              x['id'] == verificationId ||
+              x['id'] == settlementId ||
+              x['settlementId'] == settlementId ||
+              x['settlementId'] == verificationId,
+        )
+        .firstOrNull;
+
+    final idx = settlements.indexWhere(
+      (s) => s['id'] == settlementId || s['id'] == verificationId,
+    );
+    final existingStatus = idx != -1
+        ? settlements[idx]['status']?.toString()
+        : v?['status']?.toString();
+    final existingSettled = idx != -1 && settlements[idx]['isSettled'] == true;
+    if (existingSettled ||
+        _isFinalVerificationStatus(existingStatus) ||
+        _isFinalVerificationStatus(v?['status']?.toString())) {
+      throw const ConflictException(
+        message: 'You already marked this payment. Once verified, this status cannot be changed.',
+      );
+    }
+
+    // 1. Update all matching verification request records
+    final effectiveReason = reason ?? 'Marked not received by payee';
     await storage.updatePaymentVerificationStatus(
       verificationId,
       'disputed',
-      reason: reason ?? 'Marked not received by payee',
+      reason: effectiveReason,
     );
+    if (settlementId != verificationId) {
+      await storage.updatePaymentVerificationStatus(
+        settlementId,
+        'disputed',
+        reason: effectiveReason,
+      );
+    }
 
-    // 2. Revert settlement in local trip storage
-    final settlements = storage.getSavedTripSettlements(tripId);
-    final idx = settlements.indexWhere((s) => s['id'] == settlementId);
+    // 2. Update or insert canonical settlement in local trip storage
+    final nowStr = DateTime.now().toIso8601String();
     if (idx != -1) {
       settlements[idx]['status'] = 'disputed';
       settlements[idx]['isSettled'] = false;
-      settlements[idx]['disputedAt'] = DateTime.now().toIso8601String();
-      settlements[idx]['disputeReason'] = reason;
-      await storage.saveTripSettlements(tripId, settlements);
+      settlements[idx]['disputedAt'] = nowStr;
+      settlements[idx]['disputeReason'] = effectiveReason;
+    } else {
+      settlements.insert(0, {
+        'id': settlementId,
+        'tripId': tripId,
+        'fromMemberId': v?['payerMemberId'],
+        'toMemberId': v?['receiverMemberId'],
+        'fromUserId': v?['payerUserId'],
+        'toUserId': v?['receiverUserId'],
+        'fromName': payerName ?? v?['payerName'],
+        'toName': receiverName ?? v?['receiverName'],
+        'amountInPaise': amountInPaise ?? v?['amountInPaise'] ?? 0,
+        'status': 'disputed',
+        'isSettled': false,
+        'disputedAt': nowStr,
+        'disputeReason': effectiveReason,
+        'createdAt': nowStr,
+      });
     }
+    await storage.saveTripSettlements(tripId, settlements);
 
     final rName = receiverName ?? 'Receiver';
     final pName = payerName ?? 'Payer';
@@ -1175,7 +1262,7 @@ class ExpenseRepository {
         'verificationId': verificationId,
         'settlementId': settlementId,
         'status': 'disputed',
-        'reason': reason,
+        'reason': effectiveReason,
       },
     );
 
@@ -1190,7 +1277,7 @@ class ExpenseRepository {
       {
         'settlementId': settlementId,
         'tripId': tripId,
-        'reason': reason,
+        'reason': effectiveReason,
         'verificationId': verificationId,
         'clientMutationId': disputeMutId,
         'client_mutation_id': disputeMutId,
@@ -1199,6 +1286,9 @@ class ExpenseRepository {
       idempotencyKey: disputeMutId,
       backgroundApiClient: apiClient,
     );
+
+    eventBus?.emit(SettlementRecordedEvent(tripId: tripId));
+    unawaited(syncService.flushQueue(apiClient));
   }
 
   /// Submit payment proof for disputed or pending settlement (by Payer)
