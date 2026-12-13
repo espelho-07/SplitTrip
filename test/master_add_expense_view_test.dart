@@ -109,11 +109,16 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Add Expense'), findsOneWidget);
-      expect(find.text('Scan Receipt'), findsOneWidget);
-      expect(find.text('Voice'), findsOneWidget);
-      expect(find.text('Paid by'), findsOneWidget);
-      expect(find.text('Split'), findsOneWidget);
-      expect(find.text('Split Equally'), findsOneWidget);
+      expect(find.text('Manual'), findsOneWidget);
+      expect(find.text('Voice AI'), findsOneWidget);
+      expect(find.text('Receipt Scan'), findsOneWidget);
+      expect(find.text('PAID BY'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.textContaining('SPLIT OPTION'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.textContaining('SPLIT OPTION'), findsOneWidget);
       expect(find.text('Save Expense'), findsOneWidget);
     });
 
@@ -134,7 +139,7 @@ void main() {
       expect(addVm.amountInPaise, 125000);
     });
 
-    testWidgets('3. Tapping Split pill opens Split sheet with segmented tabs & Question Mark (?) explainer', (tester) async {
+    testWidgets('3. Tapping Split ? icon opens Split Methods Explained and switches split type', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -143,19 +148,11 @@ void main() {
       await tester.pumpWidget(createAddExpenseScreen());
       await tester.pumpAndSettle();
 
-      // Tap Split pill -> opens modal bottom sheet
-      await tester.tap(find.byKey(const ValueKey('split_method_pill_btn')));
+      // Tap Question Mark (?) icon inside inline SPLIT OPTION section
+      final questionIcon = find.byIcon(Icons.question_mark_rounded);
+      await tester.ensureVisible(questionIcon);
       await tester.pumpAndSettle();
-
-      expect(find.text('Split expense'), findsOneWidget);
-      expect(find.byIcon(Icons.question_mark_rounded), findsOneWidget);
-      expect(find.text('Equal'), findsOneWidget);
-      expect(find.text('Exact ₹'), findsOneWidget);
-      expect(find.text('Percent %'), findsOneWidget);
-      expect(find.text('Shares'), findsOneWidget);
-
-      // Tap Question Mark (?) icon inside Split sheet
-      await tester.tap(find.byIcon(Icons.question_mark_rounded));
+      await tester.tap(questionIcon);
       await tester.pumpAndSettle();
 
       // Should open Split Methods Explained sheet with all 4 methods
@@ -173,7 +170,7 @@ void main() {
       expect(addVm.splitType.name, 'percentage');
     });
 
-    testWidgets('4. Verifies Unselect All / Select All toggle inside Split bottom sheet', (tester) async {
+    testWidgets('4. Verifies Unselect All / Select All toggle inside inline Split section', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -182,11 +179,9 @@ void main() {
       await tester.pumpWidget(createAddExpenseScreen());
       await tester.pumpAndSettle();
 
-      // Open Split sheet
-      await tester.tap(find.byKey(const ValueKey('split_method_pill_btn')));
+      // Scroll to inline Split participants section
+      await tester.ensureVisible(find.text('Unselect All'));
       await tester.pumpAndSettle();
-
-      // Initially all members are selected, so it should say 'Unselect All'
       expect(find.text('Unselect All'), findsOneWidget);
 
       // Tap 'Unselect All'
@@ -195,7 +190,6 @@ void main() {
 
       // Verify all participants are unselected (0 selected)
       expect(addVm.selectedParticipantMemberIds.isEmpty, isTrue);
-      expect(find.text('0 of 2 included'), findsOneWidget);
 
       // Now should show 'Select All'
       expect(find.text('Select All'), findsOneWidget);
@@ -206,7 +200,6 @@ void main() {
 
       // Verify all participants are selected again (2 selected)
       expect(addVm.selectedParticipantMemberIds.length, 2);
-      expect(find.text('2 of 2 included'), findsOneWidget);
 
       // Should show 'Unselect All' again
       expect(find.text('Unselect All'), findsOneWidget);

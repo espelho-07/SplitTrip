@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../core/design_system/relic_primitives.dart';
@@ -11,23 +12,29 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/surface_card.dart';
 import '../../../data/services/sync_service.dart';
+import '../../router/app_router.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../widgets/progress/kith_success_toast.dart';
 
 class CloudSyncSheet extends StatefulWidget {
   final bool autoSyncOnOpen;
+  final VoidCallback? onSignInRestoreTap;
 
   const CloudSyncSheet({
     super.key,
     this.autoSyncOnOpen = true,
+    this.onSignInRestoreTap,
   });
 
-  static Future<void> show(BuildContext context) {
+  static Future<void> show(
+    BuildContext context, {
+    VoidCallback? onSignInRestoreTap,
+  }) {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => const CloudSyncSheet(),
+      builder: (_) => CloudSyncSheet(onSignInRestoreTap: onSignInRestoreTap),
     );
   }
 
@@ -108,8 +115,20 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
       final report = await syncService.syncNow(retryQuarantined: !silent);
       if (!mounted) return;
 
-      if (report.isFullySynced ||
-          report.outcome == SyncOperationOutcome.success) {
+      if (syncService.currentStatus == SyncStatus.offline ||
+          (report.errorMessage?.toLowerCase().contains('internet') ?? false)) {
+        setState(() {
+          _inlineFeedback =
+              'Offline • Saved locally. Will auto-sync when back online.';
+          _inlineFeedbackIsError = true;
+        });
+      } else if (report.isFullySynced ||
+          report.outcome == SyncOperationOutcome.success ||
+          (syncService.pendingCount == 0 &&
+              !syncService.isSessionExpired &&
+              !syncService.isAuthPaused &&
+              syncService.lastErrorMessage == null &&
+              report.outcome != SyncOperationOutcome.failed)) {
         setState(() {
           _inlineFeedback = 'Synced all trips & expenses';
           _inlineFeedbackIsError = false;
@@ -117,12 +136,11 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
         if (!silent) {
           KithSuccessToast.show(context, 'Synced all trips & expenses');
         }
-      } else if (syncService.currentStatus == SyncStatus.offline ||
-          (report.errorMessage?.toLowerCase().contains('internet') ?? false)) {
+      } else if (syncService.isSessionExpired &&
+          syncService.requiresManualAuthRecovery) {
         setState(() {
-          _inlineFeedback =
-              'Offline • Saved locally. Will auto-sync when back online.';
-          _inlineFeedbackIsError = true;
+          _inlineFeedback = null;
+          _inlineFeedbackIsError = false;
         });
       } else {
         setState(() {
@@ -141,6 +159,20 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
       if (mounted) {
         setState(() => _isManualSyncing = false);
       }
+    }
+  }
+
+  void _handleSignInRestoreTap(BuildContext context) {
+    final goRouter = GoRouter.maybeOf(context);
+    Navigator.of(context).maybePop();
+    if (widget.onSignInRestoreTap != null) {
+      widget.onSignInRestoreTap!();
+      return;
+    }
+    if (goRouter != null) {
+      goRouter.go('/onboarding');
+    } else {
+      AppRouter.goSafely('/onboarding');
     }
   }
 
@@ -185,7 +217,15 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
     final isSyncing =
         _isManualSyncing || syncService.currentStatus == SyncStatus.syncing;
 
+    final isSessionError = syncService.isSessionExpired ||
+        (syncService.lastErrorMessage?.toLowerCase().contains('session') ??
+            false) ||
+        (syncService.lastErrorMessage?.toLowerCase().contains('sign in') ??
+            false);
+    final needsAuthRecovery =
+        isSessionError && syncService.requiresManualAuthRecovery;
     final hasStuckIssues = quarantinedCount > 0 ||
+        needsAuthRecovery ||
         (pendingCount > 0 &&
             (syncService.currentStatus == SyncStatus.error ||
                 syncService.lastErrorMessage != null));
@@ -207,9 +247,11 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
       ),
       child: SafeArea(
         top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: SingleChildScrollView(
+          physics: const BouncingScrollPhysics(),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // Handle bar
             Center(
@@ -444,29 +486,52 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
             if (hasStuckIssues) ...[
               const SizedBox(height: AppSpacing.md),
               SurfaceCard(
-                backgroundColor:
-                    isDark ? const Color(0xFF2B1116) : const Color(0xFFFFF1F2),
+                key: ValueKey(
+                  needsAuthRecovery
+                      ? 'cloud_sync_auth_recovery_card'
+                      : 'cloud_sync_stuck_card',
+                ),
+                backgroundColor: needsAuthRecovery
+                    ? (isDark
+                        ? const Color(0xFF2B2010)
+                        : const Color(0xFFFFFBEB))
+                    : (isDark
+                        ? const Color(0xFF291415)
+                        : const Color(0xFFFEF2F2)),
                 padding: const EdgeInsets.all(AppSpacing.md),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        const Icon(
-                          Icons.warning_amber_rounded,
-                          color: Color(0xFFE11D48),
+                        Icon(
+                          needsAuthRecovery
+                              ? Icons.lock_clock_rounded
+                              : Icons.warning_amber_rounded,
+                          color: needsAuthRecovery
+                              ? AppColors.amberAccent
+                              : const Color(0xFFDC2626),
                           size: 20,
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          quarantinedCount > 0
-                              ? '$quarantinedCount change${quarantinedCount > 1 ? "s" : ""} need review'
-                              : '$pendingCount change${pendingCount > 1 ? "s" : ""} waiting for network',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color:
-                                isDark ? Colors.white : const Color(0xFF9F1239),
+                        Expanded(
+                          child: Text(
+                            needsAuthRecovery
+                                ? 'Session Sign-In Required'
+                                : (quarantinedCount > 0
+                                    ? '$quarantinedCount change${quarantinedCount > 1 ? "s" : ""} need review'
+                                    : (isSessionError
+                                        ? 'Session refresh needed'
+                                        : '$pendingCount change${pendingCount > 1 ? "s" : ""} waiting for network')),
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: isDark
+                                  ? Colors.white
+                                  : (needsAuthRecovery
+                                      ? const Color(0xFF92400E)
+                                      : const Color(0xFF991B1B)),
+                            ),
                           ),
                         ),
                       ],
@@ -477,37 +542,75 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
                           'Offline changes are preserved safely and will auto-upload in the background.',
                       style: TextStyle(
                         fontSize: 12,
-                        color:
-                            isDark ? Colors.white70 : const Color(0xFF881337),
+                        color: isDark
+                            ? Colors.white70
+                            : (needsAuthRecovery
+                                ? const Color(0xFF78350F)
+                                : const Color(0xFF7F1D1D)),
                       ),
                     ),
                     const SizedBox(height: AppSpacing.sm),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        TextButton(
-                          onPressed: isSyncing ? null : () => _runSync(),
-                          child: const Text(
-                            'Retry Now',
-                            style: TextStyle(
-                              color: oceanTeal,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
+                    if (needsAuthRecovery) ...[
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          key: const ValueKey('cloud_sync_sign_in_restore_btn'),
+                          onPressed: () => _handleSignInRestoreTap(context),
+                          icon: const Icon(Icons.vpn_key_rounded, size: 17),
+                          label: const Text(
+                            'Sign In / Restore with Kith ID',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: oceanTeal,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
                             ),
                           ),
                         ),
-                        TextButton(
+                      ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
                           onPressed: _clearAllStuck,
                           child: const Text(
                             'Dismiss',
                             style: TextStyle(
-                              color: Color(0xFFE11D48),
+                              color: Color(0xFFDC2626),
                               fontSize: 13,
                             ),
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ] else
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: isSyncing ? null : () => _runSync(),
+                            child: const Text(
+                              'Retry Now',
+                              style: TextStyle(
+                                color: oceanTeal,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _clearAllStuck,
+                            child: const Text(
+                              'Dismiss',
+                              style: TextStyle(
+                                color: Color(0xFFDC2626),
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
               ),
@@ -580,6 +683,7 @@ class _CloudSyncSheetState extends State<CloudSyncSheet> {
               onPressed: () => Navigator.of(context).pop(),
             ),
           ],
+        ),
         ),
       ),
     );

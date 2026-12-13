@@ -108,9 +108,26 @@ class SettlementService {
       }
     }
 
+    if (!Number.isSafeInteger(amountInPaise) || amountInPaise <= 0) {
+      throw AppError.badRequest('Settlement amount must be a positive safe integer in paise');
+    }
+
+    const trip = db.get('trips', tripId);
+    if (!trip) throw AppError.notFound('Trip not found');
+
+    if (trip.lifecycleState === 'settled') {
+      throw AppError.badRequest('This trip is already settled. No further settlements can be recorded.');
+    }
+
+    const authMember = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === user.id);
+    if (!authMember) throw AppError.forbidden('You are not a member of this trip');
+
     if (id) {
       const existing = db.get('settlements', id);
       if (existing) {
+        if (existing.tripId !== tripId) {
+          throw AppError.forbidden('Settlement does not belong to this trip');
+        }
         if (cleanMutationId) {
           db.recordProcessedMutation({
             clientMutationId: cleanMutationId,
@@ -125,20 +142,6 @@ class SettlementService {
         return { settlement: existing, settlements: this.getSettlementsForTrip(tripId), idempotentReplay: true };
       }
     }
-
-    if (!Number.isSafeInteger(amountInPaise) || amountInPaise <= 0) {
-      throw AppError.badRequest('Settlement amount must be a positive safe integer in paise');
-    }
-
-    const trip = db.get('trips', tripId);
-    if (!trip) throw AppError.notFound('Trip not found');
-
-    if (trip.lifecycleState === 'settled') {
-      throw AppError.badRequest('This trip is already settled. No further settlements can be recorded.');
-    }
-
-    const authMember = db.findOne('trip_members', (m) => m.tripId === tripId && m.userId === user.id);
-    if (!authMember) throw AppError.forbidden('You are not a member of this trip');
 
     const fromMember = db.findOne(
       'trip_members',

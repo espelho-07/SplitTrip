@@ -101,7 +101,7 @@ void main() {
             (m) =>
                 m.payload['tripId'] == trip.id &&
                 m.payload['isLeaveTrip'] == true &&
-                (m.clientMutationId?.isNotEmpty ?? false),
+                (m.clientMutationId.isNotEmpty),
           ),
           isTrue,
         );

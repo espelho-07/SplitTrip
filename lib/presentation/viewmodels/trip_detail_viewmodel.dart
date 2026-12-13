@@ -1053,7 +1053,11 @@ class TripDetailViewModel extends ChangeNotifier {
     if (!enablePeriodicHeartbeat) return;
     if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) return;
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 25), (_) {
-      if (!_isDisposed && _trip != null && _trip!.id == tripId) {
+      if (!_isDisposed &&
+          _trip != null &&
+          _trip!.id == tripId &&
+          !tripRepo.apiClient.isRateLimited &&
+          !tripRepo.syncService.isSyncPaused) {
         tripRepo.sendHeartbeat(tripId);
       }
     });

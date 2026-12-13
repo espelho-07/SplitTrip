@@ -507,7 +507,7 @@ class CascadeOfflineSyncOrchestrator extends ChangeNotifier {
       _retryTimer = null;
 
       if (_connectivity.isOnline) {
-        if (_syncService.isAuthPaused) {
+        if (_syncService.isSyncPaused) {
           return;
         }
         if (_activeApiClient != null && _syncService.pendingCount > 0) {
@@ -527,7 +527,7 @@ class CascadeOfflineSyncOrchestrator extends ChangeNotifier {
     }
 
     if (_connectivity.isOnline) {
-      if (_syncService.isAuthPaused) {
+      if (_syncService.isSyncPaused) {
         return;
       }
       if (_activeApiClient != null && _syncService.pendingCount > 0) {

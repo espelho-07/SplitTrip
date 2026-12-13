@@ -12,7 +12,6 @@ import 'package:kith_app/data/services/local_storage_service.dart';
 import 'package:kith_app/data/services/sync_service.dart';
 import 'package:kith_app/domain/engine/settlement_engine.dart';
 import 'package:kith_app/domain/enums/expense_category.dart';
-import 'package:kith_app/domain/enums/trip_lifecycle.dart';
 import 'package:kith_app/domain/models/expense.dart';
 import 'package:kith_app/domain/models/expense_split.dart';
 import 'package:kith_app/domain/models/payment_verification_request.dart';

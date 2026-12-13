@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../../core/config/feature_flags.dart';
 import '../../../core/design_system/kith_responsive.dart';
@@ -38,7 +39,30 @@ class HomeView extends StatefulWidget {
 class _HomeViewState extends State<HomeView> {
   late int _currentIndex;
   bool _isRefreshing = false;
+  String? _scheduledRedirectRoute;
   StreamSubscription<RealtimeTripEvent>? _realtimeSub;
+
+  void _scheduleRedirectOnce(BuildContext context, String route) {
+    if (_scheduledRedirectRoute == route) return;
+    _scheduledRedirectRoute = route;
+    final goRouter = GoRouter.maybeOf(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduledRedirectRoute = null;
+      if (!mounted) return;
+      if (route == '/onboarding') {
+        try {
+          final currentPath =
+              (goRouter ?? AppRouter.router)
+                  .routerDelegate
+                  .currentConfiguration
+                  .uri
+                  .path;
+          if (currentPath == '/account-deleted') return;
+        } catch (_) {}
+      }
+      AppRouter.goSafely(route, routerOverride: goRouter);
+    });
+  }
 
   @override
   void initState() {
@@ -64,7 +88,9 @@ class _HomeViewState extends State<HomeView> {
         if (!mounted) return;
         if (FeatureFlags.readOrDefault(context).enableBleMeshSync) {
           final p2p = context.read<P2PSyncService>();
-          await p2p.start();
+          if (p2p.autoStartEnabled) {
+            await p2p.start();
+          }
         }
       } catch (_) {}
       if (mounted) {
@@ -399,12 +425,12 @@ class _HomeViewState extends State<HomeView> {
       selector: (_, versionVm) => versionVm?.shouldBlockApp == true,
       builder: (context, shouldBlockApp, _) {
         if (shouldBlockApp) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            AppRouter.router.go('/update-required');
-          });
+          _scheduleRedirectOnce(context, '/update-required');
           return Scaffold(
             backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
-            body: const SizedBox.shrink(),
+            body: const Center(
+              child: CircularProgressIndicator(color: Color(0xFF0D9488)),
+            ),
           );
         }
 
@@ -417,18 +443,15 @@ class _HomeViewState extends State<HomeView> {
           builder: (context, authState, _) {
             if ((!authState.isAuthenticated || !authState.hasUser) &&
                 !authState.isFarewellActive) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                final currentPath =
-                    AppRouter.router.routerDelegate.currentConfiguration.uri.path;
-                if (currentPath != '/account-deleted') {
-                  AppRouter.router.go('/onboarding');
-                }
-              });
+              _scheduleRedirectOnce(context, '/onboarding');
               return Scaffold(
                 backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
-                body: const SizedBox.shrink(),
+                body: const Center(
+                  child: CircularProgressIndicator(color: Color(0xFF0D9488)),
+                ),
               );
             }
+            _scheduledRedirectRoute = null;
 
             const pages = [
               DashboardTab(),

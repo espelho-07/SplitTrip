@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/realtime_client.dart';
@@ -255,12 +256,18 @@ class NotificationService {
   bool get settlementNotificationsEnabled => _settlementNotificationsEnabled;
   bool get ipoNotificationsEnabled => _ipoNotificationsEnabled;
 
+  static const Duration _initStepTimeout = Duration(milliseconds: 2500);
+
   Future<void> init() async {
-    _expenseNotificationsEnabled = _storage?.getBool(_prefExpenseKey) ?? true;
-    _tripNotificationsEnabled = _storage?.getBool(_prefTripKey) ?? true;
-    _settlementNotificationsEnabled = _storage?.getBool(_prefSettlementKey) ?? true;
-    _ipoNotificationsEnabled = _storage?.getBool(_prefIpoKey) ?? true;
-    await purgeExpiredCompletedTripNotifications();
+    try {
+      _expenseNotificationsEnabled = _storage?.getBool(_prefExpenseKey) ?? true;
+      _tripNotificationsEnabled = _storage?.getBool(_prefTripKey) ?? true;
+      _settlementNotificationsEnabled = _storage?.getBool(_prefSettlementKey) ?? true;
+      _ipoNotificationsEnabled = _storage?.getBool(_prefIpoKey) ?? true;
+      await purgeExpiredCompletedTripNotifications().timeout(_initStepTimeout);
+    } catch (e) {
+      debugPrint('[NotificationService] Deferred init notice: $e');
+    }
   }
 
   /// Auto-deletes notifications linked to trips completed >= 7 days ago.

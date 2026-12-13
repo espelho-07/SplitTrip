@@ -92,18 +92,25 @@ class LocalStorageService {
     this.prewarmedKithId,
   });
 
+  static const Duration startupStepTimeout = Duration(milliseconds: 2500);
+
   static Future<LocalStorageService> init({
     LocalDatabaseService? dbService,
+    Duration stepTimeout = startupStepTimeout,
   }) async {
     late final SharedPreferences prefs;
     LocalDatabaseService? db = dbService;
     String? prewarmedKithId;
 
-    // Run critical local boot reads concurrently (SharedPreferences, SQLite handle, SecureStorage Kith ID)
+    // Run critical local boot reads concurrently with strict 2.5s timeout bounds
+    // so slow SQLite WAL recovery or Android Keystore never blocks cold startup.
     await Future.wait([
-      SharedPreferences.getInstance().then((p) => prefs = p),
+      SharedPreferences.getInstance()
+          .timeout(stepTimeout)
+          .then((p) => prefs = p),
       if (db == null)
         LocalDatabaseService.init()
+            .timeout(stepTimeout)
             .then<LocalDatabaseService?>((opened) => db = opened)
             .catchError((Object e) {
               debugPrint('[LocalStorageService] SQLite init notice: $e');
@@ -111,13 +118,14 @@ class LocalStorageService {
             }),
       SecureIdService()
           .getPersistedKithId()
+          .timeout(stepTimeout, onTimeout: () => null)
           .then((id) => prewarmedKithId = id)
           .catchError((_) => null),
     ]);
 
     if (db != null && !db!.isMigratedFromSharedPreferences()) {
       try {
-        await db!.migrateFromSharedPreferences(prefs);
+        await db!.migrateFromSharedPreferences(prefs).timeout(stepTimeout);
       } catch (e) {
         debugPrint('[LocalStorageService] SQLite migration notice: $e');
       }

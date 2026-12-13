@@ -260,17 +260,18 @@ class _OnboardingWelcomeViewState extends State<OnboardingWelcomeView>
 
     final goRouter = GoRouter.maybeOf(context);
     if (goRouter != null) {
-      goRouter.go('/home');
+      AppRouter.goSafely('/home', routerOverride: goRouter);
       return;
     }
 
-    try {
-      AppRouter.router.go('/home');
-    } catch (_) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(builder: (_) => const HomeView()),
-      );
+    if (AppRouter.navigatorKey.currentContext != null) {
+      AppRouter.goSafely('/home');
+      return;
     }
+
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(builder: (_) => const HomeView()),
+    );
   }
 
   @override

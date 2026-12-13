@@ -100,13 +100,16 @@ void main() {
       await tester.pumpWidget(createDarkModeHomeScreen());
       await tester.pumpAndSettle();
 
+      expect(find.text('Home'), findsOneWidget);
       expect(find.text('Trips'), findsOneWidget);
-      expect(find.text('Balances'), findsOneWidget);
       expect(find.text('Profile'), findsOneWidget);
-      expect(find.text('Your Trips'), findsOneWidget);
-      expect(find.text('Home'), findsNothing);
-      expect(find.text('Expenses'), findsNothing);
+      expect(find.text('My Balances'), findsOneWidget);
+      expect(find.text('Quick Actions'), findsOneWidget);
       expect(find.text('IPO'), findsNothing);
+
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+      expect(find.text('CURRENT TRIP'), findsOneWidget);
     });
   });
 }

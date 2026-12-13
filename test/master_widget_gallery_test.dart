@@ -99,30 +99,18 @@ void main() {
       await tester.pumpWidget(createWidgetStudioScreen());
       await tester.pumpAndSettle();
 
-      expect(find.text('Kith Snapshot'), findsOneWidget);
-      expect(find.text('HERO'), findsOneWidget);
+      expect(find.text('Active Trip & Balance Card'), findsOneWidget);
+      expect(find.text('FLAGSHIP'), findsOneWidget);
 
       final scrollableFinder = find.byType(Scrollable).first;
 
-      await tester.scrollUntilVisible(find.text('Quick Add Capsule'), 100, scrollable: scrollableFinder);
-      expect(find.text('Quick Add Capsule'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Quick Add Expense Tile'), 100, scrollable: scrollableFinder);
+      expect(find.text('Quick Add Expense Tile'), findsOneWidget);
       expect(find.text('FASTEST'), findsOneWidget);
 
-      await tester.scrollUntilVisible(find.text('Budget Health Runway'), 100, scrollable: scrollableFinder);
-      expect(find.text('Budget Health Runway'), findsOneWidget);
-      expect(find.text('ESSENTIAL'), findsOneWidget);
-
-      await tester.scrollUntilVisible(find.text('Debts & Lending Matrix'), 100, scrollable: scrollableFinder);
-      expect(find.text('Debts & Lending Matrix'), findsOneWidget);
-      expect(find.text('BALANCE'), findsOneWidget);
-
-      await tester.scrollUntilVisible(find.text('Active Trip Companion'), 100, scrollable: scrollableFinder);
-      expect(find.text('Active Trip Companion'), findsOneWidget);
-      expect(find.text('TRAVEL'), findsOneWidget);
-
-      await tester.scrollUntilVisible(find.text('Smart Kith Adaptive AI'), 100, scrollable: scrollableFinder);
-      expect(find.text('Smart Kith Adaptive AI'), findsOneWidget);
-      expect(find.text('SIGNATURE'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Trip Quick Bar'), 100, scrollable: scrollableFinder);
+      expect(find.text('Trip Quick Bar'), findsOneWidget);
+      expect(find.text('COMPACT'), findsOneWidget);
     });
 
     testWidgets('3. Tapping Live Data pill switches mode between Demo Mode and Live Data', (tester) async {
@@ -141,7 +129,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(widgetService.isPrivacyMode, false);
-      expect(find.text('₹12,450'), findsOneWidget);
+      expect(find.text('+₹10,800'), findsWidgets);
 
       final switchFinder = find.byType(Switch);
       expect(switchFinder, findsOneWidget);

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/design_system/motion.dart';
 import '../../../../core/network/api_client.dart';
@@ -9,6 +10,7 @@ import '../../../../core/utils/haptic_feedback_helper.dart';
 import '../../../../data/services/p2p_sync_service.dart';
 import '../../../../data/services/sync_service.dart';
 import '../../../../data/sync/trip_sync_security_guard.dart';
+import '../../../router/app_router.dart';
 
 /// Interactive, production-grade bottom sheet for Trip Synchronization.
 /// Shows real-time multi-source transparency across Kith Cloud (Supabase) and nearby P2P friends.
@@ -365,6 +367,10 @@ class _TripSyncSheetState extends State<TripSyncSheet>
       subtitle = report.errorMessage ?? 'Please check connection and retry';
     }
 
+    final showSignInRestore = !isFullySynced &&
+        widget.syncService.isSessionExpired &&
+        widget.syncService.requiresManualAuthRecovery;
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
@@ -372,34 +378,60 @@ class _TripSyncSheetState extends State<TripSyncSheet>
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: color.withValues(alpha: 0.25)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            icon,
-            color: color,
-            size: 24,
+          Row(
+            children: [
+              Icon(
+                icon,
+                color: color,
+                size: 24,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: color),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isDark ? Colors.white70 : Colors.black87,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: color),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: isDark ? Colors.white70 : Colors.black87,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
+          if (showSignInRestore) ...[
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: () {
+                final goRouter = GoRouter.maybeOf(context);
+                Navigator.of(context).maybePop();
+                if (goRouter != null) {
+                  goRouter.go('/onboarding');
+                } else {
+                  AppRouter.goSafely('/onboarding');
+                }
+              },
+              icon: const Icon(Icons.vpn_key_rounded, size: 16),
+              label: const Text('Sign In / Restore with Kith ID'),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF0D9488),
+                foregroundColor: Colors.white,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

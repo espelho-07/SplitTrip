@@ -247,23 +247,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expectNoFlutterException(tester);
-      expect(find.text('Trips'), findsOneWidget);
-      expect(find.text('Balances'), findsOneWidget);
+      expect(find.text('Home'), findsOneWidget);
+      expect(find.text('Trips'), findsWidgets);
       expect(find.text('Profile'), findsOneWidget);
-      expect(find.text('Search trips or expenses...'), findsOneWidget);
-      expect(find.text('Goa Beach Weekend'), findsOneWidget);
+      expect(find.text('My Balances'), findsOneWidget);
+      expect(find.text('YOU OWE'), findsWidgets);
+      expect(find.text('Settle Up'), findsOneWidget);
 
-      // Tap Balances tab -> verify cross-trip net summary & 1-tap Settle up card
-      await tester.tap(find.text('Balances'));
+      // Switch to Trips tab -> verify active trip card renders cleanly at 360dp
+      await tester.tap(find.text('Trips').last);
       await tester.pumpAndSettle();
 
       expectNoFlutterException(tester);
-      expect(find.text('You owe overall'), findsOneWidget);
-      expect(find.text('You owe Rahul Sharma'), findsOneWidget);
-      expect(find.text('Settle up'), findsOneWidget);
+      expect(find.text('Goa Beach Weekend'), findsOneWidget);
+      expect(find.text('CURRENT TRIP'), findsOneWidget);
     });
 
-    testWidgets('2. TripDetailView renders single segmented pill, date-grouped expenses, and single primary CTA without overflow at 360dp',
+    testWidgets('2. TripDetailView renders segmented pills, date-grouped expenses, and CTA without overflow at 360dp',
         (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -291,33 +291,33 @@ void main() {
       await tester.pumpAndSettle();
 
       expectNoFlutterException(tester);
-      expect(find.text('Total Trip Spend'), findsOneWidget);
-      expect(find.text('Expenses'), findsOneWidget);
-      expect(find.text('Balances'), findsOneWidget);
-      expect(find.text('Today'), findsOneWidget);
+      expect(find.text('TOTAL SPENT'), findsOneWidget);
+      expect(find.text('Overview'), findsOneWidget);
+      expect(find.text('Spending'), findsOneWidget);
+      expect(find.textContaining('Just now'), findsOneWidget);
       expect(find.text('Airport Taxi'), findsOneWidget);
-      expect(find.text('Add expense'), findsOneWidget);
-      // Old nested tabs must not appear
-      expect(find.text('Overview'), findsNothing);
-      expect(find.text('Categories'), findsNothing);
+      expect(find.text('Add Expense'), findsOneWidget);
 
-      // Switch to Balances tab -> Simplified Balances card renders
-      await tester.tap(find.text('Balances'));
-      await tester.pumpAndSettle();
-      expectNoFlutterException(tester);
-      expect(find.text('Simplified Balances'), findsOneWidget);
-      expect(find.text('Rahul Sharma pays Darpan Parmar'), findsOneWidget);
-
-      // Tap '+ Add' pill -> smooth Add Friend bottom sheet opens without overflow
+      // Switch to Spending -> People sub-tab -> All Member Net Balances renders cleanly
       await runExpectingNoFlutterErrors(() async {
-        await tester.tap(find.text('+ Add'));
+        await tester.tap(find.text('Spending'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('People'));
+        await tester.pumpAndSettle();
+      });
+      expect(find.text('All Member Net Balances'), findsOneWidget);
+
+      // Tap Add Virtual Member via overflow menu -> bottom sheet opens without overflow
+      await runExpectingNoFlutterErrors(() async {
+        await tester.tap(find.byIcon(Icons.more_vert_rounded));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Add Virtual Member'));
         await tester.pumpAndSettle();
       });
       expect(find.text('Add Friend to Trip'), findsOneWidget);
-      expect(find.text('Add Member'), findsOneWidget);
     });
 
-    testWidgets('3. AddExpenseView renders focused layout with Payer/Split pills and progressive Partial disclosure at 360dp',
+    testWidgets('3. AddExpenseView renders focused layout with Payer/Split sections and progressive Partial disclosure at 360dp',
         (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -330,29 +330,35 @@ void main() {
       await tester.pumpAndSettle();
 
       expectNoFlutterException(tester);
-      expect(find.text('Scan Receipt'), findsOneWidget);
-      expect(find.text('Voice'), findsOneWidget);
-      expect(find.text('Paid by'), findsOneWidget);
-      expect(find.text('Split'), findsOneWidget);
-      expect(find.byKey(const ValueKey('advance_paid_input')), findsNothing);
+      expect(find.text('Manual'), findsOneWidget);
+      expect(find.text('Voice AI'), findsOneWidget);
+      expect(find.text('Receipt Scan'), findsOneWidget);
+      expect(find.text('PAID BY'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.textContaining('SPLIT OPTION'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.textContaining('SPLIT OPTION'), findsOneWidget);
+      expect(find.byKey(const Key('partial_payment_amount_field')), findsNothing);
 
       // Progressive disclosure: toggle Advance / Partial Payment ON
       await runExpectingNoFlutterErrors(() async {
-        await tester.ensureVisible(find.byKey(const ValueKey('partial_payment_toggle')));
-        await tester.tap(find.byKey(const ValueKey('partial_payment_toggle')));
+        await tester.ensureVisible(find.byKey(const Key('partial_payment_toggle')));
+        await tester.tap(find.byKey(const Key('partial_payment_toggle')));
         await tester.pumpAndSettle();
       });
-      expect(find.byKey(const ValueKey('advance_paid_input')), findsOneWidget);
+      expect(find.byKey(const Key('partial_payment_amount_field')), findsOneWidget);
 
-      // Tap Paid by pill -> bottom sheet opens cleanly without overflow
+      // Multi-payer toggle renders cleanly without overflow
       await runExpectingNoFlutterErrors(() async {
-        await tester.ensureVisible(find.byKey(const ValueKey('paid_by_pill_btn')));
-        await tester.tap(find.byKey(const ValueKey('paid_by_pill_btn')));
+        await tester.ensureVisible(find.text('Multiple Payers').evaluate().isNotEmpty
+            ? find.text('Multiple Payers')
+            : find.text('Single Payer'));
+        await tester.tap(find.text('Single Payer'));
         await tester.pumpAndSettle();
       });
-      expect(find.text('Who paid?'), findsOneWidget);
-      await tester.tap(find.text('Done'));
-      await tester.pumpAndSettle();
+      expect(find.text('Multiple Payers'), findsOneWidget);
     });
 
     testWidgets('4. UpiPaymentSheet supports tap-to-edit hero amount and TripMembersView fits 360dp cleanly',
@@ -511,9 +517,9 @@ void main() {
         await tester.pumpAndSettle();
       });
 
-      expect(find.text('Past trips'), findsOneWidget);
-      expect(find.text('Trip Mates'), findsOneWidget);
-      expect(find.text('Kith ID'), findsOneWidget);
+      expect(find.text('Active Trips'), findsOneWidget);
+      expect(find.text('Total Spent'), findsOneWidget);
+      expect(find.textContaining('Kith ID:'), findsOneWidget);
 
       // 2. NotificationsView renders cleanly at 360dp
       await runExpectingNoFlutterErrors(() async {
@@ -549,7 +555,7 @@ void main() {
         expect(find.text('Trip Participants'), findsOneWidget);
         await tester.drag(find.byType(ListView), const Offset(0, -450));
         await tester.pumpAndSettle();
-        expect(find.text('Add Virtual Friend'), findsOneWidget);
+        expect(find.text('Add Virtual Member'), findsOneWidget);
         Navigator.of(tester.element(find.text('Trip Participants'))).pop();
         await tester.pumpAndSettle();
         expect(find.text('Open Members'), findsOneWidget);

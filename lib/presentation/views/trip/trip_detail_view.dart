@@ -4383,9 +4383,13 @@ class _TripDetailViewState extends State<TripDetailView> {
           children: [
             const Icon(Icons.person_pin_rounded, size: 18, color: AppColors.emeraldPrimary),
             const SizedBox(width: 8),
-            Text(
-              'Your Personal Balances',
-              style: AppTypography.titleSmall(isDark: isDark),
+            Expanded(
+              child: Text(
+                'Your Personal Balances',
+                style: AppTypography.titleSmall(isDark: isDark),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           ],
         ),

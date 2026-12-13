@@ -1,5 +1,6 @@
 const express = require('express');
 const authService = require('../services/auth_service');
+const { authLoginLimiter } = require('../middleware/rate_limiter');
 
 const router = express.Router();
 
@@ -729,7 +730,7 @@ router.get('/data-deletion', (req, res) => {
   res.send(deleteAccountHtml);
 });
 
-router.post('/delete-account', (req, res) => {
+router.post('/delete-account', authLoginLimiter, (req, res) => {
   try {
     const { identifier } = req.body || {};
     const result = authService.deleteAccountByEmailOrKey(identifier);

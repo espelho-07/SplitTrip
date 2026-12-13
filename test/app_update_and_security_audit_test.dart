@@ -147,7 +147,7 @@ void main() {
         'INSERT INTO mutation_outbox (id, type, payload, status, created_at, raw_json) VALUES (?, ?, ?, ?, ?, ?);',
         ['mut_legacy_1', 'addExpense', '{}', 'PENDING', nowIso, outboxJson],
       );
-      legacyDb.dispose();
+      legacyDb.close();
 
       // Upgrade in-place using LocalDatabaseService.init
       final upgraded = await LocalDatabaseService.init(customPath: dbPath);

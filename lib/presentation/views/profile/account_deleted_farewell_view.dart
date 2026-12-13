@@ -50,12 +50,13 @@ class _AccountDeletedFarewellViewState extends State<AccountDeletedFarewellView>
     }
     final goRouter = GoRouter.maybeOf(context);
     if (goRouter != null) {
-      goRouter.go('/onboarding');
+      AppRouter.goSafely('/onboarding', routerOverride: goRouter);
       return;
     }
-    try {
-      AppRouter.router.go('/onboarding');
-    } catch (_) {}
+    if (AppRouter.navigatorKey.currentContext != null) {
+      AppRouter.goSafely('/onboarding');
+      return;
+    }
     if (mounted) {
       Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
         MaterialPageRoute<void>(builder: (_) => const OnboardingView()),

@@ -101,13 +101,13 @@ class _LeaveTripSheetState extends State<LeaveTripSheet> {
         return;
       }
 
-      navigator.popUntil((route) => route.isFirst);
       if (goRouter != null) {
-        goRouter.go('/home');
+        AppRouter.goSafely('/home', routerOverride: goRouter);
       } else {
-        try {
-          AppRouter.router.go('/home');
-        } catch (_) {}
+        if (navigator.canPop()) {
+          navigator.popUntil((route) => route.isFirst);
+        }
+        AppRouter.goSafely('/home');
       }
     } on CreatorCannotLeaveException {
       if (!mounted) return;

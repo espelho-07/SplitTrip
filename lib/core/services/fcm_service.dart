@@ -42,7 +42,9 @@ class FcmService {
 
   /// Checks and returns the initial route if the app was launched by tapping
   /// a notification while terminated. Resolves immediately without network dependence.
-  Future<String?> getOrCheckInitialRoute() async {
+  Future<String?> getOrCheckInitialRoute({
+    Duration timeout = const Duration(milliseconds: 2500),
+  }) async {
     if (_pendingInitialRoute != null && _pendingInitialRoute!.isNotEmpty) {
       final route = _pendingInitialRoute;
       _pendingInitialRoute = null;
@@ -50,7 +52,9 @@ class FcmService {
     }
     try {
       if (Firebase.apps.isEmpty) return null;
-      final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
+      final initialMessage = await FirebaseMessaging.instance
+          .getInitialMessage()
+          .timeout(timeout, onTimeout: () => null);
       if (initialMessage != null) {
         debugPrint('[FCM] Cold-boot initial message resolved: ${initialMessage.messageId}');
         final targetRoute = _extractRouteFromMessage(initialMessage);

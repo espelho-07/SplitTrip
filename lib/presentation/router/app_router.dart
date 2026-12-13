@@ -297,6 +297,81 @@ class AppRouter {
   AppRouter._();
 
   static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+  static String _initialLocation = '/splash';
+  static GoRouter? _router;
+  static String? _lastDispatchedGoLocation;
+  static DateTime? _lastDispatchedGoAt;
+  static bool _isNavigating = false;
+
+  /// Resolves the canonical initial route purely from cached local storage so
+  /// cold boot never waits on remote endpoints or blocks on splash.
+  static String computeLocalFirstRoute(LocalStorageService? storage) {
+    if (storage == null) return '/onboarding';
+    final savedUser = storage.getSavedUser();
+    if (savedUser != null && savedUser.isNotEmpty) {
+      return '/home';
+    }
+    return storage.hasCompletedOnboarding() ? '/onboarding' : '/walkthrough';
+  }
+
+  /// Configures [AppRouter.router] initial route synchronously from local storage.
+  static String configureInitialRouteFromStorage(LocalStorageService? storage) {
+    final target = computeLocalFirstRoute(storage);
+    configureInitialLocation(target);
+    return target;
+  }
+
+  /// Sets the initial route for the singleton [router] instance and resets
+  /// transition deduplication state.
+  static void configureInitialLocation(String location) {
+    _initialLocation = location.isEmpty ? '/home' : location;
+    _router = null;
+    _lastDispatchedGoLocation = null;
+    _lastDispatchedGoAt = null;
+    _isNavigating = false;
+  }
+
+  /// Navigates via [GoRouter.go] while deduplicating rapid repeated redirects
+  /// (e.g., concurrent auth-expired listeners and widget rebuilds) so the root
+  /// navigator stack can never be popped down to zero routes.
+  static void goSafely(
+    String targetLocation, {
+    GoRouter? routerOverride,
+    Object? extra,
+    Duration dedupeWindow = const Duration(milliseconds: 350),
+  }) {
+    final cleanTarget = targetLocation.trim().isEmpty ? '/home' : targetLocation.trim();
+    if (_isNavigating) return;
+
+    final activeRouter = routerOverride ?? router;
+    String currentUri = '';
+    try {
+      currentUri = activeRouter.routerDelegate.currentConfiguration.uri.toString();
+    } catch (_) {}
+
+    if (currentUri == cleanTarget && extra == null) {
+      return;
+    }
+
+    final now = DateTime.now();
+    if (extra == null &&
+        _lastDispatchedGoLocation == cleanTarget &&
+        _lastDispatchedGoAt != null &&
+        now.difference(_lastDispatchedGoAt!) < dedupeWindow) {
+      return;
+    }
+
+    _isNavigating = true;
+    _lastDispatchedGoLocation = cleanTarget;
+    _lastDispatchedGoAt = now;
+    try {
+      activeRouter.go(cleanTarget, extra: extra);
+    } catch (e) {
+      debugPrint('[AppRouter] goSafely($cleanTarget) notice: $e');
+    } finally {
+      _isNavigating = false;
+    }
+  }
 
   static Page<dynamic> _smoothPage({
     required GoRouterState state,
@@ -310,9 +385,14 @@ class AppRouter {
     );
   }
 
-  static final GoRouter router = GoRouter(
-    navigatorKey: navigatorKey,
-    initialLocation: '/splash',
+  static GoRouter get router => _router ??= createRouter(initialLocation: _initialLocation);
+
+  static GoRouter createRouter({
+    String initialLocation = '/splash',
+    GlobalKey<NavigatorState>? customNavigatorKey,
+  }) => GoRouter(
+    navigatorKey: customNavigatorKey ?? navigatorKey,
+    initialLocation: initialLocation,
     errorBuilder: (context, state) {
       debugPrint('[AppRouter] Route error for ${state.uri}: ${state.error}');
       return const HomeView();
@@ -912,11 +992,16 @@ class AppRouter {
       final targetRoute = parseDeepLinkToRoute(deepLinkUri);
       if (targetRoute != null && targetRoute.isNotEmpty) {
         debugPrint('[AppRouter] handleDeepLink: routing to ${redactDeepLink(targetRoute)}');
-        router.push(targetRoute);
+        final hasActiveMatches = router.routerDelegate.currentConfiguration.matches.isNotEmpty;
+        if (hasActiveMatches) {
+          router.push(targetRoute);
+        } else {
+          goSafely(targetRoute);
+        }
       }
     } catch (e) {
       debugPrint('[AppRouter] Error handling deep link: $e');
-      router.go('/home');
+      goSafely('/home');
     }
   }
 }

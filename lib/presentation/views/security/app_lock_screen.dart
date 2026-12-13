@@ -185,12 +185,15 @@ class _AppLockScreenState extends State<AppLockScreen> with SingleTickerProvider
             builder: (context, constraints) => SingleChildScrollView(
               child: ConstrainedBox(
                 constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: IntrinsicHeight(
-                  child: Column(
-                    children: [
-              const Spacer(),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const SizedBox(height: 16),
 
-              // Shield Icon & Brand
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Shield Icon & Brand
               Container(
                 width: 72,
                 height: 72,
@@ -269,10 +272,15 @@ class _AppLockScreenState extends State<AppLockScreen> with SingleTickerProvider
                   }),
                 ),
               ),
+                      ],
+                    ),
 
-              const Spacer(),
+                    const SizedBox(height: 20),
 
-              // Numeric Keypad
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Numeric Keypad
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 44.0),
                 child: Column(
@@ -323,11 +331,12 @@ class _AppLockScreenState extends State<AppLockScreen> with SingleTickerProvider
               ),
 
               const SizedBox(height: 20),
-            ],
-          ),
-        ),
-      ),
-    ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ),

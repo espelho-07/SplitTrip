@@ -159,7 +159,7 @@ if (env.NODE_ENV !== 'test') {
 
 // Mount Routes with Tiered Rate Limiting
 app.use('/', webRoutes);
-app.use('/api/auth', authSessionLimiter, authRoutes);
+app.use('/api/auth', authRoutes);
 app.patch('/api/users/me', mutationLimiter, require('./middleware/auth').authMiddleware, (req, res, next) => {
   try {
     const authService = require('./services/auth_service');

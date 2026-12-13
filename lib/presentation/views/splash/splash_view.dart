@@ -29,12 +29,14 @@ class SplashView extends StatefulWidget {
 class _SplashViewState extends State<SplashView> with SingleTickerProviderStateMixin {
   bool _showStatus = false;
   String _statusText = '';
+  bool _didNavigate = false;
   Timer? _statusTimer;
   Timer? _delayTimer;
 
   // Brief logo reveal — fast cold startup while preserving brand polish
   static const _minSplashMs = 350;
   static const _statusTriggerMs = 450;
+  static const _startupStepTimeout = Duration(milliseconds: 2500);
 
   @override
   void initState() {
@@ -51,15 +53,25 @@ class _SplashViewState extends State<SplashView> with SingleTickerProviderStateM
     super.dispose();
   }
 
+  void _navigateOnce(String targetRoute) {
+    if (_didNavigate || !mounted) return;
+    _didNavigate = true;
+    final router = GoRouter.maybeOf(context);
+    AppRouter.goSafely(targetRoute, routerOverride: router);
+  }
+
   Future<void> _run() async {
     final authVm = context.read<AuthViewModel>();
-    final hasSavedKithUser =
-        authVm.isAuthenticated && (authVm.currentUser?.hasKithId ?? false);
+    final hasSavedLocalUser = authVm.isAuthenticated;
 
-    if (hasSavedKithUser) {
-      // Returning user with saved Kith ID: zero artificial splash delay,
-      // refresh session in the background and route immediately to HomeShell.
-      unawaited(authVm.initSession());
+    if (hasSavedLocalUser) {
+      // Returning user with saved profile: zero splash delay, refresh session & cloud state
+      // asynchronously in the background after routing immediately to HomeShell.
+      unawaited(() async {
+        try {
+          await authVm.initSession().timeout(_startupStepTimeout);
+        } catch (_) {}
+      }());
     } else {
       final stopwatch = Stopwatch()..start();
 
@@ -73,9 +85,9 @@ class _SplashViewState extends State<SplashView> with SingleTickerProviderStateM
       });
 
       try {
-        await authVm.initSession().timeout(const Duration(seconds: 2));
+        await authVm.initSession().timeout(_startupStepTimeout);
       } catch (_) {
-        // Fallback: proceed to onboarding
+        // Fallback: proceed immediately to onboarding / sign-in
       }
 
       if (!mounted) return;
@@ -98,7 +110,11 @@ class _SplashViewState extends State<SplashView> with SingleTickerProviderStateM
         String? initialRoute;
         try {
           final fcmService = context.read<FcmService>();
-          initialRoute = await fcmService.getOrCheckInitialRoute();
+          initialRoute = await fcmService.getOrCheckInitialRoute(
+            timeout: hasSavedLocalUser
+                ? const Duration(milliseconds: 120)
+                : _startupStepTimeout,
+          );
         } catch (_) {}
 
         if (initialRoute == null || initialRoute.isEmpty) {
@@ -117,17 +133,18 @@ class _SplashViewState extends State<SplashView> with SingleTickerProviderStateM
         if (!mounted) return;
         if (initialRoute != null && initialRoute.isNotEmpty) {
           debugPrint('[SplashView] Routing to cold-boot deep-link: ${AppRouter.redactDeepLink(initialRoute)}');
-          context.go(initialRoute);
+          _navigateOnce(initialRoute);
         } else {
-          context.go('/home');
+          _navigateOnce('/home');
         }
       } else if (!authVm.hasCompletedOnboarding) {
-        context.go('/walkthrough');
+        _navigateOnce('/walkthrough');
       } else {
-        context.go('/onboarding');
+        _navigateOnce('/onboarding');
       }
     } catch (_) {
-      // In tests without full router integration, ignore navigation exceptions
+      // Fallback safely without leaving Splash stuck
+      _navigateOnce(authVm.isAuthenticated ? '/home' : '/onboarding');
     }
   }
 

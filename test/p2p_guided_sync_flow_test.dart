@@ -37,6 +37,7 @@ import 'package:kith_app/domain/models/guest_user.dart';
 import 'package:kith_app/domain/models/trip.dart';
 import 'package:kith_app/domain/models/trip_member.dart';
 import 'package:kith_app/domain/services/notification_service.dart';
+import 'package:kith_app/presentation/controllers/sync_controller.dart';
 import 'package:kith_app/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:kith_app/presentation/viewmodels/currency_viewmodel.dart';
 import 'package:kith_app/presentation/viewmodels/home_viewmodel.dart';
@@ -302,6 +303,74 @@ void main() {
       );
     }
 
+    Widget buildSyncControllerHost({
+      required SyncController syncController,
+      required P2PHardwareService hardwareService,
+      required FeatureFlags flags,
+      required AuthViewModel authVm,
+      required HomeViewModel homeVm,
+      required TripDetailViewModel tripDetailVm,
+      required UserRepository userRepo,
+      required TripRepository tripRepo,
+      required ExpenseRepository expenseRepo,
+    }) {
+      return MultiProvider(
+        providers: [
+          ChangeNotifierProvider<FeatureFlags>.value(value: flags),
+          ChangeNotifierProvider<ConnectivityService>.value(
+            value: activeConnectivity,
+          ),
+          ChangeNotifierProvider<SyncController>.value(value: syncController),
+          Provider<LocalStorageService>.value(value: storage),
+          Provider<SyncService>.value(value: syncService),
+          Provider<ApiClient>.value(value: activeApiClient),
+          Provider<P2PSyncService>.value(value: p2pService),
+          Provider<P2PHardwareService>.value(value: hardwareService),
+          Provider<NotificationService>.value(value: NotificationService(storage)),
+          Provider<UserRepository>.value(value: userRepo),
+          Provider<TripRepository>.value(value: tripRepo),
+          Provider<ExpenseRepository>.value(value: expenseRepo),
+          ChangeNotifierProvider<AuthViewModel>.value(value: authVm),
+          ChangeNotifierProvider<HomeViewModel>.value(value: homeVm),
+          ChangeNotifierProvider<TripDetailViewModel>.value(value: tripDetailVm),
+          ChangeNotifierProvider<CurrencyViewModel>.value(
+            value: CurrencyViewModel(storage: storage),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en')],
+          home: Scaffold(
+            body: Consumer<SyncController>(
+              builder: (ctx, ctrl, _) => Center(
+                child: ElevatedButton(
+                  key: const ValueKey('trip_sync_now_btn'),
+                  onPressed: () => ctrl.handleSyncNowTap(
+                    ctx,
+                    trip: sampleTrip,
+                    syncService: syncService,
+                    p2pService: p2pService,
+                    connectivityService: activeConnectivity,
+                    apiClient: activeApiClient,
+                    hardwareService: hardwareService,
+                  ),
+                  child: ctrl.isProbingOrSyncing
+                      ? const KithBouncingDotsLoader()
+                      : const Text('Sync Now'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     tearDown(() async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(bleChannel, null);
@@ -359,8 +428,10 @@ void main() {
         await tripDetailVm.loadTrip(sampleTrip.id, alice.id);
 
         try {
+          final syncController = SyncController();
           await tester.pumpWidget(
-            buildTripDetailApp(
+            buildSyncControllerHost(
+              syncController: syncController,
               hardwareService: P2PHardwareService(),
               flags: flags,
               authVm: authVm,
@@ -465,25 +536,26 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          // Online -> open overflow menu -> "Peer-to-Peer Sync" MUST be hidden
+          // Online -> open overflow menu -> 'Sync Trip (Cloud & Nearby)' & 'Add Virtual Member' shown; legacy 'Peer-to-Peer Sync' hidden
           await tester.tap(find.byIcon(Icons.more_vert_rounded));
           await tester.pumpAndSettle();
-          expect(find.text('Add Friend'), findsOneWidget);
+          expect(find.text('Add Virtual Member'), findsOneWidget);
+          expect(find.text('Sync Trip (Cloud & Nearby)'), findsOneWidget);
           expect(find.text('Peer-to-Peer Sync'), findsNothing);
-          expect(find.text('Nearby Trip Friends'), findsNothing);
 
           // Dismiss menu
           await tester.tapAt(const Offset(10, 10));
           await tester.pumpAndSettle();
 
-          // Drop offline -> open overflow menu -> "Peer-to-Peer Sync" is surfaced
+          // Drop offline -> open overflow menu -> 'Sync Trip (Cloud & Nearby)' remains unified without duplicate legacy item
           activeConnectivity.reportConnectivity(false);
           syncService.handleConnectivityChange(false);
           await tester.pumpAndSettle();
 
           await tester.tap(find.byIcon(Icons.more_vert_rounded));
           await tester.pumpAndSettle();
-          expect(find.text('Peer-to-Peer Sync'), findsOneWidget);
+          expect(find.text('Sync Trip (Cloud & Nearby)'), findsOneWidget);
+          expect(find.text('Peer-to-Peer Sync'), findsNothing);
 
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pump();
@@ -583,8 +655,10 @@ void main() {
         await tripDetailVm.loadTrip(sampleTrip.id, alice.id);
 
         try {
+          final syncController = SyncController();
           await tester.pumpWidget(
-            buildTripDetailApp(
+            buildSyncControllerHost(
+              syncController: syncController,
               hardwareService: hwService,
               flags: flags,
               authVm: authVm,

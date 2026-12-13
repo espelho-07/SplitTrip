@@ -21,7 +21,6 @@ import 'package:kith_app/presentation/viewmodels/currency_viewmodel.dart';
 import 'package:kith_app/presentation/viewmodels/home_viewmodel.dart';
 import 'package:kith_app/presentation/viewmodels/trip_detail_viewmodel.dart';
 import 'package:kith_app/presentation/views/add_expense/add_expense_view.dart';
-import 'package:kith_app/presentation/views/add_expense/voice_review_view.dart';
 
 void main() {
   late LocalStorageService storage;

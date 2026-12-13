@@ -403,14 +403,19 @@ class SupabaseCloudSync {
     if (accountId.isEmpty) return false;
 
     try {
+      var rpcSucceeded = false;
+      final failedSteps = <String>[];
+
       // 0. Authoritative Security Definer RPC for tombstone tracking & atomic purge
       try {
         final rpcRes = await _client.rpc('kith_delete_account', params: {
           'p_account_id': accountId,
           'p_recovery_key': recoveryKey.isNotEmpty ? RecoveryKeyService.normalizeKey(recoveryKey) : null,
         });
+        rpcSucceeded = true;
         debugPrint('[SupabaseCloudSync] kith_delete_account RPC result: $rpcRes');
       } catch (e) {
+        failedSteps.add('rpc:kith_delete_account');
         debugPrint('[SupabaseCloudSync] kith_delete_account RPC error: $e');
       }
 
@@ -419,6 +424,7 @@ class SupabaseCloudSync {
       try {
         await _client.from(tableGuestSessions).delete().eq('id', accountId);
       } catch (e) {
+        failedSteps.add(tableGuestSessions);
         debugPrint('[SupabaseCloudSync] guest_sessions delete notice: $e');
       }
 
@@ -451,78 +457,63 @@ class SupabaseCloudSync {
               }
             }
           }
-        } catch (_) {}
+        } catch (e) {
+          failedSteps.add('$tableGuestSessions:recovery_scan');
+          debugPrint('[SupabaseCloudSync] guest_sessions recovery scan notice: $e');
+        }
+      }
+
+      Future<void> safeDelete(String table, String column) async {
+        try {
+          await _client.from(table).delete().eq(column, accountId);
+        } catch (e) {
+          failedSteps.add(table);
+          debugPrint('[SupabaseCloudSync] deleteAccount step $table notice: $e');
+        }
       }
 
       // 2. Delete from user_accounts
-
-      try {
-        await _client.from(tableAccounts).delete().eq('id', accountId);
-      } catch (_) {}
+      await safeDelete(tableAccounts, 'id');
 
       // 3. Delete registered devices
-
-      try {
-        await _client.from(tableDevices).delete().eq('account_id', accountId);
-      } catch (_) {}
+      await safeDelete(tableDevices, 'account_id');
 
       // 4. Delete FCM tokens
-
-      try {
-        await _client.from('user_fcm_tokens').delete().eq('user_id', accountId);
-      } catch (_) {}
+      await safeDelete('user_fcm_tokens', 'user_id');
 
       // 5. Delete personal finances
-
-      try {
-        await _client
-            .from(tablePersonalExpenses)
-            .delete()
-            .eq('user_id', accountId);
-      } catch (_) {}
-
-      try {
-        await _client
-            .from(tablePersonalDebts)
-            .delete()
-            .eq('user_id', accountId);
-      } catch (_) {}
-
-      try {
-        await _client
-            .from('personal_budgets')
-            .delete()
-            .eq('user_id', accountId);
-      } catch (_) {}
-
-      try {
-        await _client
-            .from('personal_repayments')
-            .delete()
-            .eq('user_id', accountId);
-      } catch (_) {}
+      await safeDelete(tablePersonalExpenses, 'user_id');
+      await safeDelete(tablePersonalDebts, 'user_id');
+      await safeDelete('personal_budgets', 'user_id');
+      await safeDelete('personal_repayments', 'user_id');
 
       // 6. Delete trip memberships
-
-      try {
-        await _client.from(tableMembers).delete().eq('user_id', accountId);
-      } catch (_) {}
+      await safeDelete(tableMembers, 'user_id');
 
       // 7. Delete trips created by this account
-
-      try {
-        await _client.from(tableTrips).delete().eq('creator_id', accountId);
-      } catch (_) {}
+      await safeDelete(tableTrips, 'creator_id');
 
       // 8. Delete user record
+      await safeDelete('users', 'id');
 
-      try {
-        await _client.from('users').delete().eq('id', accountId);
-      } catch (_) {}
+      if (!rpcSucceeded &&
+          failedSteps.contains(tableAccounts) &&
+          failedSteps.contains('users')) {
+        debugPrint(
+          '[SupabaseCloudSync] Failed primary identity purge for $accountId (${failedSteps.join(', ')})',
+        );
+        return false;
+      }
 
-      debugPrint(
-        '[SupabaseCloudSync] Successfully purged account $accountId from Supabase',
-      );
+      if (failedSteps.isNotEmpty) {
+        debugPrint(
+          '[SupabaseCloudSync] Purged primary account $accountId with non-fatal step notices: ${failedSteps.join(', ')}',
+        );
+      } else {
+        debugPrint(
+          '[SupabaseCloudSync] Successfully purged account $accountId from Supabase',
+        );
+      }
 
       return true;
     } catch (e) {

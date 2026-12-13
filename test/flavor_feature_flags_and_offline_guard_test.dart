@@ -17,7 +17,7 @@ import 'package:kith_app/core/services/connectivity_service.dart';
 import 'package:kith_app/core/theme/app_theme.dart';
 import 'package:kith_app/core/widgets/beta_badge.dart';
 import 'package:kith_app/core/widgets/offline_mode_notice_dialog.dart';
-import 'package:kith_app/presentation/widgets/offline/offline_status_banner.dart';
+import 'package:kith_app/presentation/views/trip/widgets/cloud_backup_status_pill.dart';
 import 'package:kith_app/data/repositories/expense_repository.dart';
 import 'package:kith_app/data/repositories/trip_repository.dart';
 import 'package:kith_app/data/repositories/user_repository.dart';
@@ -501,7 +501,13 @@ void main() {
         matches(sha256Regex),
       );
 
-      // Second offline save in the same session does NOT re-show OfflineModeNoticeDialog
+      // Let floating toast dismiss before tapping Save Expense a second time
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+
+      // Second offline save in the same session (distinct expense) does NOT re-show OfflineModeNoticeDialog
+      addVm.setTitle('Evening Chai');
+      await tester.pump();
       await tester.tap(saveFinder);
       await tester.pumpAndSettle();
       expect(find.text(OfflineModeNoticeDialog.defaultTitle), findsNothing);
@@ -602,11 +608,17 @@ void main() {
       );
     });
 
-    testWidgets('4. TripDetailView displays Offline • Saved locally status pill when offline', (tester) async {
+    testWidgets('4. Solo TripDetailView displays CloudBackupStatusPill with Offline • Saved locally when offline', (tester) async {
       await seedEnvironment(online: false);
       final flags = FeatureFlags(flavor: AppFlavor.main, storage: storage);
       final authVm = AuthViewModel(userRepo: UserRepository(authService: AuthService(storage: storage, apiClient: apiClient)));
       await authVm.initSession();
+
+      // Solo / virtual-only trip shows CloudBackupStatusPill offline status
+      final soloTrip = sampleTrip.copyWith(
+        members: [sampleTrip.members.first],
+      );
+      await storage.saveTrips([soloTrip.toJson()]);
 
       final tripRepo = TripRepository(
         storage: storage,
@@ -634,7 +646,7 @@ void main() {
 
       await tester.pumpWidget(
         wrapTestApp(
-          home: TripDetailView(tripId: sampleTrip.id),
+          home: TripDetailView(tripId: soloTrip.id),
           flags: flags,
           authVm: authVm,
           homeVm: homeVm,
@@ -645,8 +657,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byType(OfflineStatusBanner), findsOneWidget);
-      expect(find.text('Offline • Saved locally'), findsOneWidget);
+      expect(find.byType(CloudBackupStatusPill), findsOneWidget);
+      expect(find.textContaining('Offline • Saved locally'), findsOneWidget);
 
       tripDetailVm.stopHeartbeat();
     });

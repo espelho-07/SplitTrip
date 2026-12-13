@@ -23,26 +23,26 @@ void main() {
 
   group('Flagship Tactile Paper Tokens & Typography', () {
     test('Color palette, shadows, and tabular numeral tokens match flagship spec', () {
-      expect(AppColors.canvasBackground, const Color(0xFFF8FAFC));
+      expect(AppColors.canvasBackground, const Color(0xFFF7F7F5));
       expect(AppColors.cardSurface, const Color(0xFFFFFFFF));
-      expect(AppColors.rauschPrimary, const Color(0xFF0F172A));
-      expect(AppColors.rauschPressed, const Color(0xFF1E293B));
-      expect(AppColors.rauschSoftTint, const Color(0xFFF1F5F9));
+      expect(AppColors.rauschPrimary, const Color(0xFF0F766E));
+      expect(AppColors.rauschPressed, const Color(0xFF0D534D));
+      expect(AppColors.rauschSoftTint, const Color(0xFFCCFBF1));
       expect(AppColors.inkPrimary, const Color(0xFF0F172A));
-      expect(AppColors.inkSecondary, const Color(0xFF64748B));
+      expect(AppColors.inkSecondary, const Color(0xFF475569));
       expect(AppColors.divider, const Color(0xFFE2E8F0));
-      expect(AppColors.airbnbSuccess, const Color(0xFF16A34A));
+      expect(AppColors.airbnbSuccess, const Color(0xFF059669));
       expect(AppColors.successSoftTint, const Color(0xFFDCFCE7));
       expect(AppColors.shimmerBase, const Color(0xFFE2E8F0));
       expect(AppColors.shimmerHighlight, const Color(0xFFF1F5F9));
 
-      expect(AppElevation.lightCard.first.blurRadius, 20.0);
-      expect(AppElevation.lightCard.first.offset, const Offset(0, 6));
+      expect(AppElevation.lightCard.first.blurRadius, 6.0);
+      expect(AppElevation.lightCard.first.offset, const Offset(0, 2));
 
       final heroTitle = AppTypography.displayHero(isDark: false);
-      expect(heroTitle.fontSize, 32);
+      expect(heroTitle.fontSize, 36);
       expect(heroTitle.fontWeight, FontWeight.w700);
-      expect(heroTitle.letterSpacing, -0.8);
+      expect(heroTitle.letterSpacing, -1.2);
       expect(heroTitle.color, const Color(0xFF0F172A));
 
       final money = AppTypography.moneyHero(isDark: false);
@@ -321,6 +321,8 @@ void main() {
                 appBar: AppBar(
                   title: const Row(
                     children: [
+                      KithBottomBarBrandEmblem(size: 25),
+                      SizedBox(width: 8),
                       Text('Kith'),
                       BetaBadge(forceShow: true),
                       BetaBadge(forceShow: false),
@@ -337,8 +339,6 @@ void main() {
                       icon: Icons.explore_outlined,
                       activeIcon: Icons.explore_rounded,
                       label: 'Explore',
-                      isCenterBrandMark: true,
-                      customIcon: KithBottomBarBrandEmblem(size: 25),
                     ),
                     KithNavItem(icon: Icons.notifications_none_rounded, activeIcon: Icons.notifications_rounded, label: 'Activity'),
                     KithNavItem(icon: Icons.person_outline_rounded, activeIcon: Icons.person_rounded, label: 'Profile'),
@@ -441,8 +441,8 @@ void main() {
 
       expect(ExpenseCategory.food.icon, Icons.restaurant_rounded);
       expect(ExpenseCategory.transport.icon, Icons.directions_car_rounded);
-      expect(AppTheme.darkTheme.progressIndicatorTheme.color, AppColors.babuTeal);
-      expect(AppTheme.lightTheme.progressIndicatorTheme.color, AppColors.rauschPrimary);
+      expect(AppTheme.darkTheme.colorScheme.primary, AppColors.emeraldLight);
+      expect(AppTheme.lightTheme.colorScheme.primary, AppColors.rauschPrimary);
       expect(AppTheme.darkTheme.iconTheme.color, AppColors.darkTextPrimary);
     });
   });

@@ -143,10 +143,11 @@ class GuestUser {
   }
 
   factory GuestUser.fromJson(Map<String, dynamic> json) {
+    final hasExplicitKey = json.containsKey('recoveryKey');
     final rawKey = json['recoveryKey'] as String?;
     final validKey = (rawKey != null && rawKey.isNotEmpty && rawKey != 'KITH-RECOVERY-KEY')
         ? rawKey
-        : generateFallbackRecoveryKey();
+        : (hasExplicitKey ? '' : generateFallbackRecoveryKey());
 
     final nirniqId = json['nirniqId'] as String? ??
         (json['googleId'] != null && (json['googleId'] as String).isNotEmpty

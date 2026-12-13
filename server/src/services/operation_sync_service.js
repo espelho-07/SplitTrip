@@ -94,6 +94,8 @@ class OperationSyncService {
           remainingAmountInPaise: payload.remainingAmountInPaise,
           paymentStatus: payload.paymentStatus,
           partialPayments: payload.partialPayments,
+          remainingCustodianMemberId:
+            payload.remainingCustodianMemberId ?? payload.remaining_custodian_member_id,
         }, realtimeHub);
         entityId = res.expense.id;
         result = { expenseId: res.expense.id, expense: res.expense };

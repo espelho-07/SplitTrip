@@ -1,11 +1,12 @@
 const express = require('express');
+const crypto = require('crypto');
 const authService = require('../services/auth_service');
 const { authMiddleware } = require('../middleware/auth');
 const { authLoginLimiter, authSessionLimiter } = require('../middleware/rate_limiter');
 
 const router = express.Router();
 
-// In-memory rate limiting map for recovery endpoint (1-minute window prevents 660s lockouts)
+// In-memory rate limiting map for recovery endpoint (1-minute window prevents 156s/660s lockouts)
 const recoveryAttempts = new Map();
 
 function recoveryRateLimiter(req, res, next) {
@@ -13,31 +14,48 @@ function recoveryRateLimiter(req, res, next) {
     return next();
   }
   const ip = req.ip || req.connection.remoteAddress || 'unknown';
+  const rawKey = typeof req.body?.recoveryKey === 'string'
+    ? req.body.recoveryKey.trim().toUpperCase()
+    : (typeof req.body?.identifier === 'string' ? req.body.identifier.trim().toUpperCase() : '');
+  const keyFingerprint = rawKey
+    ? crypto.createHash('sha256').update(rawKey).digest('hex').slice(0, 12)
+    : 'anon';
+  const bucketKey = `${ip}:${keyFingerprint}`;
   const now = Date.now();
-  const windowMs = 60 * 1000; // 1 minute
-  const maxAttempts = 20;
+  const windowMs = 60 * 1000; // 1 minute (never 156s/660s)
+  const maxKeyAttempts = 20;
+  const maxIpAttempts = 60;
 
-  const record = recoveryAttempts.get(ip) || { count: 0, resetTime: now + windowMs };
-
-  if (now > record.resetTime) {
-    record.count = 0;
-    record.resetTime = now + windowMs;
+  // Sweep expired recovery windows periodically to bound memory
+  if (recoveryAttempts.size > 400) {
+    for (const [k, v] of recoveryAttempts.entries()) {
+      if (now > v.resetTime) recoveryAttempts.delete(k);
+    }
   }
 
-  if (record.count >= maxAttempts) {
-    const retryAfterSec = Math.max(1, Math.ceil((record.resetTime - now) / 1000));
-    res.setHeader('Retry-After', retryAfterSec);
-    return res.status(429).json({
-      error: {
-        code: 'RATE_LIMIT_EXCEEDED',
-        message: `Too many recovery attempts. Please try again after ${retryAfterSec} seconds.`,
-        retryAfterSeconds: retryAfterSec,
-      },
-    });
+  for (const [key, limit] of [
+    [`key:${bucketKey}`, maxKeyAttempts],
+    [`ip:${ip}`, maxIpAttempts],
+  ]) {
+    const record = recoveryAttempts.get(key) || { count: 0, resetTime: now + windowMs };
+    if (now > record.resetTime) {
+      record.count = 0;
+      record.resetTime = now + windowMs;
+    }
+    if (record.count >= limit) {
+      const retryAfterSec = Math.max(1, Math.ceil((record.resetTime - now) / 1000));
+      res.setHeader('Retry-After', retryAfterSec);
+      return res.status(429).json({
+        error: {
+          code: 'RATE_LIMIT_EXCEEDED',
+          message: `Too many recovery attempts. Please try again after ${retryAfterSec} seconds.`,
+          retryAfterSeconds: retryAfterSec,
+        },
+      });
+    }
+    record.count += 1;
+    recoveryAttempts.set(key, record);
   }
-
-  record.count += 1;
-  recoveryAttempts.set(ip, record);
   next();
 }
 
@@ -52,15 +70,26 @@ router.post('/guest', authLoginLimiter, (req, res, next) => {
   }
 });
 
-// POST /api/auth/refresh - Silent session renewal using stored credentials
+// POST /api/auth/refresh - Lightweight silent session renewal using stored credentials
 router.post('/refresh', authSessionLimiter, (req, res, next) => {
   try {
     const { recoveryKey, kithId, userId, displayName, avatarUrl } = req.body || {};
     if (recoveryKey) {
-      const result = authService.recoverGuest({ recoveryKey });
+      const result = authService.recoverGuest({ recoveryKey, kithId });
       return res.status(200).json({ data: result });
     }
-    if (userId || kithId) {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      const tokenVal = authHeader.substring(7).trim();
+      const session = require('../db/database').db.findOne('sessions', (s) => s.token === tokenVal);
+      if (session?.userId) {
+        const result = authService.refreshSessionByUserId(session.userId);
+        if (result) {
+          return res.status(200).json({ data: result });
+        }
+      }
+    }
+    if (userId && displayName && recoveryKey) {
       const result = authService.syncGuest({
         id: userId,
         kithId,
@@ -72,7 +101,7 @@ router.post('/refresh', authSessionLimiter, (req, res, next) => {
     return res.status(400).json({
       error: {
         code: 'BAD_REQUEST',
-        message: 'recoveryKey, kithId, or userId is required to refresh session',
+        message: 'recoveryKey or active session Bearer token is required to refresh session',
       },
     });
   } catch (e) {
@@ -83,8 +112,8 @@ router.post('/refresh', authSessionLimiter, (req, res, next) => {
 // POST /api/auth/kith-login - Login/renew using Kith ID + recovery credentials
 router.post('/kith-login', authLoginLimiter, (req, res, next) => {
   try {
-    const { recoveryKey } = req.body || {};
-    const result = authService.recoverGuest({ recoveryKey });
+    const { recoveryKey, kithId } = req.body || {};
+    const result = authService.recoverGuest({ recoveryKey, kithId });
     res.status(200).json({ data: result });
   } catch (e) {
     next(e);
@@ -103,7 +132,7 @@ router.post('/recover', recoveryRateLimiter, (req, res, next) => {
 });
 
 // POST /api/auth/sync-guest - Sync local guest registration & recovery key to server
-router.post('/sync-guest', (req, res, next) => {
+router.post('/sync-guest', authSessionLimiter, (req, res, next) => {
   try {
     let authUserId = null;
     const authHeader = req.headers.authorization;
@@ -120,7 +149,7 @@ router.post('/sync-guest', (req, res, next) => {
 });
 
 // POST /api/auth/link - Link guest account to email and permanent credentials
-router.post('/link', authMiddleware, (req, res, next) => {
+router.post('/link', authSessionLimiter, authMiddleware, (req, res, next) => {
   try {
     const { email, displayName } = req.body;
     const result = authService.linkAccount(req.user.id, { email, displayName });
@@ -131,7 +160,7 @@ router.post('/link', authMiddleware, (req, res, next) => {
 });
 
 // POST /api/auth/nirniq - Authenticate or canonicalize Nirniq Account identity
-router.post('/nirniq', (req, res, next) => {
+router.post('/nirniq', authLoginLimiter, (req, res, next) => {
   try {
     const { email, displayName, photoUrl, nirniqId, googleId, supabaseUserId, currentGuestUserId } = req.body;
     const result = authService.loginWithNirniq({
@@ -150,7 +179,7 @@ router.post('/nirniq', (req, res, next) => {
 });
 
 // POST /api/auth/google - Backward compatible alias for Google identity provider
-router.post('/google', (req, res, next) => {
+router.post('/google', authLoginLimiter, (req, res, next) => {
   try {
     const { email, displayName, photoUrl, nirniqId, googleId, supabaseUserId, currentGuestUserId } = req.body;
     const result = authService.loginWithNirniq({
@@ -206,7 +235,7 @@ router.post('/delete-account', authMiddleware, (req, res, next) => {
 });
 
 // POST /api/auth/status - Check whether an account or recovery key is active or permanently deleted
-router.post('/status', (req, res, next) => {
+router.post('/status', authSessionLimiter, (req, res, next) => {
   try {
     const { userId: bodyUserId, recoveryKey } = req.body || {};
     let userId = bodyUserId;
@@ -227,7 +256,7 @@ router.post('/status', (req, res, next) => {
 });
 
 // GET /api/auth/status - Query account status
-router.get('/status', (req, res, next) => {
+router.get('/status', authSessionLimiter, (req, res, next) => {
   try {
     const { userId: qUserId, recoveryKey } = req.query || {};
     let userId = qUserId;
@@ -278,7 +307,7 @@ router.post('/web-delete-request', recoveryRateLimiter, (req, res, next) => {
 });
 
 // GET /api/auth/me - Current authenticated user profile
-router.get('/me', authMiddleware, (req, res, next) => {
+router.get('/me', authSessionLimiter, authMiddleware, (req, res, next) => {
   try {
     const profile = authService.getProfile(req.user.id);
     res.status(200).json({ data: profile });
@@ -288,7 +317,7 @@ router.get('/me', authMiddleware, (req, res, next) => {
 });
 
 // GET /api/auth/lookup/:kithId - Canonical public lookup by Kith ID
-router.get('/lookup/:kithId', authMiddleware, (req, res, next) => {
+router.get('/lookup/:kithId', authSessionLimiter, authMiddleware, (req, res, next) => {
   try {
     const result = authService.lookupByKithId(req.params.kithId);
     res.status(200).json({ data: result });
@@ -309,11 +338,11 @@ function handleUpdatePayment(req, res, next) {
   }
 }
 
-router.put('/payment', authMiddleware, handleUpdatePayment);
-router.post('/payment', authMiddleware, handleUpdatePayment);
+router.put('/payment', authSessionLimiter, authMiddleware, handleUpdatePayment);
+router.post('/payment', authSessionLimiter, authMiddleware, handleUpdatePayment);
 
 // GET /api/auth/users/:userId/upi - Lookup a trip member's configured receiving UPI ID
-router.get('/users/:userId/upi', authMiddleware, (req, res, next) => {
+router.get('/users/:userId/upi', authSessionLimiter, authMiddleware, (req, res, next) => {
   try {
     const result = authService.getUserUpi(req.params.userId, req.user.id);
     res.status(200).json({ data: result });
@@ -322,7 +351,7 @@ router.get('/users/:userId/upi', authMiddleware, (req, res, next) => {
   }
 });
 
-router.get('/upi/:userId', authMiddleware, (req, res, next) => {
+router.get('/upi/:userId', authSessionLimiter, authMiddleware, (req, res, next) => {
   try {
     const result = authService.getUserUpi(req.params.userId, req.user.id);
     res.status(200).json({ data: result });
@@ -332,7 +361,7 @@ router.get('/upi/:userId', authMiddleware, (req, res, next) => {
 });
 
 // POST /api/auth/fcm-token — Register/update FCM token for push notifications
-router.post('/fcm-token', authMiddleware, (req, res, next) => {
+router.post('/fcm-token', authSessionLimiter, authMiddleware, (req, res, next) => {
   try {
     const { token, deviceId, platform } = req.body || {};
     if (!token) return res.status(400).json({ error: { code: 'MISSING_TOKEN', message: 'FCM token required' } });
@@ -373,7 +402,7 @@ router.post('/fcm-token', authMiddleware, (req, res, next) => {
 });
 
 // POST /api/auth/fcm-token/delete — Unregister FCM token (on logout)
-router.post('/fcm-token/delete', authMiddleware, (req, res, next) => {
+router.post('/fcm-token/delete', authSessionLimiter, authMiddleware, (req, res, next) => {
   try {
     const { token } = req.body;
     const db = require('../db/database').db;

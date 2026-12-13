@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../../router/app_router.dart';
 
 import '../../../core/design_system/kith_motion.dart';
 import '../../../core/design_system/kith_responsive.dart';
@@ -374,6 +376,60 @@ class _OfflineSynchronizationSheetState
                       ledgerFingerprint: ledgerFingerprint,
                     ),
                     const SizedBox(height: AppSpacing.lg),
+
+                    if (syncService != null &&
+                        syncService.isSessionExpired &&
+                        syncService.requiresManualAuthRecovery) ...[
+                      Container(
+                        key: const Key('offline_sync_auth_recovery_card'),
+                        margin: const EdgeInsets.only(bottom: AppSpacing.lg),
+                        padding: const EdgeInsets.all(AppSpacing.md),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF2B2010)
+                              : const Color(0xFFFFFBEB),
+                          borderRadius: AppRadius.cardBorder,
+                          border: Border.all(
+                            color: const Color(0xFFD97706).withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              syncService.lastErrorMessage ??
+                                  'Your session has expired. Sign in or restore with your Kith ID to synchronize your changes.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? Colors.white : const Color(0xFF78350F),
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.sm),
+                            FilledButton.icon(
+                              onPressed: () {
+                                final goRouter = GoRouter.maybeOf(context);
+                                Navigator.of(context).maybePop();
+                                if (goRouter != null) {
+                                  goRouter.go('/onboarding');
+                                } else {
+                                  AppRouter.goSafely('/onboarding');
+                                }
+                              },
+                              icon: const Icon(Icons.vpn_key_rounded, size: 17),
+                              label: const Text(
+                                'Sign In / Restore with Kith ID',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _tealPrimary,
+                                foregroundColor: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
 
                     if (quarantinedCount > 0 && syncService != null) ...[
                       _buildSyncIssuesReviewCard(

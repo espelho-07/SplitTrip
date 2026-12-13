@@ -15,6 +15,8 @@ class SecureIdService {
   static const String _recoveryKeySecure = 'kith_secure_recovery_key';
   static const String _sessionTokenPrefix = 'kith_secure_session_token_';
 
+  static const Duration _keystoreTimeout = Duration(milliseconds: 2500);
+
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(
       encryptedSharedPreferences: true,
@@ -26,7 +28,7 @@ class SecureIdService {
   /// Returns null if this is a true first-time install or after factory reset.
   Future<String?> getPersistedGuestId() async {
     try {
-      return await _storage.read(key: _guestIdKey);
+      return await _storage.read(key: _guestIdKey).timeout(_keystoreTimeout);
     } catch (e) {
       debugPrint('[SecureIdService] Read guest ID error: $e');
       return null;
@@ -36,7 +38,7 @@ class SecureIdService {
   /// Reads the persisted recovery key from Android Keystore.
   Future<String?> getPersistedRecoveryKey() async {
     try {
-      return await _storage.read(key: _recoveryKeySecure);
+      return await _storage.read(key: _recoveryKeySecure).timeout(_keystoreTimeout);
     } catch (e) {
       debugPrint('[SecureIdService] Read recovery key error: $e');
       return null;
@@ -50,7 +52,7 @@ class SecureIdService {
       await Future.wait([
         _storage.write(key: _guestIdKey, value: guestId),
         _storage.write(key: _recoveryKeySecure, value: recoveryKey),
-      ]);
+      ]).timeout(_keystoreTimeout);
       if (kDebugMode) {
         debugPrint('[SecureIdService] Guest identity anchored to Keystore.');
       }
@@ -62,7 +64,7 @@ class SecureIdService {
   /// Reads the persisted canonical Kith ID (`KITH-XXXX-XXXX`) from Android Keystore.
   Future<String?> getPersistedKithId() async {
     try {
-      final raw = await _storage.read(key: _kithIdKey);
+      final raw = await _storage.read(key: _kithIdKey).timeout(_keystoreTimeout);
       if (raw == null || raw.isEmpty) return null;
       final normalized = KithIdGenerator.normalize(raw);
       return normalized.isNotEmpty ? normalized : null;
@@ -77,7 +79,7 @@ class SecureIdService {
     final normalized = KithIdGenerator.normalize(kithId);
     if (normalized.isEmpty) return;
     try {
-      await _storage.write(key: _kithIdKey, value: normalized);
+      await _storage.write(key: _kithIdKey, value: normalized).timeout(_keystoreTimeout);
     } catch (e) {
       debugPrint('[SecureIdService] Persist Kith ID error (non-fatal): $e');
     }
@@ -87,7 +89,9 @@ class SecureIdService {
   /// Never logs the session token.
   Future<String?> getPersistedSessionToken(String accountId) async {
     try {
-      return await _storage.read(key: '$_sessionTokenPrefix$accountId');
+      return await _storage
+          .read(key: '$_sessionTokenPrefix$accountId')
+          .timeout(_keystoreTimeout);
     } catch (_) {
       return null;
     }
@@ -97,20 +101,24 @@ class SecureIdService {
   /// Zero logging of secrets.
   Future<void> persistSessionToken(String accountId, String sessionToken) async {
     try {
-      await _storage.write(key: '$_sessionTokenPrefix$accountId', value: sessionToken);
+      await _storage
+          .write(key: '$_sessionTokenPrefix$accountId', value: sessionToken)
+          .timeout(_keystoreTimeout);
     } catch (_) {}
   }
 
   /// Removes guest session token on logout, revocation, or account deletion.
   Future<void> clearSessionToken(String accountId) async {
     try {
-      await _storage.delete(key: '$_sessionTokenPrefix$accountId');
+      await _storage
+          .delete(key: '$_sessionTokenPrefix$accountId')
+          .timeout(_keystoreTimeout);
     } catch (_) {}
   }
 
   Future<void> _safeDelete(String key) async {
     try {
-      await _storage.delete(key: key);
+      await _storage.delete(key: key).timeout(_keystoreTimeout);
     } catch (_) {}
   }
 
@@ -123,14 +131,14 @@ class SecureIdService {
         _safeDelete(_recoveryKeySecure),
       ];
       try {
-        final all = await _storage.readAll();
+        final all = await _storage.readAll().timeout(_keystoreTimeout);
         for (final key in all.keys) {
           if (key.startsWith(_sessionTokenPrefix)) {
             deletes.add(_safeDelete(key));
           }
         }
       } catch (_) {}
-      await Future.wait(deletes);
+      await Future.wait(deletes).timeout(_keystoreTimeout);
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[SecureIdService] Clear error (non-fatal): $e');

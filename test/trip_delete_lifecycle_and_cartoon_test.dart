@@ -176,11 +176,11 @@ void main() {
       routes: [
         GoRoute(
           path: '/home',
-          builder: (_, __) => const Scaffold(body: Center(child: Text('HomeShell'))),
+          builder: (_, _) => const Scaffold(body: Center(child: Text('HomeShell'))),
         ),
         GoRoute(
           path: '/trip/$initialTripId',
-          builder: (_, __) => child,
+          builder: (_, _) => child,
         ),
       ],
     );

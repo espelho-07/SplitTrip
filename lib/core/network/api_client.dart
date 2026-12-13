@@ -10,17 +10,65 @@ class ApiClient {
   String? _authToken;
   void Function(bool isOnline)? onConnectivityChanged;
   void Function(String reason)? onAccountDeleted;
+  void Function()? onUnauthorizedDetected;
+  void Function(Duration retryAfter)? onRateLimited;
+  void Function()? onRefreshSucceeded;
   void Function()? onSessionRevoked;
   Future<String?> Function()? onRefreshSession;
-  Future<String?>? _refreshInFlight;
+  Completer<bool>? _refreshInFlight;
+  String? _lastRefreshedToken;
+  String? _failedRefreshForToken;
+  DateTime? _failedRefreshAt;
+  DateTime? _rateLimitedUntil;
+  DateTime? _loginRateLimitedUntil;
 
   ApiClient({http.Client? httpClient}) : _httpClient = httpClient ?? http.Client();
 
   void setAuthToken(String? token) {
+    if (token != _authToken) {
+      _failedRefreshForToken = null;
+      _failedRefreshAt = null;
+      if (token != null && token.isNotEmpty) {
+        _lastRefreshedToken = token;
+      }
+    }
     _authToken = token;
   }
 
   String? get authToken => _authToken;
+
+  DateTime? get rateLimitedUntil => _rateLimitedUntil;
+
+  Duration? get remainingRateLimitCooldown {
+    final until = _rateLimitedUntil;
+    if (until == null) return null;
+    final diff = until.difference(DateTime.now());
+    if (diff.isNegative || diff == Duration.zero) {
+      _rateLimitedUntil = null;
+      return null;
+    }
+    return diff;
+  }
+
+  Duration? get remainingLoginRateLimitCooldown {
+    final until = _loginRateLimitedUntil;
+    if (until == null) return null;
+    final diff = until.difference(DateTime.now());
+    if (diff.isNegative || diff == Duration.zero) {
+      _loginRateLimitedUntil = null;
+      return null;
+    }
+    return diff;
+  }
+
+  bool get isRateLimited => remainingRateLimitCooldown != null;
+
+  bool get isLoginRateLimited => remainingLoginRateLimitCooldown != null;
+
+  void clearRateLimitCooldown() {
+    _rateLimitedUntil = null;
+    _loginRateLimitedUntil = null;
+  }
 
   Map<String, String> _buildHeaders({Map<String, String>? extraHeaders}) {
     final headers = <String, String>{
@@ -83,29 +131,114 @@ class ApiClient {
     }
   }
 
-  Future<String?> _coalescedRefreshSession() {
+  bool _isLoginAuthEndpoint(String path) {
+    final normalized = path.toLowerCase();
+    return normalized.contains('/auth/kith-login') ||
+        normalized.contains('/auth/recover') ||
+        normalized.contains('/auth/guest') ||
+        normalized.contains('/auth/nirniq') ||
+        normalized.contains('/auth/google');
+  }
+
+  bool _isSessionAuthEndpoint(String path) {
+    final normalized = path.toLowerCase();
+    return normalized.contains('/auth/refresh') ||
+        normalized.contains('/auth/status') ||
+        normalized.contains('/auth/sync-guest');
+  }
+
+  void _guardAuthRateLimit(String path) {
+    if (_isLoginAuthEndpoint(path)) {
+      final remainingLogin = remainingLoginRateLimitCooldown;
+      if (remainingLogin != null) {
+        final retrySec = remainingLogin.inSeconds < 1 ? 1 : remainingLogin.inSeconds;
+        throw ApiException(
+          message:
+              'Too many sign-in attempts. Please retry after $retrySec seconds.',
+          code: 'RATE_LIMIT_EXCEEDED',
+          statusCode: 429,
+          details: {'retryAfterSeconds': retrySec},
+        );
+      }
+      return;
+    }
+
+    if (_isSessionAuthEndpoint(path)) {
+      final remainingSession = remainingRateLimitCooldown;
+      if (remainingSession != null) {
+        final retrySec = remainingSession.inSeconds < 1 ? 1 : remainingSession.inSeconds;
+        throw ApiException(
+          message:
+              'Session sync temporarily paused. Please retry after $retrySec seconds.',
+          code: 'RATE_LIMIT_EXCEEDED',
+          statusCode: 429,
+          details: {'retryAfterSeconds': retrySec},
+        );
+      }
+    }
+  }
+
+  Future<String?> _coalescedRefreshSession({String? failedWithToken}) async {
+    if (isRateLimited) {
+      return null;
+    }
+    if (failedWithToken != null &&
+        failedWithToken.isNotEmpty &&
+        _failedRefreshForToken == failedWithToken &&
+        _failedRefreshAt != null &&
+        DateTime.now().difference(_failedRefreshAt!) < const Duration(seconds: 5)) {
+      return null;
+    }
+    if (_authToken != null &&
+        _authToken!.isNotEmpty &&
+        failedWithToken != null &&
+        _authToken != failedWithToken) {
+      return _authToken;
+    }
+
     final existing = _refreshInFlight;
-    if (existing != null) return existing;
+    if (existing != null) {
+      final ok = await existing.future;
+      return ok ? (_lastRefreshedToken ?? _authToken) : null;
+    }
 
     final refresher = onRefreshSession;
-    if (refresher == null) return Future.value(null);
+    if (refresher == null) return null;
 
-    final future = () async {
-      try {
-        final token = await refresher();
-        if (token != null && token.isNotEmpty) {
-          setAuthToken(token);
-          return token;
+    final completer = Completer<bool>();
+    _refreshInFlight = completer;
+
+    try {
+      final token = await refresher();
+      if (token != null && token.isNotEmpty) {
+        _lastRefreshedToken = token;
+        _failedRefreshForToken = null;
+        _failedRefreshAt = null;
+        setAuthToken(token);
+        onRefreshSucceeded?.call();
+        if (!completer.isCompleted) {
+          completer.complete(true);
         }
-        return null;
-      } catch (_) {
-        return null;
-      } finally {
+        return token;
+      }
+      _failedRefreshForToken = failedWithToken;
+      _failedRefreshAt = DateTime.now();
+      if (!completer.isCompleted) {
+        completer.complete(false);
+      }
+      return null;
+    } catch (_) {
+      _failedRefreshForToken = failedWithToken;
+      _failedRefreshAt = DateTime.now();
+      if (!completer.isCompleted) {
+        completer.complete(false);
+      }
+      return null;
+    } finally {
+      if (identical(_refreshInFlight, completer)) {
         _refreshInFlight = null;
       }
-    }();
-    _refreshInFlight = future;
-    return future;
+    }
   }
 
   bool _isAccountDeletedResponse(http.Response response) {
@@ -126,14 +259,20 @@ class ApiClient {
     Future<http.Response> Function() send, {
     required String path,
   }) async {
+    _guardAuthRateLimit(path);
+    final requestToken = _authToken;
     var response = await send().timeout(_defaultTimeout);
     if (response.statusCode == 401 &&
         !path.contains('/auth/') &&
-        onRefreshSession != null &&
         !_isAccountDeletedResponse(response)) {
-      final freshToken = await _coalescedRefreshSession();
-      if (freshToken != null && freshToken.isNotEmpty) {
-        response = await send().timeout(_defaultTimeout);
+      onUnauthorizedDetected?.call();
+      if (onRefreshSession != null && !isRateLimited) {
+        final freshToken = await _coalescedRefreshSession(
+          failedWithToken: requestToken,
+        );
+        if (freshToken != null && freshToken.isNotEmpty) {
+          response = await send().timeout(_defaultTimeout);
+        }
       }
     }
     return response;
@@ -146,7 +285,7 @@ class ApiClient {
         () => _httpClient.get(uri, headers: _buildHeaders()),
         path: path,
       );
-      return _processResponse(response);
+      return _processResponse(response, requestPath: path);
     } on SocketException catch (_) {
       onConnectivityChanged?.call(false);
       throw const NetworkException(message: 'Unable to reach server. Operating in offline mode.');
@@ -177,7 +316,7 @@ class ApiClient {
         ),
         path: path,
       );
-      return _processResponse(response);
+      return _processResponse(response, requestPath: path);
     } on SocketException catch (_) {
       onConnectivityChanged?.call(false);
       throw const NetworkException(message: 'Unable to reach server. Operating in offline mode.');
@@ -201,7 +340,7 @@ class ApiClient {
         ),
         path: path,
       );
-      return _processResponse(response);
+      return _processResponse(response, requestPath: path);
     } on SocketException catch (_) {
       onConnectivityChanged?.call(false);
       throw const NetworkException(message: 'Unable to reach server. Operating in offline mode.');
@@ -225,7 +364,7 @@ class ApiClient {
         ),
         path: path,
       );
-      return _processResponse(response);
+      return _processResponse(response, requestPath: path);
     } on SocketException catch (_) {
       onConnectivityChanged?.call(false);
       throw const NetworkException(message: 'Unable to reach server. Operating in offline mode.');
@@ -255,7 +394,7 @@ class ApiClient {
         ),
         path: path,
       );
-      return _processResponse(response);
+      return _processResponse(response, requestPath: path);
     } on SocketException catch (_) {
       onConnectivityChanged?.call(false);
       throw const NetworkException(message: 'Unable to reach server. Operating in offline mode.');
@@ -268,7 +407,10 @@ class ApiClient {
     }
   }
 
-  dynamic _processResponse(http.Response response) {
+  dynamic _processResponse(http.Response response, {String requestPath = ''}) {
+    final resolvedPath = requestPath.isNotEmpty
+        ? requestPath
+        : (response.request?.url.path ?? '');
     dynamic decoded;
     try {
       if (response.body.isNotEmpty) {
@@ -308,8 +450,8 @@ class ApiClient {
           onAccountDeleted?.call(message);
           throw AccountDeletedException(message: message, details: details);
         }
-        final reqPath = response.request?.url.path ?? '';
-        if (!reqPath.contains('/auth/')) {
+        if (!resolvedPath.contains('/auth/')) {
+          onUnauthorizedDetected?.call();
           onSessionRevoked?.call();
         }
         throw UnauthorizedException(message: message);
@@ -330,6 +472,15 @@ class ApiClient {
               (decoded is Map<String, dynamic> && decoded['error'] is Map<String, dynamic>
                   ? int.tryParse(decoded['error']['retryAfterSeconds']?.toString() ?? '')
                   : null);
+          final effectiveCooldownSec =
+              (retryAfterSec != null && retryAfterSec > 0) ? retryAfterSec : 60;
+          final cooldown = Duration(seconds: effectiveCooldownSec);
+          if (_isLoginAuthEndpoint(resolvedPath)) {
+            _loginRateLimitedUntil = DateTime.now().add(cooldown);
+          } else {
+            _rateLimitedUntil = DateTime.now().add(cooldown);
+            onRateLimited?.call(cooldown);
+          }
           throw ApiException(
             message: message,
             statusCode: 429,

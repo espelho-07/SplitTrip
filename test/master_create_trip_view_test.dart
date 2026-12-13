@@ -114,16 +114,17 @@ void main() {
 
       expect(createVm.name, 'Goa Villa Retreat');
 
-      // Tap emoji button to expand tray
-      final emojiBtn = find.text('✈️').first;
+      // Tap destination icon badge to expand emoji tray
+      final emojiBtn = find.byKey(const Key('create_trip_destination_badge'));
+      expect(emojiBtn, findsOneWidget);
       await tester.tap(emojiBtn);
       await tester.pumpAndSettle();
 
-      final beachEmoji = find.text('🏖️').first;
-      await tester.tap(beachEmoji);
+      final mountainEmoji = find.text('🏔️').last;
+      await tester.tap(mountainEmoji);
       await tester.pumpAndSettle();
 
-      expect(createVm.emoji, '🏖️');
+      expect(createVm.emoji, '🏔️');
     });
 
     testWidgets('3. Selecting Currency updates currency code via dropdown', (tester) async {

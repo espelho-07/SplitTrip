@@ -205,24 +205,36 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
 
     if (confirm == true) {
       if (!context.mounted) return;
+      final goRouter = GoRouter.maybeOf(context);
       final activeCtx = AppRouter.navigatorKey.currentContext ?? context;
-      final rootNav = Navigator.of(activeCtx, rootNavigator: true);
+      BuildContext? loadingDialogCtx;
+      NavigatorState? dialogNav;
+      var dialogOpen = true;
       showDialog(
         context: activeCtx,
         barrierDismissible: false,
-        builder: (_) => const PopScope(
-          canPop: false,
-          child: Center(
-            child: CircularProgressIndicator(color: AppColors.emeraldPrimary),
-          ),
-        ),
-      );
+        builder: (dlgCtx) {
+          loadingDialogCtx = dlgCtx;
+          dialogNav = Navigator.of(dlgCtx);
+          return const PopScope(
+            canPop: false,
+            child: Center(
+              child: CircularProgressIndicator(color: AppColors.emeraldPrimary),
+            ),
+          );
+        },
+      ).whenComplete(() => dialogOpen = false);
 
       try {
         await authVm.logout();
       } finally {
-        if (rootNav.canPop()) rootNav.pop();
-        AppRouter.router.go('/onboarding');
+        if (dialogOpen &&
+            (loadingDialogCtx?.mounted ?? false) &&
+            (dialogNav?.mounted ?? false) &&
+            dialogNav!.canPop()) {
+          dialogNav!.pop();
+        }
+        AppRouter.goSafely('/onboarding', routerOverride: goRouter);
       }
 
       final rootCtx = AppRouter.navigatorKey.currentContext;
@@ -286,28 +298,40 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
       }
 
       if (!context.mounted) return;
+      final goRouter = GoRouter.maybeOf(context);
       final activeCtx = AppRouter.navigatorKey.currentContext ?? context;
-      final rootNav = Navigator.of(activeCtx, rootNavigator: true);
+      BuildContext? loadingDialogCtx;
+      NavigatorState? dialogNav;
+      var dialogOpen = true;
       showDialog(
         context: activeCtx,
         barrierDismissible: false,
-        builder: (_) => const PopScope(
-          canPop: false,
-          child: Center(
-            child: CircularProgressIndicator(color: AppColors.negativeRedDark),
-          ),
-        ),
-      );
+        builder: (dlgCtx) {
+          loadingDialogCtx = dlgCtx;
+          dialogNav = Navigator.of(dlgCtx);
+          return const PopScope(
+            canPop: false,
+            child: Center(
+              child: CircularProgressIndicator(color: AppColors.negativeRedDark),
+            ),
+          );
+        },
+      ).whenComplete(() => dialogOpen = false);
 
       bool deleted = false;
       try {
         deleted = await authVm.deleteAccountAndPurgeData();
       } finally {
-        if (rootNav.canPop()) rootNav.pop();
+        if (dialogOpen &&
+            (loadingDialogCtx?.mounted ?? false) &&
+            (dialogNav?.mounted ?? false) &&
+            dialogNav!.canPop()) {
+          dialogNav!.pop();
+        }
       }
 
       if (deleted) {
-        AppRouter.router.go('/account-deleted');
+        AppRouter.goSafely('/account-deleted', routerOverride: goRouter);
       } else if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -627,8 +651,19 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
             ),
             _buildMenuItem(
               icon: Icons.cloud_sync_rounded,
+              iconColor: (syncService != null &&
+                      syncService.isSessionExpired &&
+                      syncService.requiresManualAuthRecovery)
+                  ? const Color(0xFFD97706)
+                  : null,
               title: l10n.authCloudSync,
-              subtitle: pendingCount > 0 ? '$pendingCount ${l10n.statusPending}' : l10n.cloudStatusSynced,
+              subtitle: (syncService != null &&
+                      syncService.isSessionExpired &&
+                      syncService.requiresManualAuthRecovery)
+                  ? 'Session expired • Tap to restore'
+                  : (pendingCount > 0
+                      ? '$pendingCount ${l10n.statusPending}'
+                      : l10n.cloudStatusSynced),
               isDark: isDark,
               onTap: () => CloudSyncSheet.show(context),
             ),

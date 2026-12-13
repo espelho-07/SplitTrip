@@ -165,7 +165,16 @@ class SecurityLockService extends ChangeNotifier {
 
   Future<bool> setPin(String newPin) async {
     if (newPin.length != 4) return false;
-    final salt = await _loadOrCreateDeviceSalt(createIfMissing: true);
+    final salt = Uint8List.fromList(
+      List<int>.generate(_saltLengthBytes, (_) => _secureRandom.nextInt(256)),
+    );
+    _cachedSalt = salt;
+    final encodedSalt = base64Encode(salt);
+    try {
+      await _secureStorage.write(key: _pinSaltKey, value: encodedSalt);
+    } catch (_) {
+      await _storage.setString(_pinSaltKey, encodedSalt);
+    }
     final hash = _hashPinPbkdf2(newPin, salt);
     await _storage.setString(_pinHashKey, hash);
     await setAppLockEnabled(true);

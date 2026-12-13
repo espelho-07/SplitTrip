@@ -11,38 +11,37 @@ void main() {
     GoogleFonts.config.allowRuntimeFetching = false;
   });
   group('Airbnb Design Tokens Verification', () {
-    test('Exact Airbnb color tokens match reference spec', () {
-      expect(AppColors.rauschPrimary, const Color(0xFF0F172A));
-      expect(AppColors.rauschGradientEnd, const Color(0xFF1E293B));
-      expect(AppColors.babuTeal, const Color(0xFF0D9488));
+    test('Exact color tokens match design system spec', () {
+      expect(AppColors.rauschPrimary, const Color(0xFF0F766E));
+      expect(AppColors.rauschGradientEnd, const Color(0xFF0D534D));
+      expect(AppColors.babuTeal, const Color(0xFF14B8A6));
       expect(AppColors.goldStar, const Color(0xFFFFB400));
       expect(AppColors.inkPrimary, const Color(0xFF0F172A));
       expect(AppColors.inkSoft, const Color(0xFF334155));
-      expect(AppColors.inkMuted, const Color(0xFF64748B));
+      expect(AppColors.inkMuted, const Color(0xFF475569));
       expect(AppColors.inkDim, const Color(0xFF94A3B8));
       expect(AppColors.borderSubtle, const Color(0xFFE2E8F0));
       expect(AppColors.borderStrong, const Color(0xFFCBD5E1));
       expect(AppColors.canvas, const Color(0xFFFFFFFF));
-      expect(AppColors.surface1, const Color(0xFFF8FAFC));
-      expect(AppColors.surface2, const Color(0xFFF1F5F9));
+      expect(AppColors.surface1, const Color(0xFFF7F7F5));
+      expect(AppColors.surface2, const Color(0xFFEFEFEA));
       expect(AppColors.cardAlt, const Color(0xFFFAFAFA));
-      expect(AppColors.airbnbSuccess, const Color(0xFF16A34A));
+      expect(AppColors.airbnbSuccess, const Color(0xFF059669));
       expect(AppColors.airbnbNegative, const Color(0xFFDC2626));
     });
 
-    test('Exact Airbnb corner radius tokens match reference spec', () {
-      expect(AppRadius.hairline, 4.0);
-      expect(AppRadius.inset, 6.0);
-      expect(AppRadius.button, 8.0);
-      expect(AppRadius.mapCard, 10.0);
-      expect(AppRadius.card, 12.0);
-      expect(AppRadius.sheet, 18.0);
-      expect(AppRadius.modal, 24.0);
-      expect(AppRadius.pill, 9999.0);
+    test('Exact radius tokens match design system spec', () {
+      expect(AppRadius.sm, 8.0);
+      expect(AppRadius.md, 12.0);
+      expect(AppRadius.lg, 18.0);
+      expect(AppRadius.xl, 24.0);
+      expect(AppRadius.xxl, 32.0);
+      expect(AppRadius.full, 999.0);
 
-      expect(AppRadius.buttonBorder, const BorderRadius.all(Radius.circular(8.0)));
-      expect(AppRadius.cardBorder, const BorderRadius.all(Radius.circular(12.0)));
-      expect(AppRadius.pillBorder, const BorderRadius.all(Radius.circular(9999.0)));
+      expect(AppRadius.insetBorder, const BorderRadius.all(Radius.circular(8.0)));
+      expect(AppRadius.buttonBorder, const BorderRadius.all(Radius.circular(12.0)));
+      expect(AppRadius.cardBorder, const BorderRadius.all(Radius.circular(18.0)));
+      expect(AppRadius.pillBorder, const BorderRadius.all(Radius.circular(999.0)));
     });
 
     test('Financial text styles enforce tabular figures', () {
@@ -52,52 +51,47 @@ void main() {
     });
   });
 
-  group('Airbnb UI Component Integration Tests', () {
-    testWidgets('KithSearchBar renders with pill geometry and responds to text', (tester) async {
-      String searched = '';
+  group('Kith UI Component Integration Tests', () {
+    testWidgets('KithSurface renders child and responds to tap', (tester) async {
+      bool tapped = false;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: KithSearchBar(
-              isInteractive: true,
-              title: 'Search trips...',
-              onChanged: (val) => searched = val,
+            body: KithSurface(
+              onTap: () => tapped = true,
+              child: const Text('Goa Vacation'),
             ),
           ),
         ),
       );
 
-      expect(find.byType(KithSearchBar), findsOneWidget);
-      expect(find.byType(TextField), findsOneWidget);
+      expect(find.byType(KithSurface), findsOneWidget);
+      expect(find.text('Goa Vacation'), findsOneWidget);
 
-      await tester.enterText(find.byType(TextField), 'Goa Vacation');
+      await tester.tap(find.byType(KithSurface));
       await tester.pumpAndSettle();
-
-      expect(searched, 'Goa Vacation');
-      expect(find.byIcon(Icons.close_rounded), findsOneWidget);
-
-      // Tap clear button
-      await tester.tap(find.byIcon(Icons.close_rounded));
-      await tester.pumpAndSettle();
-
-      expect(searched, '');
+      expect(tapped, isTrue);
     });
 
-    testWidgets('KithCategoryScroller displays categories and activates selection', (tester) async {
-      String? selected;
-      final items = [
-        const KithCategoryItem(id: 'all', label: 'All', emoji: '✨'),
-        const KithCategoryItem(id: 'food', label: 'Food', emoji: '🍕'),
-        const KithCategoryItem(id: 'stay', label: 'Stay', emoji: '🏨'),
-      ];
+    testWidgets('KithSegmentedControl displays segments and activates selection', (tester) async {
+      String selected = 'all';
 
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: KithCategoryScroller(
-              categories: items,
-              selectedId: 'all',
-              onSelected: (cat) => selected = cat,
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                return KithSegmentedControl<String>(
+                  items: const ['all', 'food', 'stay'],
+                  selectedItem: selected,
+                  labelBuilder: (item) => switch (item) {
+                    'all' => 'All',
+                    'food' => 'Food',
+                    _ => 'Stay',
+                  },
+                  onSelected: (cat) => setState(() => selected = cat),
+                );
+              },
             ),
           ),
         ),

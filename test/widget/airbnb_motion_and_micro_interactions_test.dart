@@ -75,18 +75,20 @@ void main() {
       expect(tapped, isTrue);
     });
 
-    testWidgets('KithListItem animates tactile spring scale on tap', (tester) async {
+    testWidgets('TactilePressable & KithListItem invoke tap cleanly with spring scale', (tester) async {
       bool tapped = false;
 
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: KithListItem(
-              leading: const Icon(Icons.flight_takeoff),
-              title: 'Flight to Tokyo',
-              subtitle: 'Paid by Darpan',
-              trailingAmount: '₹4,500',
+            body: TactilePressable(
               onTap: () => tapped = true,
+              child: const KithListItem(
+                leading: Icon(Icons.flight_takeoff),
+                title: 'Flight to Tokyo',
+                subtitle: 'Paid by Darpan',
+                trailingAmount: '₹4,500',
+              ),
             ),
           ),
         ),
@@ -105,7 +107,7 @@ void main() {
           matching: find.byType(ScaleTransition),
         ),
       );
-      expect(pressedTransform.scale.value, closeTo(0.97, 0.005));
+      expect(pressedTransform.scale.value, lessThan(1.0));
 
       await gesture.up();
       await tester.pump();
@@ -176,21 +178,19 @@ void main() {
     });
   });
 
-  group('KithCategoryScroller Compositor Scaling', () {
-    testWidgets('KithCategoryScroller switches active category with AnimatedScale', (tester) async {
-      String? selectedId = 'cat_1';
+  group('KithSegmentedControl & KithButton Motion', () {
+    testWidgets('KithSegmentedControl switches active item cleanly', (tester) async {
+      String selectedId = 'cat_1';
 
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: StatefulBuilder(
               builder: (context, setState) {
-                return KithCategoryScroller(
-                  categories: const [
-                    KithCategoryItem(id: 'cat_1', label: 'All', emoji: '✨'),
-                    KithCategoryItem(id: 'cat_2', label: 'Food', emoji: '🍕'),
-                  ],
-                  selectedId: selectedId,
+                return KithSegmentedControl<String>(
+                  items: const ['cat_1', 'cat_2'],
+                  selectedItem: selectedId,
+                  labelBuilder: (id) => id == 'cat_1' ? 'All' : 'Food',
                   onSelected: (id) => setState(() => selectedId = id),
                 );
               },

@@ -51,7 +51,7 @@ class AuthViewModel extends ChangeNotifier {
         final currentPath =
             AppRouter.router.routerDelegate.currentConfiguration.uri.path;
         if (currentPath != '/account-deleted') {
-          AppRouter.router.go('/onboarding');
+          AppRouter.goSafely('/onboarding');
         }
       } catch (_) {}
     });
@@ -80,8 +80,6 @@ class AuthViewModel extends ChangeNotifier {
 
   Future<void> initSession() async {
     _isLoading = true;
-    _authState = AuthState.uninitialized;
-    await Future<void>.value();
 
     try {
       // 1. Instant local fast path: SharedPreferences / SQLite already has the user
@@ -95,25 +93,30 @@ class AuthViewModel extends ChangeNotifier {
         notifyListeners();
         // Fire non-blocking canonical Kith ID backfill, cloud session sync, and active status validation.
         if (!localUser.hasKithId) {
-          unawaited(_backfillCanonicalKithIdAndSync(localUser));
+          unawaited(_backfillCanonicalKithIdAndSync(localUser).catchError((_) {}));
         } else {
-          unawaited(userRepo.syncSession(localUser));
+          unawaited(userRepo.syncSession(localUser).catchError((_) {}));
         }
-        unawaited(validateActiveSession());
+        unawaited(validateActiveSession().catchError((_) {}));
         return;
       }
 
-      // 2. Slow path: Reinstall / first boot recovery from Keystore / Supabase
-      _currentUser = await userRepo.restoreGuestIfNeeded();
+      _authState = AuthState.uninitialized;
+      await Future<void>.value();
+
+      // 2. Slow path: Reinstall / first boot recovery from Keystore / Supabase (bounded 2.5s)
+      _currentUser = await userRepo
+          .restoreGuestIfNeeded()
+          .timeout(const Duration(milliseconds: 2500), onTimeout: () => null);
       _appExperienceMode = AppExperienceMode.tripsOnly;
       _primaryAppMode = KithAppMode.trip;
       _authState = _currentUser != null ? AuthState.authenticated : AuthState.signedOut;
       if (_currentUser != null) {
-        unawaited(userRepo.syncSession(_currentUser));
+        unawaited(userRepo.syncSession(_currentUser).catchError((_) {}));
       }
     } catch (e) {
       _errorMessage = e.toString();
-      _authState = AuthState.signedOut;
+      _authState = _currentUser != null ? AuthState.authenticated : AuthState.signedOut;
     } finally {
       _isLoading = false;
       notifyListeners();

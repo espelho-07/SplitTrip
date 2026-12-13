@@ -74,9 +74,11 @@ class _SetPinSheetState extends State<SetPinSheet> {
       await security.setPin(_pin);
       HapticHelper.success();
       if (mounted) {
-        Navigator.pop(context, true);
         widget.onPinSet?.call();
-        ScaffoldMessenger.of(context).showSnackBar(
+        if (Navigator.canPop(context)) {
+          Navigator.pop(context, true);
+        }
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           const SnackBar(content: Text('App Lock PIN set successfully 🔒 ✓')),
         );
       }

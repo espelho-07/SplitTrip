@@ -610,10 +610,12 @@ class _TripMembersViewState extends State<TripMembersView> {
                       color: isDark ? AppColors.darkTextMuted : AppColors.inkMuted,
                     ),
                   ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      if (isCreatorUser) ...[
+                      if (isCreatorUser)
                         TactilePressable(
                           key: ValueKey('rename_virtual_member_btn_${member.id}'),
                           pressedScale: 0.96,
@@ -654,8 +656,6 @@ class _TripMembersViewState extends State<TripMembersView> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                      ],
                       TactilePressable(
                     pressedScale: 0.96,
                     onTap: () {

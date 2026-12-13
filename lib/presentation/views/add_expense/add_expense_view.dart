@@ -8,6 +8,7 @@ import '../../../core/config/feature_flags.dart';
 import '../../../core/design_system/kith_motion.dart';
 import '../../../core/design_system/kith_responsive.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/services/connectivity_service.dart';
 import '../../../core/services/receipt_scanner_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
@@ -330,10 +331,16 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     final expense = await addVm.saveExpense(trip.id);
     if (expense != null && mounted) {
       final syncService = Provider.of<SyncService?>(context, listen: false);
-      final isOffline = syncService?.currentStatus == SyncStatus.offline ||
+      final connService = ConnectivityService.maybeOf(context);
+      final isOffline = (connService != null && !connService.isOnline) ||
+          syncService?.currentStatus == SyncStatus.offline ||
           syncService?.currentStatus == SyncStatus.pending;
       if (isOffline) {
-        await OfflineModeNoticeDialog.showOncePerOfflineSessionIfNeeded(context);
+        await OfflineModeNoticeDialog.showOncePerOfflineSessionIfNeeded(
+          context,
+          connectivityService: connService,
+          syncService: syncService,
+        );
       }
       if (!mounted) return;
       if (Navigator.canPop(context)) {
@@ -2071,15 +2078,20 @@ class _AddExpenseViewState extends State<AddExpenseView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                l10n.expensePaidByHeader,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.7,
-                  color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+              Flexible(
+                child: Text(
+                  l10n.expensePaidByHeader,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7,
+                    color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               InkWell(
                 onTap: () {
                   HapticHelper.selection();
@@ -2178,41 +2190,47 @@ class _AddExpenseViewState extends State<AddExpenseView> {
             const SizedBox(height: 14),
             Divider(height: 1, color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle),
             const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'PAID AMOUNTS (${addVm.payerAmountsInPaise.length} PAYERS)',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.5,
-                    color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
-                  ),
-                ),
-                GestureDetector(
-                  onTap: () {
-                    HapticHelper.light();
-                    addVm.distributeEqualAmongPayers();
-                    setState(() {});
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: activeColor.withValues(alpha: isDark ? 0.2 : 0.1),
-                      borderRadius: BorderRadius.circular(6),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  Text(
+                    'PAID AMOUNTS (${addVm.payerAmountsInPaise.length} PAYERS)',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.5,
+                      color: isDark ? AppColors.darkTextMuted : const Color(0xFF64748B),
                     ),
-                    child: Text(
-                      'Split Paid Equally',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: activeColor,
+                  ),
+                  GestureDetector(
+                    onTap: () {
+                      HapticHelper.light();
+                      addVm.distributeEqualAmongPayers();
+                      setState(() {});
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: activeColor.withValues(alpha: isDark ? 0.2 : 0.1),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        'Split Paid Equally',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: activeColor,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(height: 8),
             for (final member in activeMembers.where((m) => addVm.payerAmountsInPaise.containsKey(m.id)))
@@ -2291,30 +2309,36 @@ class _AddExpenseViewState extends State<AddExpenseView> {
                 ),
               ),
             const SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Total Paid: ${CurrencyFormatter.formatPaise(totalPaidPaise, currencyCode: trip.currencyCode)}',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: isMatching ? AppColors.positiveGreenLight : Colors.orange,
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  Text(
+                    'Total Paid: ${CurrencyFormatter.formatPaise(totalPaidPaise, currencyCode: trip.currencyCode)}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: isMatching ? AppColors.positiveGreenLight : Colors.orange,
+                    ),
                   ),
-                ),
-                Text(
-                  isMatching
-                      ? '✓ Matches Total'
-                      : (remainingPaise > 0
-                          ? 'Remaining: ${CurrencyFormatter.formatPaise(remainingPaise, currencyCode: trip.currencyCode)} left'
-                          : 'Exceeds: ${CurrencyFormatter.formatPaise(-remainingPaise, currencyCode: trip.currencyCode)} over'),
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: isMatching ? AppColors.positiveGreenLight : (remainingPaise > 0 ? Colors.orange : AppColors.negativeRedDark),
+                  Text(
+                    isMatching
+                        ? '✓ Matches Total'
+                        : (remainingPaise > 0
+                            ? 'Remaining: ${CurrencyFormatter.formatPaise(remainingPaise, currencyCode: trip.currencyCode)} left'
+                            : 'Exceeds: ${CurrencyFormatter.formatPaise(-remainingPaise, currencyCode: trip.currencyCode)} over'),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: isMatching ? AppColors.positiveGreenLight : (remainingPaise > 0 ? Colors.orange : AppColors.negativeRedDark),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ],
@@ -2485,15 +2509,20 @@ class _AddExpenseViewState extends State<AddExpenseView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                '${l10n.expenseSplitOptionHeader} ($count / ${trip.members.where((m) => !m.isMerged).length})',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.8,
-                  color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+              Flexible(
+                child: Text(
+                  '${l10n.expenseSplitOptionHeader} ($count / ${trip.members.where((m) => !m.isMerged).length})',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               GestureDetector(
                 onTap: () {
                   HapticHelper.light();
@@ -3459,15 +3488,18 @@ class _AddExpenseViewState extends State<AddExpenseView> {
               color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
             ),
             const SizedBox(width: 8),
-            Text(
-              '${l10n.translate('add_expense_date_label')}: $dateStr',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: isDark ? AppColors.darkTextPrimary : const Color(0xFF334155),
+            Expanded(
+              child: Text(
+                '${l10n.translate('add_expense_date_label')}: $dateStr',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? AppColors.darkTextPrimary : const Color(0xFF334155),
+                ),
               ),
             ),
-            const Spacer(),
             Icon(
               Icons.arrow_forward_ios_rounded,
               size: 11,

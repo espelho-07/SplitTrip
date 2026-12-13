@@ -62,6 +62,7 @@ class ActiveTripHeroCard extends StatelessWidget {
               children: [
                 // Emoji container + Live status badge
                 Expanded(
+                  flex: 2,
                   child: Row(
                     children: [
                       Hero(
@@ -69,8 +70,8 @@ class ActiveTripHeroCard extends StatelessWidget {
                         child: Material(
                           type: MaterialType.transparency,
                           child: Container(
-                            width: 48,
-                            height: 48,
+                            width: context.isCompactPhone ? 40 : 48,
+                            height: context.isCompactPhone ? 40 : 48,
                             decoration: BoxDecoration(
                               color: Colors.white.withValues(alpha: 0.24),
                               shape: BoxShape.circle,
@@ -89,12 +90,12 @@ class ActiveTripHeroCard extends StatelessWidget {
                             alignment: Alignment.center,
                             child: Text(
                               trip.emoji,
-                              style: const TextStyle(fontSize: 24),
+                              style: TextStyle(fontSize: context.isCompactPhone ? 20 : 24),
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      SizedBox(width: context.isCompactPhone ? 8 : 12),
                       Flexible(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -167,30 +168,34 @@ class ActiveTripHeroCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
 
                 // Started Date Chip
                 Flexible(
-                  flex: 0,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.28),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.3),
-                        width: 0.8,
+                  flex: 1,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.28),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.3),
+                          width: 0.8,
+                        ),
                       ),
-                    ),
-                    child: Text(
-                      DateFormatter.formatTripActiveDate(trip.startedAt),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
+                      child: Text(
+                        DateFormatter.formatTripActiveDate(trip.startedAt),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),

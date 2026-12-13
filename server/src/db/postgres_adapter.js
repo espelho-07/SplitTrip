@@ -21,7 +21,7 @@ class PostgresAdapter {
     this.pool = new Pool({
       connectionString: this.connectionString,
       ssl: isCloud ? { rejectUnauthorized } : false,
-      max: 10,
+      max: Number(process.env.PG_POOL_MAX) || 25,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 8000,
       statement_timeout: 10000,

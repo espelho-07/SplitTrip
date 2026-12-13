@@ -427,6 +427,7 @@ class P2PSyncService {
 
 
   final BleDiscoveryService _bleService;
+  final bool autoStartEnabled;
   StreamSubscription<BleDiscoveredEvent>? _bleSubscription;
 
   LocalStorageService get storage => _storage;
@@ -436,6 +437,7 @@ class P2PSyncService {
     this._syncService, {
     String? deviceId,
     BleDiscoveryService? bleService,
+    this.autoStartEnabled = true,
   })  : _deviceId = (deviceId != null && deviceId.isNotEmpty)
             ? deviceId
             : _storage.getDeviceId(),

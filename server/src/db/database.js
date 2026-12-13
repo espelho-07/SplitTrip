@@ -288,8 +288,19 @@ class Database {
         }
       } else if (action === 'insert' || action === 'update') {
         if (tableName === 'users' && record.id) {
-          this.pgAdapter.query(
-            `INSERT INTO users (id, kith_id, display_name, avatar_url, recovery_key_hash, is_guest, email, google_id, created_at, last_active_at)
+          const params = [
+            record.id,
+            record.kithId || null,
+            record.displayName || 'Guest',
+            record.avatarUrl || null,
+            record.recoveryKeyHash || record.recoveryKey || 'none',
+            record.isGuest !== undefined ? record.isGuest : true,
+            record.email || null,
+            record.googleId || null,
+            record.createdAt || new Date().toISOString(),
+            record.lastActiveAt || new Date().toISOString(),
+          ];
+          const sql = `INSERT INTO users (id, kith_id, display_name, avatar_url, recovery_key_hash, is_guest, email, google_id, created_at, last_active_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
              ON CONFLICT (id) DO UPDATE SET
                kith_id = COALESCE(users.kith_id, EXCLUDED.kith_id),
@@ -297,20 +308,17 @@ class Database {
                avatar_url = EXCLUDED.avatar_url,
                email = EXCLUDED.email,
                google_id = COALESCE(EXCLUDED.google_id, users.google_id),
-               last_active_at = EXCLUDED.last_active_at`,
-            [
-              record.id,
-              record.kithId || null,
-              record.displayName || 'Guest',
-              record.avatarUrl || null,
-              record.recoveryKeyHash || record.recoveryKey || 'none',
-              record.isGuest !== undefined ? record.isGuest : true,
-              record.email || null,
-              record.googleId || null,
-              record.createdAt || new Date().toISOString(),
-              record.lastActiveAt || new Date().toISOString(),
-            ]
-          ).catch((err) => this._logMirrorError(tableName, err));
+               last_active_at = EXCLUDED.last_active_at`;
+          this.pgAdapter.query(sql, params).catch((err) => {
+            if (err && err.code === '23505' && String(err.detail || err.message || '').includes('kith_id')) {
+              const fallbackKithId = this._generateUniqueKithId(record.recoveryKey);
+              const retryParams = [...params];
+              retryParams[1] = fallbackKithId;
+              this.pgAdapter.query(sql, retryParams).catch((retryErr) => this._logMirrorError(tableName, retryErr));
+            } else {
+              this._logMirrorError(tableName, err);
+            }
+          });
         } else if (tableName === 'sessions' && record.id && record.token && record.userId) {
           this.pgAdapter.query(
             `INSERT INTO sessions (id, token, user_id, created_at, expires_at)

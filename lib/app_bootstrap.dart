@@ -1,11 +1,12 @@
 import 'dart:async';
-import 'dart:ui' show PlatformDispatcher;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/config/app_config.dart';
 import 'core/config/feature_flags.dart';
@@ -23,7 +24,9 @@ import 'core/services/connectivity_service.dart';
 import 'core/services/fcm_service.dart';
 import 'core/services/kith_widget_service.dart';
 import 'core/services/play_in_app_update_service.dart';
+import 'core/services/secure_id_service.dart';
 import 'core/services/security_lock_service.dart';
+import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
 import 'data/repositories/expense_repository.dart';
 import 'data/repositories/trip_repository.dart';
@@ -62,12 +65,16 @@ import 'presentation/viewmodels/trip_detail_viewmodel.dart';
 import 'presentation/viewmodels/version_viewmodel.dart';
 import 'presentation/views/security/app_lock_screen.dart';
 
+/// Hard per-step ceiling during cold boot so slow SQLite WAL recovery,
+/// Android Keystore reads, or offline backends never stall the first frame.
+const Duration kStartupStepTimeout = Duration(milliseconds: 2500);
+
 /// Shared application bootstrap parameterized by [flavor] (`AppFlavor.main` vs `AppFlavor.beta`).
 ///
 /// Cold-start critical path keeps only `WidgetsFlutterBinding.ensureInitialized()`,
-/// overlay style, and local SQLite/SharedPreferences hydration before `runApp()`.
-/// Heavy SDKs (Firebase/FCM, Supabase, Workmanager, BLE/P2P, version checks) are
-/// deferred into `addPostFrameCallback` so the first frame renders immediately.
+/// overlay style, and bounded local storage hydration before `runApp()`.
+/// Heavy SDKs, remote session validation, NotificationService, and sync flush run
+/// asynchronously inside `addPostFrameCallback` so the first frame renders immediately.
 Future<void> bootstrapAndRunKithApp(AppFlavor flavor) async {
   WidgetsFlutterBinding.ensureInitialized();
   AppConfig.setFlavor(flavor);
@@ -106,17 +113,58 @@ Future<void> bootstrapAndRunKithApp(AppFlavor flavor) async {
     ),
   );
 
-  // Initialize Local-First Persistent Storage & Services (WAL SQLite + SharedPreferences)
-  final storageService = await LocalStorageService.init();
-  final migrationRunner = LocalMigrationRunner(storageService);
-  if (storageService.databaseService?.isMigratedFromSharedPreferences() != true) {
-    await migrationRunner.runPendingMigrations();
+  final rootWidget = await buildKithAppRoot(flavor);
+  runApp(rootWidget);
+}
+
+/// Builds the configured [KithApp] dependency tree with immediate local-first routing
+/// and strict [startupTimeout] guards around local storage, secure token reads,
+/// notifications, and post-frame remote sync.
+@visibleForTesting
+Future<Widget> buildKithAppRoot(
+  AppFlavor flavor, {
+  Future<LocalStorageService> Function()? storageInitializer,
+  Future<String?> Function(String accountId)? secureTokenReader,
+  Future<void> Function()? notificationInitOverride,
+  Future<void> Function()? remoteSyncOverride,
+  Future<void> Function()? firebaseInitOverride,
+  ApiClient? apiClientOverride,
+  ConnectivityService Function(ApiClient apiClient, SyncService syncService)?
+      connectivityServiceFactory,
+  GlobalKey<NavigatorState>? navigatorKeyOverride,
+  bool enableExternalSdks = true,
+  Duration startupTimeout = kStartupStepTimeout,
+}) async {
+  AppConfig.setFlavor(flavor);
+
+  // 1. Initialize Local-First Storage with strict 2.5s ceiling & bare SharedPreferences fallback
+  late LocalStorageService storageService;
+  try {
+    final future = storageInitializer != null
+        ? storageInitializer()
+        : LocalStorageService.init(stepTimeout: startupTimeout);
+    storageService = await future.timeout(startupTimeout);
+  } catch (e) {
+    debugPrint('[Bootstrap] Storage init fallback after timeout/error: $e');
+    final prefs = await SharedPreferences.getInstance().timeout(startupTimeout);
+    storageService = LocalStorageService(prefs);
   }
 
-  final savedServerUrl = storageService.getSavedServerUrl();
-  if (savedServerUrl != null && savedServerUrl.isNotEmpty) {
-    AppConfig.setCustomServerUrl(savedServerUrl);
+  final migrationRunner = LocalMigrationRunner(storageService);
+  if (storageService.databaseService?.isMigratedFromSharedPreferences() != true) {
+    try {
+      await migrationRunner.runPendingMigrations().timeout(startupTimeout);
+    } catch (e) {
+      debugPrint('[Bootstrap] Local migration notice: $e');
+    }
   }
+
+  try {
+    final savedServerUrl = storageService.getSavedServerUrl();
+    if (savedServerUrl != null && savedServerUrl.isNotEmpty) {
+      AppConfig.setCustomServerUrl(savedServerUrl);
+    }
+  } catch (_) {}
 
   // Initialize Feature Flags Engine (flavor defaults + locally cached remote overrides)
   final featureFlags = FeatureFlags(
@@ -126,20 +174,63 @@ Future<void> bootstrapAndRunKithApp(AppFlavor flavor) async {
   FeatureFlags.setInstance(featureFlags);
 
   // Initialize Networking & Realtime Clients (defer WebSocket connect until post-frame)
-  final apiClient = ApiClient();
+  final apiClient = apiClientOverride ?? ApiClient();
   final realtimeClient = kith_realtime.RealtimeClient();
 
+  // Pre-warm persisted auth token without ever letting Keystore hang cold boot
+  try {
+    final savedUserMap = storageService.getSavedUser();
+    if (savedUserMap != null) {
+      var token =
+          savedUserMap['anonymousToken']?.toString() ??
+          savedUserMap['token']?.toString() ??
+          '';
+      final accountId =
+          savedUserMap['accountId']?.toString() ??
+          savedUserMap['id']?.toString() ??
+          '';
+      if (token.isEmpty && accountId.isNotEmpty) {
+        token = await (secureTokenReader != null
+                ? secureTokenReader(accountId)
+                : SecureIdService().getPersistedSessionToken(accountId))
+            .timeout(startupTimeout, onTimeout: () => null) ??
+            '';
+      }
+      if (token.isNotEmpty) {
+        apiClient.setAuthToken(token);
+        realtimeClient.setAuthToken(token);
+      }
+    }
+  } catch (e) {
+    debugPrint('[Bootstrap] Token pre-warm notice: $e');
+  }
+
+  // Configure immediate local-first entry route directly from local storage
+  final initialRoute = AppRouter.configureInitialRouteFromStorage(storageService);
+  final GoRouter? isolatedRouter = navigatorKeyOverride != null
+      ? AppRouter.createRouter(
+          initialLocation: initialRoute,
+          customNavigatorKey: navigatorKeyOverride,
+        )
+      : null;
+
   final syncService = SyncService(storageService);
-  final connectivityService = ConnectivityService(
-    apiClient: apiClient,
-    syncService: syncService,
-  );
+  final connectivityService = connectivityServiceFactory != null
+      ? connectivityServiceFactory(apiClient, syncService)
+      : ConnectivityService(
+          apiClient: apiClient,
+          syncService: syncService,
+        );
   ConnectivityService.setInstance(connectivityService);
 
   // Cross-ViewModel reactive event bus (wired into SyncService, cascade orchestrator, & repos)
   final appEventBus = AppEventBus();
 
-  final p2pSyncService = P2PSyncService(storageService, syncService);
+  final p2pSyncService = P2PSyncService(
+    storageService,
+    syncService,
+    autoStartEnabled: enableExternalSdks,
+  );
 
   // ── 4-Layer Cascade Offline Sync Engine ────────────────────────────────────
   final bleGattSyncLayer = BleGattSyncLayer(
@@ -209,15 +300,26 @@ Future<void> bootstrapAndRunKithApp(AppFlavor flavor) async {
   );
 
   apiClient.onConnectivityChanged = (isOnline) {
-    connectivityService.reportConnectivity(isOnline);
-    syncService.handleConnectivityChange(isOnline);
-    if (!isOnline) {
-      realtimeClient.disconnect();
-    } else {
+    if (isOnline) {
+      connectivityService.reportConnectivity(true);
+      syncService.handleConnectivityChange(true);
       if (!realtimeClient.isConnected) {
         realtimeClient.connect();
       }
+      return;
     }
+
+    // Never allow a cold-starting / 502 / 504 / timeout backend error to falsely
+    // mark an active 5G/4G/Wi-Fi device offline. Re-verify via lightweight 2s probe first.
+    unawaited(() async {
+      final hasInternet = await connectivityService.refreshConnectivity(
+        forceProbe: true,
+      );
+      if (!hasInternet) {
+        syncService.handleConnectivityChange(false);
+        realtimeClient.disconnect();
+      }
+    }());
   };
 
   final widgetService = KithWidgetService(storage: storageService);
@@ -235,8 +337,10 @@ Future<void> bootstrapAndRunKithApp(AppFlavor flavor) async {
     notificationService: notificationService,
   );
   fcmService.onNavigate = (route) {
-    AppRouter.router.go(route);
+    AppRouter.goSafely(route, routerOverride: isolatedRouter);
   };
+
+  final authViewModel = AuthViewModel(userRepo: userRepo);
 
   // Track BLE/P2P mesh runtime state against FeatureFlags.enableBleMeshSync
   bool wasBleEnabled = featureFlags.enableBleMeshSync;
@@ -245,77 +349,145 @@ Future<void> bootstrapAndRunKithApp(AppFlavor flavor) async {
     if (nowEnabled != wasBleEnabled) {
       wasBleEnabled = nowEnabled;
       if (nowEnabled) {
-        unawaited(p2pSyncService.start());
+        if (enableExternalSdks) {
+          unawaited(p2pSyncService.start());
+        }
       } else {
         unawaited(p2pSyncService.stop());
       }
     }
   });
 
-  // Defer non-critical SDK & background services until after first frame renders to maximize cold-start speed
+  // Defer session validation, NotificationService, SDK init & remote sync strictly
+  // until after the first frame renders so cold start never blocks or goes black.
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    unawaited(() async {
-      try {
-        await Firebase.initializeApp();
-        FcmService.registerBackgroundHandler();
-        await fcmService.init();
-      } catch (e) {
-        debugPrint('[Firebase/FCM] Deferred init notice: $e');
-      }
-    }());
-    if (SupabaseConfig.isConfigured) {
+    if (enableExternalSdks || firebaseInitOverride != null) {
+      unawaited(() async {
+        try {
+          if (firebaseInitOverride != null) {
+            await firebaseInitOverride().timeout(startupTimeout);
+          } else {
+            await Firebase.initializeApp().timeout(startupTimeout);
+            FcmService.registerBackgroundHandler();
+            await fcmService.init().timeout(startupTimeout);
+          }
+        } catch (e) {
+          debugPrint('[Firebase/FCM] Deferred init notice: $e');
+        }
+      }());
+    }
+
+    if (enableExternalSdks && SupabaseConfig.isConfigured) {
       unawaited(() async {
         try {
           await Supabase.initialize(
             url: SupabaseConfig.url,
             anonKey: SupabaseConfig.anonKey, // ignore: deprecated_member_use
-          );
+          ).timeout(startupTimeout);
         } catch (e) {
           debugPrint('[Supabase] Deferred init notice: $e');
         }
       }());
     }
-    realtimeClient.connect();
-    unawaited(notificationService.init());
+
     unawaited(() async {
       try {
-        await BackgroundSyncWorker.initialize();
-        await BackgroundSyncWorker.registerPeriodicSync();
+        await (notificationInitOverride != null
+                ? notificationInitOverride()
+                : notificationService.init())
+            .timeout(startupTimeout);
       } catch (e) {
-        debugPrint('[WorkManager] Registration notice: $e');
+        debugPrint('[NotificationService] Deferred init notice: $e');
       }
     }());
-    syncService.startPeriodicSync(apiClient);
-    if (featureFlags.enableOfflineMutations) {
-      unawaited(syncService.flushOutbox(
-        apiClient: apiClient,
-        force: false,
-        retryQuarantined: true,
-      ));
-    }
-    if (featureFlags.enableBleMeshSync) {
-      unawaited(p2pSyncService.start());
-    }
-    unawaited(appVersionService.checkVersion());
-    unawaited(featureFlags.refreshFromRemote(
-      apiClient: apiClient,
-      fetchVersionEndpoint: false,
-    ));
-    unawaited(widgetService.checkInitialDeepLink());
 
-    final currentUser = authService.getCurrentUser();
-    if (currentUser != null) {
-      if (!currentUser.hasKithId) {
-        unawaited(authService.ensureCanonicalKithId());
-      }
-      final cachedTrips = tripRepo.getCachedTrips();
-      unawaited(widgetService.syncSnapshot(
-        currentUser: currentUser,
-        trips: cachedTrips,
-      ));
-    } else {
-      unawaited(widgetService.syncSnapshot(currentUser: null));
+    if (enableExternalSdks) {
+      realtimeClient.connect();
+      unawaited(() async {
+        try {
+          await BackgroundSyncWorker.initialize().timeout(startupTimeout);
+          await BackgroundSyncWorker.registerPeriodicSync().timeout(startupTimeout);
+        } catch (e) {
+          debugPrint('[WorkManager] Registration notice: $e');
+        }
+      }());
     }
+
+    // Background session restoration & cloud sync — bounded and fully exception-safe
+    unawaited(() async {
+      try {
+        final hadLocalUserBeforeSync = authViewModel.isAuthenticated;
+        await authViewModel.initSession().timeout(startupTimeout);
+        if (!hadLocalUserBeforeSync && authViewModel.isAuthenticated) {
+          AppRouter.goSafely('/home', routerOverride: isolatedRouter);
+        }
+      } catch (e) {
+        debugPrint('[Bootstrap] Background session validation notice: $e');
+      }
+    }());
+
+    if (remoteSyncOverride != null) {
+      unawaited(() async {
+        try {
+          await remoteSyncOverride().timeout(startupTimeout);
+        } catch (e) {
+          debugPrint('[Bootstrap] Remote sync override notice: $e');
+        }
+      }());
+    } else if (enableExternalSdks) {
+      syncService.startPeriodicSync(apiClient);
+      if (featureFlags.enableOfflineMutations) {
+        unawaited(syncService.flushOutbox(
+          apiClient: apiClient,
+          force: false,
+          retryQuarantined: true,
+        ).timeout(startupTimeout).catchError((Object e) {
+          debugPrint('[Bootstrap] Post-frame outbox flush notice: $e');
+        }));
+      }
+      if (featureFlags.enableBleMeshSync) {
+        unawaited(p2pSyncService.start().catchError((Object e) {
+          debugPrint('[Bootstrap] BLE mesh start notice: $e');
+        }));
+      }
+      unawaited(appVersionService.checkVersion().timeout(startupTimeout).catchError((Object e) {
+        debugPrint('[Bootstrap] Version check notice: $e');
+        return null;
+      }));
+      unawaited(featureFlags.refreshFromRemote(
+        apiClient: apiClient,
+        fetchVersionEndpoint: false,
+      ).timeout(startupTimeout).catchError((Object e) {
+        debugPrint('[Bootstrap] Feature flag refresh notice: $e');
+      }));
+      unawaited(() async {
+        try {
+          await widgetService.checkInitialDeepLink().timeout(startupTimeout);
+        } catch (e) {
+          debugPrint('[Bootstrap] Deep link check notice: $e');
+        }
+      }());
+    }
+
+    unawaited(() async {
+      try {
+        final currentUser = authService.getCurrentUser();
+        if (currentUser != null) {
+          if (!currentUser.hasKithId) {
+            unawaited(authService.ensureCanonicalKithId().catchError((_) => null));
+          }
+          final cachedTrips = tripRepo.getCachedTrips();
+          await widgetService.syncSnapshot(
+            currentUser: currentUser,
+            trips: cachedTrips,
+          ).timeout(startupTimeout);
+        } else {
+          await widgetService.syncSnapshot(currentUser: null).timeout(startupTimeout);
+        }
+      } catch (e) {
+        debugPrint('[Bootstrap] Widget snapshot notice: $e');
+      }
+    }());
   });
 
   // Initialize Administration Services
@@ -327,8 +499,7 @@ Future<void> bootstrapAndRunKithApp(AppFlavor flavor) async {
   final adminAuditService = AdminAuditService();
   final analyticsService = AnalyticsService();
 
-  runApp(
-    MultiProvider(
+  return MultiProvider(
       providers: [
         ChangeNotifierProvider<FeatureFlags>.value(value: featureFlags),
         ChangeNotifierProvider<ConnectivityService>.value(value: connectivityService),
@@ -354,7 +525,7 @@ Future<void> bootstrapAndRunKithApp(AppFlavor flavor) async {
         ChangeNotifierProvider(create: (_) => CurrencyViewModel(storage: storageService)),
         ChangeNotifierProvider(create: (_) => ThemeViewModel(storage: storageService)),
         ChangeNotifierProvider(create: (_) => LocaleViewModel(storage: storageService)),
-        ChangeNotifierProvider(create: (_) => AuthViewModel(userRepo: userRepo)),
+        ChangeNotifierProvider<AuthViewModel>.value(value: authViewModel),
         ChangeNotifierProvider<PlayInAppUpdateService>.value(value: playInAppUpdateService),
         ChangeNotifierProvider(
           create: (_) => VersionViewModel(
@@ -428,19 +599,22 @@ Future<void> bootstrapAndRunKithApp(AppFlavor flavor) async {
           ),
         ),
       ],
-      child: const KithApp(),
-    ),
-  );
+      child: KithApp(routerConfig: isolatedRouter),
+    );
 }
 
 class KithApp extends StatefulWidget {
-  const KithApp({super.key});
+  final GoRouter? routerConfig;
+
+  const KithApp({super.key, this.routerConfig});
 
   @override
   State<KithApp> createState() => _KithAppState();
 }
 
 class _KithAppState extends State<KithApp> with WidgetsBindingObserver {
+  DateTime? _lastResumeRefreshAt;
+
   @override
   void initState() {
     super.initState();
@@ -458,9 +632,11 @@ class _KithAppState extends State<KithApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
     if (state == AppLifecycleState.paused) {
-      final security = context.read<SecurityLockService>();
-      security.lock();
+      try {
+        context.read<SecurityLockService>().lock();
+      } catch (_) {}
       try {
         final flags = context.read<FeatureFlags>();
         final syncService = context.read<SyncService>();
@@ -470,28 +646,67 @@ class _KithAppState extends State<KithApp> with WidgetsBindingObserver {
             apiClient: apiClient,
             force: false,
             retryQuarantined: false,
-          ));
+          ).catchError((_) {}));
         }
       } catch (_) {}
     } else if (state == AppLifecycleState.resumed) {
-      final versionVm = context.read<VersionViewModel>();
-      versionVm.checkForUpdates();
+      // Immediately clear false offline banners on resume if 5G/Wi-Fi is active
+      try {
+        final connectivity = context.read<ConnectivityService>();
+        unawaited(
+          connectivity
+              .refreshConnectivity(forceProbe: true)
+              .catchError((_) => connectivity.isOnline),
+        );
+      } catch (_) {}
+
+      final now = DateTime.now();
+      if (_lastResumeRefreshAt != null &&
+          now.difference(_lastResumeRefreshAt!) < const Duration(seconds: 2)) {
+        return;
+      }
+      _lastResumeRefreshAt = now;
+
+      try {
+        final versionVm = context.read<VersionViewModel>();
+        unawaited(
+          versionVm
+              .checkForUpdates()
+              .timeout(kStartupStepTimeout)
+              .catchError((_) {}),
+        );
+      } catch (_) {}
       try {
         final flags = context.read<FeatureFlags>();
         final apiClient = context.read<ApiClient>();
-        unawaited(flags.refreshFromRemote(
-          apiClient: apiClient,
-          fetchVersionEndpoint: false,
-        ));
+        unawaited(
+          flags
+              .refreshFromRemote(
+                apiClient: apiClient,
+                fetchVersionEndpoint: false,
+              )
+              .timeout(kStartupStepTimeout)
+              .catchError((_) {}),
+        );
       } catch (_) {}
       try {
         final authVm = context.read<AuthViewModel>();
-        unawaited(authVm.validateActiveSession());
+        unawaited(
+          authVm
+              .validateActiveSession()
+              .timeout(kStartupStepTimeout)
+              .catchError((_) {}),
+        );
       } catch (_) {}
       try {
         final syncService = context.read<SyncService>();
         final apiClient = context.read<ApiClient>();
-        unawaited(syncService.onAppResumed(apiClient: apiClient));
+        unawaited(
+          syncService
+              .onAppResumed(apiClient: apiClient)
+              .timeout(kStartupStepTimeout)
+              .catchError((_) {}),
+        );
       } catch (_) {}
     }
   }
@@ -501,6 +716,7 @@ class _KithAppState extends State<KithApp> with WidgetsBindingObserver {
     final themeMode = context.select<ThemeViewModel, ThemeMode>((vm) => vm.themeMode);
     final locale = context.select<LocaleViewModel, Locale>((vm) => vm.locale);
     final isLocked = context.select<SecurityLockService, bool>((s) => s.isLocked);
+    final activeRouter = widget.routerConfig ?? AppRouter.router;
 
     return MaterialApp.router(
       title: AppConfig.displayAppName,
@@ -516,11 +732,18 @@ class _KithAppState extends State<KithApp> with WidgetsBindingObserver {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      routerConfig: AppRouter.router,
+      routerConfig: activeRouter,
       builder: (context, child) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final fallbackSurface = Scaffold(
+          backgroundColor: isDark ? const Color(0xFF080C0E) : const Color(0xFFF8FAFC),
+          body: const Center(
+            child: CircularProgressIndicator(color: AppColors.emeraldPrimary),
+          ),
+        );
         return Stack(
           children: [
-            ?child,
+            child ?? fallbackSurface,
             if (isLocked) const AppLockScreen(),
           ],
         );

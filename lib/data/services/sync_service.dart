@@ -440,9 +440,14 @@ class SyncService {
   bool _isSessionExpired = false;
   bool _isAuthPaused = false;
   bool _isRefreshingSession = false;
+  bool _requiresManualAuthRecovery = false;
+  DateTime? _rateLimitedUntil;
   AuthService? _authService;
   Future<bool> Function()? _sessionRefresher;
   StreamSubscription<GuestUser>? _authRestoredSub;
+  final Expando<bool> _boundCircuitBreakerClients = Expando<bool>(
+    'kith_sync_cb_clients',
+  );
   String? _lastErrorMessage;
   bool _isNearbyPeerSyncing = false;
   bool _backOnlineNoticeVisible = false;
@@ -475,6 +480,20 @@ class SyncService {
 
   bool get isSessionExpired => _isSessionExpired;
   bool get isAuthPaused => _isAuthPaused;
+  bool get requiresManualAuthRecovery =>
+      _requiresManualAuthRecovery || (_authService?.requiresManualAuthRecovery ?? false);
+  DateTime? get rateLimitedUntil => _rateLimitedUntil;
+  bool get isRateLimited {
+    final until = _rateLimitedUntil;
+    final localLimited = until != null && DateTime.now().isBefore(until);
+    if (!localLimited && until != null) {
+      _rateLimitedUntil = null;
+    }
+    final apiLimited = _registeredApiClient?.isRateLimited ?? false;
+    return localLimited || apiLimited;
+  }
+
+  bool get isSyncPaused => _isAuthPaused || isRateLimited;
   String? get lastErrorMessage => _lastErrorMessage;
   bool get isNearbyPeerSyncing => _isNearbyPeerSyncing;
   bool get isBackOnlineNoticeVisible => _backOnlineNoticeVisible;
@@ -500,10 +519,56 @@ class SyncService {
 
   SyncService(this._storage) {
     _storage.addOnClearDataListener(() {
-      // Refresh status without destroying pending mutations in SQLite outbox
-      _setStatus(SyncStatus.synced);
+      // Preserve session/error status if unsynced outbox items remain waiting for restore
+      if (getPendingMutations(includeQuarantined: true).isEmpty) {
+        _isAuthPaused = false;
+        _isSessionExpired = false;
+        _requiresManualAuthRecovery = false;
+        _lastErrorMessage = null;
+        _setStatus(SyncStatus.synced);
+      }
     });
     _recoverInterruptedInFlightMutations();
+  }
+
+  static const Set<String> _staleAuthPayloadKeys = {
+    'token',
+    'anonymousToken',
+    'anonymous_token',
+    'authToken',
+    'auth_token',
+    'authorization',
+    'bearerToken',
+  };
+
+  /// Removes any cached auth/session token keys from an outbox payload so
+  /// network requests always send the dynamic current `Authorization` header.
+  static Map<String, dynamic> stripStaleAuthFields(Map<String, dynamic> raw) {
+    final cleaned = Map<String, dynamic>.from(raw);
+    for (final key in _staleAuthPayloadKeys) {
+      cleaned.remove(key);
+    }
+    return cleaned;
+  }
+
+  /// Decodes JWT `exp` locally (when [token] is a 3-part JWT) to detect
+  /// already-expired session tokens before dispatching outbox mutations.
+  static bool isJwtTokenExpired(String? token, {DateTime? now}) {
+    if (token == null) return false;
+    final trimmed = token.trim();
+    final parts = trimmed.split('.');
+    if (parts.length != 3) return false;
+    try {
+      final normalized = base64Url.normalize(parts[1]);
+      final jsonStr = utf8.decode(base64Url.decode(normalized));
+      final payload = jsonDecode(jsonStr);
+      if (payload is Map && payload['exp'] is num) {
+        final expSec = (payload['exp'] as num).toInt();
+        final nowSec = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+        return expSec <= nowSec + 5;
+      }
+    } catch (_) {}
+    return false;
   }
 
   /// Recovers any stale `IN_FLIGHT` outbox rows back to `PENDING` on startup.
@@ -567,14 +632,71 @@ class SyncService {
 
   /// Attaches [AuthService] so `401` errors attempt one silent token refresh first
   /// and explicit user sign-in automatically clears [isAuthPaused] and flushes.
+  void _bindApiClientCircuitBreaker(ApiClient client) {
+    if (_boundCircuitBreakerClients[client] == true) return;
+    _boundCircuitBreakerClients[client] = true;
+
+    final prevUnauth = client.onUnauthorizedDetected;
+    client.onUnauthorizedDetected = () {
+      pauseForAuth();
+      prevUnauth?.call();
+    };
+
+    final prevRateLimited = client.onRateLimited;
+    client.onRateLimited = (Duration retryAfter) {
+      pauseForRateLimit(retryAfter);
+      prevRateLimited?.call(retryAfter);
+    };
+
+    final prevRefreshSucceeded = client.onRefreshSucceeded;
+    client.onRefreshSucceeded = () {
+      resumeAfterRefresh();
+      prevRefreshSucceeded?.call();
+    };
+  }
+
+  /// Immediately halts background outbox and polling retries on `401`
+  /// without emitting a transient status banner flicker.
+  void pauseForAuth() {
+    _isAuthPaused = true;
+    _reconnectBackoffTimer?.cancel();
+    _reconnectBackoffTimer = null;
+    _reconnectAttempt = 0;
+  }
+
+  /// Immediately halts all background sync retries for the server's `Retry-After` window.
+  void pauseForRateLimit(Duration retryAfter, {String? message}) {
+    final seconds = retryAfter.inSeconds < 1 ? 1 : retryAfter.inSeconds;
+    final candidateUntil = DateTime.now().add(Duration(seconds: seconds));
+    if (_rateLimitedUntil == null || candidateUntil.isAfter(_rateLimitedUntil!)) {
+      _rateLimitedUntil = candidateUntil;
+    }
+    _isAuthPaused = true;
+    _reconnectBackoffTimer?.cancel();
+    _reconnectBackoffTimer = null;
+    _reconnectAttempt = 0;
+    _lastErrorMessage =
+        message ?? 'Rate limited. Retrying after $seconds seconds.';
+    _setStatus(SyncStatus.error);
+  }
+
+  /// Clears in-flight auth pause once silent token renewal succeeds (unless rate-limited).
+  void resumeAfterRefresh() {
+    if (isRateLimited) return;
+    _isAuthPaused = false;
+    _isSessionExpired = false;
+    _requiresManualAuthRecovery = false;
+    _lastErrorMessage = null;
+  }
+
   void attachAuthService(
     AuthService authService, {
     ApiClient? apiClient,
   }) {
     _authService = authService;
-    if (apiClient != null) {
-      _registeredApiClient = apiClient;
-    }
+    final targetClient = apiClient ?? authService.apiClient;
+    _registeredApiClient = targetClient;
+    _bindApiClientCircuitBreaker(targetClient);
     _sessionRefresher = () => authService.refreshSession();
     _authRestoredSub?.cancel();
     _authRestoredSub = authService.sessionRestoredStream.listen((user) {
@@ -590,12 +712,17 @@ class SyncService {
   /// Clears terminal `401` pause state after user re-authentication and flushes
   /// pending and retryable failed/quarantined mutations once.
   Future<void> onSessionRestored([ApiClient? apiClient]) async {
+    final client = apiClient ?? _registeredApiClient;
+    if (client != null && client.isRateLimited) {
+      return;
+    }
+    _rateLimitedUntil = null;
     _isAuthPaused = false;
     _isSessionExpired = false;
+    _requiresManualAuthRecovery = false;
     _lastErrorMessage = null;
     _reconnectAttempt = 0;
 
-    final client = apiClient ?? _registeredApiClient;
     if (client == null || _isRefreshingSession || _tripLocks.containsKey('__outbox_queue__')) {
       return;
     }
@@ -670,13 +797,27 @@ class SyncService {
     final client = apiClient ?? _registeredApiClient;
     if (client == null) return;
     _registeredApiClient = client;
+    _bindApiClientCircuitBreaker(client);
+    if (isRateLimited || client.isRateLimited) {
+      _isAuthPaused = true;
+      _reconnectBackoffTimer?.cancel();
+      _reconnectBackoffTimer = null;
+      return;
+    }
     if (_isAuthPaused) {
-      // Attempt silent recovery on resume before keeping the expired banner up.
+      if (_isSessionExpired) {
+        return;
+      }
+      // Attempt silent recovery on resume only if session wasn't marked expired,
+      // and only resume when a genuinely different/new token is obtained.
       bool recovered = false;
+      final previousToken = client.authToken;
       if (_authService != null) {
         try {
           final validUser = await _authService!.ensureValidSession();
-          if (validUser != null && validUser.anonymousToken.isNotEmpty) {
+          if (validUser != null &&
+              validUser.anonymousToken.isNotEmpty &&
+              validUser.anonymousToken != previousToken) {
             client.setAuthToken(validUser.anonymousToken);
             recovered = true;
           }
@@ -693,17 +834,18 @@ class SyncService {
     }
     try {
       final hasInternet = _connectivityService != null
-          ? await _connectivityService!.hasActiveInternet()
+          ? await _connectivityService!.refreshConnectivity(forceProbe: true)
           : await client.checkServerReachability();
       if (hasInternet) {
         _connectivityService?.reportConnectivity(true);
         handleConnectivityChange(true);
-        if (getPendingMutations(includeQuarantined: true).isNotEmpty) {
-          unawaited(flushOutbox(
-            apiClient: client,
+        if (getPendingMutations(includeQuarantined: true).isNotEmpty &&
+            !isSyncPaused) {
+          await flushQueue(
+            client,
             force: true,
             retryQuarantined: true,
-          ));
+          );
         } else {
           unawaited(client.wakeUpBackendInBackground());
         }
@@ -731,7 +873,7 @@ class SyncService {
 
   void _scheduleReconnectFlushWithBackoff([ApiClient? apiClient]) {
     final client = apiClient ?? _registeredApiClient;
-    if (client == null || _isAuthPaused) return;
+    if (client == null || isSyncPaused || client.isRateLimited) return;
     _reconnectBackoffTimer?.cancel();
     final idx = _reconnectAttempt < _reconnectBackoffMs.length
         ? _reconnectAttempt
@@ -739,14 +881,16 @@ class SyncService {
     final delayMs = _reconnectBackoffMs[idx];
     _reconnectAttempt++;
     _reconnectBackoffTimer = Timer(Duration(milliseconds: delayMs), () async {
-      if (_isAuthPaused || getPendingMutations(includeQuarantined: true).isEmpty) {
+      if (isSyncPaused ||
+          client.isRateLimited ||
+          getPendingMutations(includeQuarantined: true).isEmpty) {
         return;
       }
       try {
         final reachable = await client.checkServerReachability(
           timeout: const Duration(seconds: 2),
         );
-        if (_isAuthPaused) return;
+        if (isSyncPaused || client.isRateLimited) return;
         if (reachable) {
           await flushQueue(client, force: true, retryQuarantined: true);
         } else {
@@ -759,12 +903,12 @@ class SyncService {
   }
 
   Future<void> _verifyHealthAndFlushOnReconnect(ApiClient client) async {
-    if (_isAuthPaused) return;
+    if (isSyncPaused || client.isRateLimited) return;
     try {
       final reachable = await client.checkServerReachability(
         timeout: const Duration(seconds: 2),
       );
-      if (_isAuthPaused) return;
+      if (isSyncPaused || client.isRateLimited) return;
       if (reachable) {
         _connectivityService?.reportConnectivity(true);
         await flushQueue(client, force: true, retryQuarantined: true);
@@ -783,9 +927,11 @@ class SyncService {
     Duration interval = const Duration(seconds: 15),
   }) {
     _registeredApiClient = apiClient;
+    _bindApiClientCircuitBreaker(apiClient);
     _periodicSyncTimer?.cancel();
     _periodicSyncTimer = Timer.periodic(interval, (_) {
-      if (!_isAuthPaused &&
+      if (!isSyncPaused &&
+          !apiClient.isRateLimited &&
           !isProcessing &&
           getPendingMutations(includeQuarantined: false).isNotEmpty) {
         unawaited(flushQueue(_registeredApiClient!));
@@ -959,16 +1105,18 @@ class SyncService {
 
   /// Reactively responds to network connectivity status changes detected by ApiClient or NetworkMonitor.
   void handleConnectivityChange(bool isOnline) {
-    if (_isAuthPaused) {
+    if (isSyncPaused) {
       _reconnectBackoffTimer?.cancel();
       _reconnectBackoffTimer = null;
       _reconnectAttempt = 0;
       if (!isOnline) {
         _wasOfflineInSession = true;
       } else if (getPendingMutations(includeQuarantined: false).isNotEmpty) {
-        _isSessionExpired = true;
-        _lastErrorMessage ??=
-            'Your session has expired. Sign in again to synchronize your changes.';
+        if (!isRateLimited) {
+          _isSessionExpired = true;
+          _lastErrorMessage ??=
+              'Your session has expired. Sign in again to synchronize your changes.';
+        }
         _setStatus(SyncStatus.error);
       }
       return;
@@ -1042,7 +1190,7 @@ class SyncService {
           logicalTimestampMs: now.millisecondsSinceEpoch,
         );
 
-    final enrichedPayload = Map<String, dynamic>.from(payload)
+    final enrichedPayload = stripStaleAuthFields(payload)
       ..putIfAbsent('clientMutationId', () => resolvedClientMutationId)
       ..putIfAbsent('client_mutation_id', () => resolvedClientMutationId);
 
@@ -1062,87 +1210,91 @@ class SyncService {
       );
     }
 
-    final queue = getAllMutations();
+    final queuedOrExisting = await runWithTripLock<SyncMutation>('__outbox_queue__', () async {
+      final queue = getAllMutations();
 
-    // Prevent queueing an identical pending client_mutation_id twice for the same operation type
-    final existingIdx = queue.indexWhere((m) =>
-        m.clientMutationId == resolvedClientMutationId &&
-        m.type == type &&
-        m.outboxStatus != OutboxStatus.acked);
-    if (existingIdx != -1) {
-      return queue[existingIdx];
-    }
+      // Prevent queueing an identical pending client_mutation_id twice for the same operation type
+      final existingIdx = queue.indexWhere((m) =>
+          m.clientMutationId == resolvedClientMutationId &&
+          m.type == type &&
+          m.outboxStatus != OutboxStatus.acked);
+      if (existingIdx != -1) {
+        return queue[existingIdx];
+      }
 
-    final resolvedDependsOn = Set<String>.from(dependsOn ?? const []);
+      final resolvedDependsOn = Set<String>.from(dependsOn ?? const []);
 
-    // Automatic Causal Dependency Resolution:
-    // Preserves causal ordering so child operations never sync before parent entities
-    if (targetTripId != null && targetTripId.isNotEmpty) {
-      if (type != MutationType.createTrip) {
-        // Any mutation on a trip depends on its initial trip creation mutation if still pending
-        for (final pending in queue) {
-          if (pending.type == MutationType.createTrip &&
-              (pending.payload['id'] == targetTripId || pending.idempotencyKey == targetTripId)) {
-            resolvedDependsOn.add(pending.id);
+      // Automatic Causal Dependency Resolution:
+      // Preserves causal ordering so child operations never sync before parent entities
+      if (targetTripId != null && targetTripId.isNotEmpty) {
+        if (type != MutationType.createTrip) {
+          // Any mutation on a trip depends on its initial trip creation mutation if still pending
+          for (final pending in queue) {
+            if (pending.type == MutationType.createTrip &&
+                (pending.payload['id'] == targetTripId || pending.idempotencyKey == targetTripId)) {
+              resolvedDependsOn.add(pending.id);
+            }
+          }
+        }
+
+        // Sequential expense operations: update and delete depend on earlier mutations for the same expense
+        final expenseId = (payload['id'] ?? payload['expenseId'])?.toString();
+        if (expenseId != null && expenseId.isNotEmpty &&
+            (type == MutationType.updateExpense || type == MutationType.deleteExpense)) {
+          for (final pending in queue) {
+            if ((pending.type == MutationType.addExpense || pending.type == MutationType.updateExpense) &&
+                (pending.payload['id'] == expenseId || pending.idempotencyKey == expenseId)) {
+              resolvedDependsOn.add(pending.id);
+            }
+          }
+        }
+
+        // Member additions before expense creation: if adding an expense, depend on any pending member additions for this trip
+        if (type == MutationType.addExpense) {
+          for (final pending in queue) {
+            if (pending.tripId == targetTripId && pending.type == MutationType.addMember) {
+              resolvedDependsOn.add(pending.id);
+            }
+          }
+        }
+
+        // Trip completion or member removal depends on preceding pending mutations for this trip
+        if (type == MutationType.updateTripLifecycle || type == MutationType.removeMember) {
+          for (final pending in queue) {
+            if (pending.tripId == targetTripId && pending.id != mutationId) {
+              resolvedDependsOn.add(pending.id);
+            }
           }
         }
       }
 
-      // Sequential expense operations: update and delete depend on earlier mutations for the same expense
-      final expenseId = (payload['id'] ?? payload['expenseId'])?.toString();
-      if (expenseId != null && expenseId.isNotEmpty &&
-          (type == MutationType.updateExpense || type == MutationType.deleteExpense)) {
-        for (final pending in queue) {
-          if ((pending.type == MutationType.addExpense || pending.type == MutationType.updateExpense) &&
-              (pending.payload['id'] == expenseId || pending.idempotencyKey == expenseId)) {
-            resolvedDependsOn.add(pending.id);
-          }
-        }
-      }
+      final created = SyncMutation(
+        id: mutationId,
+        clientMutationId: resolvedClientMutationId,
+        idempotencyKey: idempotencyKey ?? resolvedClientMutationId,
+        userId: effectiveUserId,
+        type: type,
+        payload: enrichedPayload,
+        createdAt: now,
+        dependsOn: resolvedDependsOn.toList(),
+        syncState: SyncState.localPending,
+        outboxStatus: OutboxStatus.pending,
+        originDeviceId: _storage.getDeviceId(),
+      );
 
-      // Member additions before expense creation: if adding an expense, depend on any pending member additions for this trip
-      if (type == MutationType.addExpense) {
-        for (final pending in queue) {
-          if (pending.tripId == targetTripId && pending.type == MutationType.addMember) {
-            resolvedDependsOn.add(pending.id);
-          }
-        }
-      }
-
-      // Trip completion or member removal depends on preceding pending mutations for this trip
-      if (type == MutationType.updateTripLifecycle || type == MutationType.removeMember) {
-        for (final pending in queue) {
-          if (pending.tripId == targetTripId && pending.id != mutationId) {
-            resolvedDependsOn.add(pending.id);
-          }
-        }
-      }
-    }
-
-    final mutation = SyncMutation(
-      id: mutationId,
-      clientMutationId: resolvedClientMutationId,
-      idempotencyKey: idempotencyKey ?? resolvedClientMutationId,
-      userId: effectiveUserId,
-      type: type,
-      payload: enrichedPayload,
-      createdAt: now,
-      dependsOn: resolvedDependsOn.toList(),
-      syncState: SyncState.localPending,
-      outboxStatus: OutboxStatus.pending,
-      originDeviceId: _storage.getDeviceId(),
-    );
-
-    queue.add(mutation);
-    await _storage.saveMutationQueue(queue.map((m) => m.toJson()).toList());
-    _notifyOutboxChanged();
+      queue.add(created);
+      await _storage.saveMutationQueue(queue.map((m) => m.toJson()).toList());
+      _notifyOutboxChanged();
+      return created;
+    });
+    final mutation = queuedOrExisting;
 
     // Circuit-breaker & offline guard: keep mutation safely queued without flickering or firing network retries
     // while auth-paused or while the device is offline.
     final isDeviceOffline =
         (_connectivityService != null && !_connectivityService!.isOnline) ||
         _currentStatus == SyncStatus.offline;
-    if (_isAuthPaused) {
+    if (isSyncPaused) {
       return mutation;
     }
     if (isDeviceOffline) {
@@ -2276,31 +2428,106 @@ class SyncService {
     return promoted;
   }
 
-  /// Public self-healing outbox flush that ensures a valid auth session,
-  /// promotes retryable `FAILED` / `QUARANTINED` mutations, and flushes in
-  /// topological order.
-  Future<void> flushOutbox({
-    ApiClient? apiClient,
-    bool force = true,
-    bool retryQuarantined = true,
+  /// Checks cached token validity and silently renews the session token via
+  /// stored `kithId` + credentials before dispatching queued outbox rows.
+  Future<bool> _attemptSilentSessionHeal(
+    ApiClient client, {
+    bool proactiveEvenWithOpaqueToken = false,
   }) async {
-    final client = apiClient ?? _registeredApiClient;
-    if (client == null) return;
-    _registeredApiClient = client;
+    if (isRateLimited || client.isRateLimited) {
+      _isAuthPaused = true;
+      return false;
+    }
+
     if (_authService != null) {
+      if (!_authService!.hasSilentRenewalCredentials) {
+        _requiresManualAuthRecovery = true;
+        _isAuthPaused = true;
+        _isSessionExpired = true;
+        _lastErrorMessage =
+            'Your session has expired. Sign in or restore with your Kith ID to synchronize your changes.';
+        _setStatus(SyncStatus.error);
+        return false;
+      }
+
+      final needsRefresh =
+          proactiveEvenWithOpaqueToken ||
+          _isAuthPaused ||
+          _isSessionExpired ||
+          client.authToken == null ||
+          client.authToken!.isEmpty ||
+          isJwtTokenExpired(client.authToken);
+      if (!needsRefresh) return true;
+
+      _isRefreshingSession = true;
       try {
         final validUser = await _authService!.ensureValidSession();
         if (validUser != null && validUser.anonymousToken.isNotEmpty) {
           client.setAuthToken(validUser.anonymousToken);
+          _authService!.realtimeClient?.setAuthToken(validUser.anonymousToken);
           _isAuthPaused = false;
           _isSessionExpired = false;
+          _requiresManualAuthRecovery = false;
           _lastErrorMessage = null;
+          return true;
         }
-      } catch (_) {}
-    } else if (_sessionRefresher != null &&
-        (_isAuthPaused ||
-            client.authToken == null ||
-            client.authToken!.isEmpty)) {
+      } catch (_) {
+        // Handled cleanly below
+      } finally {
+        _isRefreshingSession = false;
+      }
+
+      if (client.isRateLimited || isRateLimited) {
+        _isAuthPaused = true;
+        return false;
+      }
+
+      _isAuthPaused = true;
+      _isSessionExpired = true;
+      _requiresManualAuthRecovery = _authService!.requiresManualAuthRecovery;
+      _lastErrorMessage = _requiresManualAuthRecovery
+          ? 'Your session has expired. Sign in or restore with your Kith ID to synchronize your changes.'
+          : 'Your session has expired. Sign in again to synchronize your changes.';
+      _setStatus(SyncStatus.error);
+      return false;
+    }
+
+    final needsRefresh =
+        _isAuthPaused ||
+        _isSessionExpired ||
+        client.authToken == null ||
+        client.authToken!.isEmpty ||
+        isJwtTokenExpired(client.authToken);
+    if (!needsRefresh) return true;
+
+    if (client.onRefreshSession != null) {
+      _isRefreshingSession = true;
+      try {
+        final freshToken = await client.onRefreshSession!();
+        if (freshToken != null && freshToken.isNotEmpty) {
+          client.setAuthToken(freshToken);
+          _isAuthPaused = false;
+          _isSessionExpired = false;
+          _requiresManualAuthRecovery = false;
+          _lastErrorMessage = null;
+          return true;
+        }
+      } catch (_) {
+      } finally {
+        _isRefreshingSession = false;
+      }
+      if (!client.isRateLimited && !isRateLimited) {
+        _isAuthPaused = true;
+        _isSessionExpired = true;
+        _lastErrorMessage =
+            'Your session has expired. Sign in again to synchronize your changes.';
+        _setStatus(SyncStatus.error);
+      }
+      return false;
+    }
+
+    if (_sessionRefresher != null) {
+      _isRefreshingSession = true;
       try {
         final refreshed = await _sessionRefresher!();
         if (refreshed) {
@@ -2312,9 +2539,72 @@ class SyncService {
           }
           _isAuthPaused = false;
           _isSessionExpired = false;
+          _requiresManualAuthRecovery = false;
           _lastErrorMessage = null;
+          return true;
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        _isRefreshingSession = false;
+      }
+    }
+
+    if (_isAuthPaused || _isSessionExpired) {
+      _setStatus(SyncStatus.error);
+      return false;
+    }
+    return true;
+  }
+
+  /// Public self-healing outbox flush that ensures a valid auth session,
+  /// promotes retryable `FAILED` / `QUARANTINED` mutations, and flushes in
+  /// topological order.
+  Future<void> flushOutbox({
+    ApiClient? apiClient,
+    bool force = true,
+    bool retryQuarantined = true,
+  }) async {
+    final client = apiClient ?? _registeredApiClient;
+    if (client == null) return;
+    _registeredApiClient = client;
+    _bindApiClientCircuitBreaker(client);
+    if (isRateLimited || client.isRateLimited) {
+      _isAuthPaused = true;
+      _reconnectBackoffTimer?.cancel();
+      _reconnectBackoffTimer = null;
+      return;
+    }
+    final hasPendingWork =
+        getPendingMutations(includeQuarantined: retryQuarantined).isNotEmpty;
+    if (_isAuthPaused && _isSessionExpired) {
+      if (!force && _requiresManualAuthRecovery) {
+        debugPrint(
+          '[SyncService] Skipping background flushOutbox while awaiting manual Kith ID recovery.',
+        );
+        return;
+      }
+      if (hasPendingWork || force) {
+        final healed = await _attemptSilentSessionHeal(
+          client,
+          proactiveEvenWithOpaqueToken: true,
+        );
+        if (!healed) return;
+      } else {
+        return;
+      }
+    } else if (hasPendingWork) {
+      final shouldHealProactively =
+          _authService != null ||
+          client.authToken == null ||
+          client.authToken!.isEmpty ||
+          isJwtTokenExpired(client.authToken);
+      if (shouldHealProactively) {
+        final ok = await _attemptSilentSessionHeal(
+          client,
+          proactiveEvenWithOpaqueToken: _authService != null,
+        );
+        if (!ok) return;
+      }
     }
     await flushQueue(client, force: force, retryQuarantined: retryQuarantined);
   }
@@ -2325,22 +2615,22 @@ class SyncService {
     bool retryQuarantined = false,
   }) async {
     _registeredApiClient = apiClient;
-    if (_isAuthPaused) {
-      debugPrint('[SyncService] Skipping flushQueue while auth-paused (awaiting sign-in).');
+    _bindApiClientCircuitBreaker(apiClient);
+    if (isSyncPaused || apiClient.isRateLimited) {
+      debugPrint('[SyncService] Skipping flushQueue while auth-paused or rate-limited.');
       return;
     }
     return runWithTripLock('__outbox_queue__', () async {
-      if (_isAuthPaused) {
+      if (isSyncPaused || apiClient.isRateLimited) {
         return;
       }
-      if (_authService != null &&
-          (apiClient.authToken == null || apiClient.authToken!.isEmpty)) {
-        try {
-          final validUser = await _authService!.ensureValidSession();
-          if (validUser != null && validUser.anonymousToken.isNotEmpty) {
-            apiClient.setAuthToken(validUser.anonymousToken);
-          }
-        } catch (_) {}
+      if (apiClient.authToken == null ||
+          apiClient.authToken!.isEmpty ||
+          isJwtTokenExpired(apiClient.authToken)) {
+        final healed = await _attemptSilentSessionHeal(apiClient);
+        if (!healed && (isSyncPaused || apiClient.isRateLimited)) {
+          return;
+        }
       }
       final activeUser = _storage.getSavedUser();
       final activeUserId = activeUser?['id'] as String? ?? activeUser?['accountId'] as String?;
@@ -2412,6 +2702,7 @@ class SyncService {
         } else {
           _isAuthPaused = false;
           _isSessionExpired = false;
+          _requiresManualAuthRecovery = false;
           _lastErrorMessage = null;
           _setStatus(SyncStatus.synced);
       await _recordLastSyncSuccess();
@@ -2492,8 +2783,11 @@ class SyncService {
               }
             }
           } on NetworkException catch (_) {
-            _wasOfflineInSession = true;
-            _lastErrorMessage = 'No internet connection. Changes saved locally.';
+            final deviceHasInternet = _connectivityService != null &&
+                await _connectivityService!.refreshConnectivity(forceProbe: false);
+            _lastErrorMessage = deviceHasInternet
+                ? 'Backend warming up or temporarily unreachable. Retrying shortly.'
+                : 'No internet connection. Changes saved locally.';
             await _updateMutationAttempt(
               mutation.id,
               mutation.retryCount + 1,
@@ -2501,7 +2795,13 @@ class SyncService {
               syncState: SyncState.localPending,
             );
             if (tId != null) blockedTripIds.add(tId);
-            _setStatus(SyncStatus.offline);
+            if (deviceHasInternet) {
+              _setStatus(SyncStatus.reconnecting);
+              _scheduleReconnectFlushWithBackoff(apiClient);
+            } else {
+              _wasOfflineInSession = true;
+              _setStatus(SyncStatus.offline);
+            }
             break;
           } on AccountDeletedException catch (e) {
             debugPrint('[SyncService] Global account deletion encountered during flush: $e');
@@ -2525,11 +2825,14 @@ class SyncService {
               debugPrint(
                 '[SyncService] Rate limited (429). Pausing background sync retries.',
               );
-              _isAuthPaused = true;
-              _reconnectBackoffTimer?.cancel();
-              _reconnectBackoffTimer = null;
-              _reconnectAttempt = 0;
-              _setStatus(SyncStatus.error);
+              final retrySec = (e.details is Map &&
+                      e.details['retryAfterSeconds'] is int)
+                  ? (e.details['retryAfterSeconds'] as int)
+                  : (apiClient.remainingRateLimitCooldown?.inSeconds ?? 60);
+              pauseForRateLimit(
+                Duration(seconds: retrySec < 1 ? 1 : retrySec),
+                message: e.message,
+              );
               await _updateMutationAttempt(
                 mutation.id,
                 mutation.retryCount,
@@ -2542,7 +2845,14 @@ class SyncService {
               bool refreshedAndSucceeded = false;
               ApiException? retryApiError;
 
-              if (!attemptedSessionRefresh && _sessionRefresher != null) {
+              // ApiClient already performs a single-flight silent refresh on 401 when wired.
+              // Only invoke _sessionRefresher here if ApiClient did not already handle refresh.
+              final apiAlreadyHandledRefresh = apiClient.onRefreshSession != null;
+              if (!attemptedSessionRefresh &&
+                  !apiAlreadyHandledRefresh &&
+                  _sessionRefresher != null &&
+                  !isRateLimited &&
+                  !apiClient.isRateLimited) {
                 attemptedSessionRefresh = true;
                 bool refreshed = false;
                 _isRefreshingSession = true;
@@ -2580,8 +2890,13 @@ class SyncService {
                     }
                     refreshedAndSucceeded = true;
                   } on NetworkException catch (_) {
-                    _wasOfflineInSession = true;
-                    _lastErrorMessage = 'No internet connection. Changes saved locally.';
+                    final deviceHasInternet = _connectivityService != null &&
+                        await _connectivityService!.refreshConnectivity(
+                          forceProbe: false,
+                        );
+                    _lastErrorMessage = deviceHasInternet
+                        ? 'Backend warming up or temporarily unreachable. Retrying shortly.'
+                        : 'No internet connection. Changes saved locally.';
                     await _updateMutationAttempt(
                       mutation.id,
                       mutation.retryCount + 1,
@@ -2589,7 +2904,13 @@ class SyncService {
                       syncState: SyncState.localPending,
                     );
                     if (tId != null) blockedTripIds.add(tId);
-                    _setStatus(SyncStatus.offline);
+                    if (deviceHasInternet) {
+                      _setStatus(SyncStatus.reconnecting);
+                      _scheduleReconnectFlushWithBackoff(apiClient);
+                    } else {
+                      _wasOfflineInSession = true;
+                      _setStatus(SyncStatus.offline);
+                    }
                     break;
                   } on ApiException catch (retryEx) {
                     retryApiError = retryEx;
@@ -2624,11 +2945,14 @@ class SyncService {
               );
               _isSessionExpired = true;
               _isAuthPaused = true;
+              _requiresManualAuthRecovery =
+                  _authService != null && _authService!.requiresManualAuthRecovery;
               _reconnectBackoffTimer?.cancel();
               _reconnectBackoffTimer = null;
               _reconnectAttempt = 0;
-              _lastErrorMessage =
-                  'Your session has expired. Sign in again to synchronize your changes.';
+              _lastErrorMessage = _requiresManualAuthRecovery
+                  ? 'Your session has expired. Sign in or restore with your Kith ID to synchronize your changes.'
+                  : 'Your session has expired. Sign in again to synchronize your changes.';
               _setStatus(SyncStatus.error);
               await _updateMutationAttempt(
                 mutation.id,
@@ -2865,7 +3189,9 @@ class SyncService {
             .toList();
 
         if (remainingActionable.isEmpty) {
+          _isAuthPaused = false;
           _isSessionExpired = false;
+          _requiresManualAuthRecovery = false;
           _lastErrorMessage = null;
           if (remainingQuarantined.isNotEmpty) {
             _setStatus(SyncStatus.error);
@@ -3006,7 +3332,10 @@ class SyncService {
     int? lastSyncedVersion,
   }) async {
     final client = apiClient ?? _registeredApiClient;
-    if (client == null || _isAuthPaused || tripId.trim().isEmpty) {
+    if (client == null ||
+        isSyncPaused ||
+        client.isRateLimited ||
+        tripId.trim().isEmpty) {
       return null;
     }
 
@@ -3154,7 +3483,7 @@ class SyncService {
     String accountId, {
     ApiClient? apiClient,
   }) async {
-    if (_isAuthPaused) {
+    if (isSyncPaused) {
       return TripSyncReport(
         tripId: accountId,
         timestamp: DateTime.now(),
@@ -3632,7 +3961,7 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
     ApiClient apiClient,
     SyncMutation mutation,
   ) async {
-    final payload = mutation.payload;
+    final payload = stripStaleAuthFields(mutation.payload);
     switch (mutation.type) {
       case MutationType.createTrip:
         await apiClient.post('/trips', body: payload);
@@ -3971,7 +4300,7 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
     _realtimeSubscription?.cancel();
     _realtimeSubscription = realtimeClient.events.listen((event) {
       if (event.type == 'trip_sync_requested') {
-        if (apiClient != null && !_isAuthPaused) {
+        if (apiClient != null && !isSyncPaused && !apiClient.isRateLimited) {
           flushQueue(apiClient, force: true);
         }
       }
@@ -4032,16 +4361,20 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
           activeUser?['accountId'] as String? ?? activeUser?['id'] as String?;
 
       TripSyncReport? cloudReport;
-      if (accountId != null && accountId.isNotEmpty && _cloudSync.isAvailable) {
-        cloudReport = await reconcileWithCloud(accountId, apiClient: client);
-      } else if (client != null) {
-        final trips = _storage.getSavedTrips();
-        for (final t in trips) {
-          final tid = t['id']?.toString();
-          if (tid != null && tid.isNotEmpty) {
-            try {
-              await pullTripDelta(tid, apiClient: client);
-            } catch (_) {}
+      if (!isSyncPaused &&
+          !_isSessionExpired &&
+          !(client?.isRateLimited ?? false)) {
+        if (accountId != null && accountId.isNotEmpty && _cloudSync.isAvailable) {
+          cloudReport = await reconcileWithCloud(accountId, apiClient: client);
+        } else if (client != null) {
+          final trips = _storage.getSavedTrips();
+          for (final t in trips) {
+            final tid = t['id']?.toString();
+            if (tid != null && tid.isNotEmpty) {
+              try {
+                await pullTripDelta(tid, apiClient: client);
+              } catch (_) {}
+            }
           }
         }
       }
@@ -4050,9 +4383,18 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
       final sent = (beforePending - afterPending).clamp(0, beforePending);
       final received = cloudReport?.totalChangesReceived ?? 0;
 
-      if (afterPending == 0 && _lastErrorMessage == null) {
+      if (afterPending == 0 &&
+          !_isSessionExpired &&
+          !_isAuthPaused &&
+          _lastErrorMessage == null) {
+        _requiresManualAuthRecovery = false;
         _setStatus(SyncStatus.synced);
         await _recordLastSyncSuccess();
+      } else if (_isSessionExpired ||
+          _isAuthPaused ||
+          _requiresManualAuthRecovery ||
+          isRateLimited) {
+        _setStatus(SyncStatus.error);
       } else if (afterPending > 0) {
         _setStatus(SyncStatus.pending);
       }
@@ -4061,22 +4403,31 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
         tripId: 'all_trips',
         timestamp: DateTime.now(),
         sources: cloudReport?.sources ??
-            const [
+            [
               SyncSourceResult(
                 name: 'Cloud PostgreSQL',
                 type: SyncSourceType.cloud,
-                status: 'synced',
-                isSuccess: true,
+                status: (_isSessionExpired || _isAuthPaused) ? 'auth_required' : 'synced',
+                isSuccess: afterPending == 0 && !_isSessionExpired && !_isAuthPaused,
+                errorMessage: _lastErrorMessage,
               ),
             ],
         totalChangesSent: sent,
         totalChangesReceived: received,
         pendingChangesCount: afterPending,
-        isFullySynced: afterPending == 0 && _lastErrorMessage == null,
+        isFullySynced: afterPending == 0 &&
+            !_isSessionExpired &&
+            !_isAuthPaused &&
+            _lastErrorMessage == null,
         errorMessage: _lastErrorMessage,
-        outcome: (afterPending == 0 && _lastErrorMessage == null)
+        outcome: (afterPending == 0 &&
+                !_isSessionExpired &&
+                !_isAuthPaused &&
+                _lastErrorMessage == null)
             ? SyncOperationOutcome.success
-            : SyncOperationOutcome.partial,
+            : (sent > 0
+                ? SyncOperationOutcome.partial
+                : SyncOperationOutcome.failed),
       );
     } catch (e) {
       _lastErrorMessage = e.toString();

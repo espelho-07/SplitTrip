@@ -114,12 +114,13 @@ void main() {
       await tester.pumpWidget(wrapWithProviders(const Scaffold(body: TripsHomeTab())));
       await tester.pumpAndSettle();
 
-      expect(find.text('Where to next?'), findsOneWidget);
-      expect(find.text('Your Trips'), findsOneWidget);
+      expect(find.text('Trips'), findsOneWidget);
       expect(find.text('Join'), findsOneWidget);
-      expect(find.byIcon(Icons.qr_code_scanner_rounded), findsAtLeastNWidgets(1));
-      expect(find.text('Create your first trip'), findsOneWidget);
-      expect(find.text('Join with invite code or QR'), findsOneWidget);
+      expect(find.text('New Trip'), findsOneWidget);
+      expect(find.text('CURRENT TRIP'), findsOneWidget);
+      expect(find.text('No active trip'), findsOneWidget);
+      expect(find.text('ALL TRIPS'), findsOneWidget);
+      expect(find.text('No completed trips yet'), findsOneWidget);
       expect(find.text('Voice AI'), findsNothing);
       expect(find.text('Quick Actions'), findsNothing);
     });

@@ -698,7 +698,6 @@ void main() {
         }) async {
           for (final sheet in [
             const GlobalSyncStatusBar(),
-            const CloudSyncSheet(),
             const OfflineSynchronizationSheet(),
             TripSyncSheet(tripId: trip.id, syncService: syncService, p2pService: p2pService),
           ]) {
@@ -708,6 +707,10 @@ void main() {
             expect(find.text('Sync now'), findsNothing);
             expect(find.text('Sync All Again'), findsNothing);
           }
+          // CloudSyncSheet intentionally provides its explicit interactive backup CTA (`cloud_sync_now_btn`)
+          await tester.pumpWidget(wrap(const Scaffold(body: CloudSyncSheet(autoSyncOnOpen: false))));
+          await tester.pump(const Duration(milliseconds: 250));
+          expect(find.byKey(const ValueKey('cloud_sync_now_btn')), findsOneWidget);
         });
       });
 
@@ -1056,6 +1059,7 @@ void main() {
       maxConcurrentFlushes = 0;
       healthUp = true;
       connectivityStreamCtrl.add([ConnectivityResult.wifi]);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
       unawaited(syncService.flushQueue(apiClient, force: true));
       await Future<void>.delayed(const Duration(milliseconds: 160));
       expect(healthProbeCount, greaterThanOrEqualTo(1));

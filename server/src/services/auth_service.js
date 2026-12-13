@@ -118,7 +118,7 @@ class AuthService {
     };
   }
 
-  recoverGuest({ recoveryKey }) {
+  recoverGuest({ recoveryKey, kithId = null }) {
     if (!recoveryKey || !String(recoveryKey).trim()) {
       throw AppError.badRequest('Recovery key is required');
     }
@@ -175,8 +175,16 @@ class AuthService {
     }
 
     const session = this._createSession(user.id);
+    const updates = { lastActiveAt: new Date().toISOString() };
+    const normalizedInputKith = this._normalizeKithId(kithId);
+    if (!this._normalizeKithId(user.kithId) &&
+        normalizedInputKith &&
+        normalizedInputKith !== normalizedKey &&
+        !db.indexes.users.byKithId.has(normalizedInputKith)) {
+      updates.kithId = normalizedInputKith;
+    }
     const updatedUser = this._ensureUserKithId(
-      db.update('users', user.id, { lastActiveAt: new Date().toISOString() }) || user
+      db.update('users', user.id, updates) || user
     );
 
     return {
@@ -187,6 +195,38 @@ class AuthService {
         displayName: updatedUser.displayName,
         avatarUrl: updatedUser.avatarUrl,
         recoveryKey: updatedUser.recoveryKey || normalizedKey,
+        anonymousToken: session.token,
+        isGuest: updatedUser.isGuest,
+        email: updatedUser.email,
+        createdAt: updatedUser.createdAt,
+      },
+      token: session.token,
+    };
+  }
+
+  refreshSessionByUserId(userId) {
+    if (!userId) return null;
+    const isDeleted = db.findOne(
+      'deleted_accounts',
+      (d) => d.userId === userId || d.account_id === userId,
+    );
+    if (isDeleted) {
+      throw AppError.accountDeleted('This account has been permanently deleted. Please create a new account.');
+    }
+    const user = db.get('users', userId);
+    if (!user) return null;
+    const session = this._createSession(user.id);
+    const updatedUser = this._ensureUserKithId(
+      db.update('users', user.id, { lastActiveAt: new Date().toISOString() }) || user,
+    );
+    return {
+      user: {
+        id: updatedUser.id,
+        kithId: updatedUser.kithId,
+        kith_id: updatedUser.kithId,
+        displayName: updatedUser.displayName,
+        avatarUrl: updatedUser.avatarUrl,
+        recoveryKey: updatedUser.recoveryKey,
         anonymousToken: session.token,
         isGuest: updatedUser.isGuest,
         email: updatedUser.email,

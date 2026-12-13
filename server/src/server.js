@@ -47,26 +47,36 @@ process.on('unhandledRejection', (reason, promise) => {
 
 process.on('uncaughtException', (err) => {
   console.error('[Kith] Uncaught Exception thrown:', err);
+  if (process.env.NODE_ENV === 'production') {
+    process.exit(1);
+  }
 });
 
 // Graceful shutdown handling
-process.on('SIGTERM', () => {
-  console.log('[Kith] SIGTERM received, shutting down gracefully...');
-  realtimeHub.close();
-  server.close(() => {
-    console.log('[Kith] HTTP server closed.');
-    process.exit(0);
-  });
-});
+async function shutdownGracefully(signal) {
+  console.log(`[Kith] ${signal} received, shutting down gracefully...`);
+  const forceTimer = setTimeout(() => {
+    console.error('[Kith] Forced shutdown after 10s timeout');
+    process.exit(1);
+  }, 10000);
+  if (forceTimer.unref) forceTimer.unref();
 
-process.on('SIGINT', () => {
-  console.log('[Kith] SIGINT received, shutting down gracefully...');
-  realtimeHub.close();
+  try {
+    realtimeHub.close();
+  } catch (_) {}
+
+  try {
+    await dbManager.pgAdapter?.close();
+  } catch (_) {}
+
   server.close(() => {
     console.log('[Kith] HTTP server closed.');
     process.exit(0);
   });
-});
+}
+
+process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
+process.on('SIGINT', () => shutdownGracefully('SIGINT'));
 
 if (require.main === module) {
   startServer();

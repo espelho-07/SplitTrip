@@ -148,6 +148,27 @@ class LocalDatabaseService {
         raw_json TEXT NOT NULL
       );
     ''');
+    _addColumnIfMissing('trips', 'description', 'TEXT');
+    _addColumnIfMissing('trips', 'emoji', "TEXT NOT NULL DEFAULT '✈️'");
+    _addColumnIfMissing(
+      'trips',
+      'cover_gradient_index',
+      'INTEGER NOT NULL DEFAULT 0',
+    );
+    _addColumnIfMissing('trips', 'currency_code', "TEXT NOT NULL DEFAULT 'INR'");
+    _addColumnIfMissing(
+      'trips',
+      'lifecycle_state',
+      "TEXT NOT NULL DEFAULT 'active'",
+    );
+    _addColumnIfMissing('trips', 'p2p_trip_secret', 'TEXT');
+    _addColumnIfMissing(
+      'trips',
+      'trip_mode',
+      "TEXT NOT NULL DEFAULT 'split_only'",
+    );
+    _addColumnIfMissing('trips', 'revision', 'INTEGER NOT NULL DEFAULT 1');
+    _addColumnIfMissing('trips', 'completion_mode', 'TEXT');
     _addColumnIfMissing('trips', 'completed_at', 'TEXT');
     _addColumnIfMissing('trips', 'completed_by', 'TEXT');
     _addColumnIfMissing(
@@ -177,6 +198,8 @@ class LocalDatabaseService {
         FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
       );
     ''');
+    _addColumnIfMissing('trip_members', 'avatar_url', 'TEXT');
+    _addColumnIfMissing('trip_members', 'upi_id', 'TEXT');
     _addColumnIfMissing('trip_members', 'is_claimed', 'INTEGER NOT NULL DEFAULT 1');
     _addColumnIfMissing('trip_members', 'is_virtual', 'INTEGER NOT NULL DEFAULT 0');
     _addColumnIfMissing('trip_members', 'status', 'TEXT');
@@ -216,6 +239,11 @@ class LocalDatabaseService {
     ''');
 
     // Self-healing migrations for partial & advance expense tracking and offline sync metadata
+    _addColumnIfMissing('expenses', 'currency', "TEXT NOT NULL DEFAULT 'INR'");
+    _addColumnIfMissing('expenses', 'category', "TEXT NOT NULL DEFAULT 'general'");
+    _addColumnIfMissing('expenses', 'split_type', "TEXT NOT NULL DEFAULT 'equal'");
+    _addColumnIfMissing('expenses', 'split_mode', "TEXT NOT NULL DEFAULT 'default'");
+    _addColumnIfMissing('expenses', 'receipt_url', 'TEXT');
     _addColumnIfMissing(
       'expenses',
       'needs_cloud_upload',
@@ -290,6 +318,8 @@ class LocalDatabaseService {
         raw_json TEXT NOT NULL
       );
     ''');
+    _addColumnIfMissing('settlements', 'currency', "TEXT NOT NULL DEFAULT 'INR'");
+    _addColumnIfMissing('settlements', 'is_settled', 'INTEGER NOT NULL DEFAULT 0');
     _addColumnIfMissing(
       'settlements',
       'needs_cloud_upload',
@@ -341,6 +371,7 @@ class LocalDatabaseService {
       );
     ''');
     _addColumnIfMissing('mutation_outbox', 'mutation_type', "TEXT NOT NULL DEFAULT ''");
+    _addColumnIfMissing('mutation_outbox', 'payload', "TEXT NOT NULL DEFAULT '{}'");
     _addColumnIfMissing('mutation_outbox', 'trip_id', 'TEXT');
     _addColumnIfMissing('mutation_outbox', 'user_id', 'TEXT');
     _addColumnIfMissing('mutation_outbox', 'entity_id', 'TEXT');
@@ -883,7 +914,16 @@ class LocalDatabaseService {
         final parsed = jsonDecode(rawOutbox);
         if (parsed is List) {
           for (final item in parsed) {
-            if (item is Map) outboxList.add(Map<String, dynamic>.from(item));
+            if (item is Map) {
+              final map = Map<String, dynamic>.from(item);
+              if (map['outboxStatus']?.toString().toUpperCase() == 'IN_FLIGHT' ||
+                  map['status']?.toString().toUpperCase() == 'IN_FLIGHT') {
+                map['outboxStatus'] = 'PENDING';
+                map['status'] = 'PENDING';
+                map['syncState'] = 'localPending';
+              }
+              outboxList.add(map);
+            }
           }
         }
       } catch (_) {}

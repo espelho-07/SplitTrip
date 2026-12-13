@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,7 +26,6 @@ import 'package:kith_app/domain/models/expense.dart';
 import 'package:kith_app/domain/models/expense_split.dart';
 import 'package:kith_app/domain/models/guest_user.dart';
 import 'package:kith_app/domain/models/payment_verification_request.dart';
-import 'package:kith_app/domain/models/trip.dart';
 import 'package:kith_app/domain/models/trip_member.dart';
 import 'package:kith_app/domain/services/notification_service.dart';
 import 'package:kith_app/presentation/router/app_router.dart';

@@ -140,8 +140,8 @@ void main() {
     final router = GoRouter(
       initialLocation: '/trip/$tripId',
       routes: [
-        GoRoute(path: '/home', builder: (_, __) => const Scaffold(body: Center(child: Text('HomeShell')))),
-        GoRoute(path: '/trip/$tripId', builder: (_, __) => child),
+        GoRoute(path: '/home', builder: (_, _) => const Scaffold(body: Center(child: Text('HomeShell')))),
+        GoRoute(path: '/trip/$tripId', builder: (_, _) => child),
       ],
     );
     return MultiProvider(
