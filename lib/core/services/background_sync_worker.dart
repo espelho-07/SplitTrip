@@ -38,6 +38,7 @@ void kithWorkmanagerCallbackDispatcher() {
       // Initialize sync service and flush pending outbox queue
       final syncService = SyncService(storage);
       await syncService.flushQueue(apiClient, force: true);
+      await storage.saveLastSyncTime(DateTime.now());
 
       debugPrint('[BackgroundSyncWorker] Periodic sync task successfully completed.');
       return true;
@@ -70,10 +71,38 @@ class BackgroundSyncWorker {
     }
   }
 
-  /// Registers a periodic background task running every 15 minutes
-  /// (minimum interval enforced by Android WorkManager).
+  /// Computes the exact duration from [now] until the next 12:00 AM (00:00) local time.
+  static Duration computeDelayUntilNextMidnight({DateTime? now}) {
+    final current = now ?? DateTime.now();
+    final nextMidnight = DateTime(current.year, current.month, current.day + 1);
+    final diff = nextMidnight.difference(current);
+    return diff.isNegative ? const Duration(minutes: 1) : diff;
+  }
+
+  /// Returns `true` if there is pending local data and no sync has succeeded since
+  /// today's 12:00 AM (00:00) boundary (e.g. device was asleep at midnight).
+  static bool hasMissedMidnightSyncToday(
+    LocalStorageService storage, {
+    DateTime? now,
+  }) {
+    final current = now ?? DateTime.now();
+    final todayMidnight = DateTime(current.year, current.month, current.day);
+    final lastSync = storage.getLastSyncTime();
+    if (lastSync == null) {
+      return storage.getMutationQueue().isNotEmpty;
+    }
+    return lastSync.isBefore(todayMidnight) &&
+        storage.getMutationQueue().isNotEmpty;
+  }
+
+  /// Registers a once-daily background batch sync scheduled around 12:00 AM
+  /// (00:00 local time) when network connectivity is available.
+  static Future<void> scheduleMidnightSync() => registerPeriodicSync();
+
+  /// Registers a once-daily periodic background task anchored to the next
+  /// 12:00 AM (00:00) local time boundary.
   static Future<void> registerPeriodicSync({
-    Duration frequency = const Duration(minutes: 15),
+    Duration frequency = const Duration(hours: 24),
   }) async {
     if (kIsWeb) return;
     try {
@@ -82,19 +111,21 @@ class BackgroundSyncWorker {
       }
       if (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS) {
+        final initialDelay = computeDelayUntilNextMidnight();
         await Workmanager().registerPeriodicTask(
           periodicSyncUniqueId,
           periodicSyncTaskName,
           frequency: frequency,
+          initialDelay: initialDelay,
           constraints: Constraints(
             networkType: NetworkType.connected,
           ),
-          existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+          existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
           backoffPolicy: BackoffPolicy.exponential,
           backoffPolicyDelay: const Duration(seconds: 30),
         );
         debugPrint(
-            '[BackgroundSyncWorker] Periodic sync scheduled every ${frequency.inMinutes} minutes.');
+            '[BackgroundSyncWorker] Midnight sync scheduled (initialDelay=${initialDelay.inMinutes}m, every ${frequency.inHours}h).');
       }
     } catch (e) {
       debugPrint(

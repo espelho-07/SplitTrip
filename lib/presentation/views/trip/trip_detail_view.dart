@@ -60,6 +60,7 @@ import 'widgets/inline_nearby_sync_card.dart';
 import 'widgets/member_spend_breakdown_sheet.dart';
 import 'widgets/nearby_sync_badge.dart';
 import 'widgets/nearby_trip_friends_radar_sheet.dart';
+import '../../widgets/offline/sync_delay_sorry_dialog.dart';
 import '../../widgets/refresh/context_refresh_cartoon_dialog.dart';
 import '../../widgets/refresh/repeated_refresh_helper.dart';
 import 'widgets/offline_qr_sync_sheet.dart';
@@ -110,6 +111,9 @@ class _TripDetailViewState extends State<TripDetailView> {
   bool _isPresentedSheetOpen = false;
   bool _viewingCreatorDeletedSummary = false;
   bool _isBackgroundSyncing = false;
+  bool _isManualSyncing = false;
+  DateTime? _lastManualSyncTapAt;
+  DateTime? _lastManualSyncSuccessAt;
   bool _showMissingExpensesQrBanner = false;
   Timer? _slowSyncTipTimer;
   Timer? _pullRefreshTipTimer;
@@ -291,6 +295,212 @@ class _TripDetailViewState extends State<TripDetailView> {
   ///   [CloudBackupStatusPill] (bypassing P2P/BLE/Hotspot prompts).
   /// - Multi-device trips (`hasOtherRealDevices == true`): shows Layer 3
   ///   [InlineNearbySyncCard] only when offline and Layer 1+2 need guidance.
+  String _formatLastSyncedLabel(DateTime? lastSynced) {
+    if (lastSynced == null) {
+      try {
+        lastSynced = context.read<LocalStorageService>().getLastSyncTime();
+      } catch (_) {}
+    }
+    if (lastSynced == null) return 'Last synced: Not synced yet';
+    final diff = DateTime.now().difference(lastSynced);
+    if (diff.inSeconds < 60) return 'Last synced: Just now';
+    if (diff.inMinutes < 60) return 'Last synced: ${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return 'Last synced: ${diff.inHours}h ago';
+    return 'Last synced: ${diff.inDays}d ago';
+  }
+
+  Future<void> _handleManualSyncNow(
+    Trip trip,
+    String? currentUserId,
+    TripDetailViewModel tripDetailVm,
+  ) async {
+    final now = DateTime.now();
+    if (_isManualSyncing) return;
+    if (_lastManualSyncTapAt != null &&
+        now.difference(_lastManualSyncTapAt!) < const Duration(seconds: 5)) {
+      return;
+    }
+    _lastManualSyncTapAt = now;
+    HapticHelper.light();
+
+    ConnectivityService? conn;
+    try {
+      conn = context.read<ConnectivityService>();
+    } catch (_) {
+      if (ConnectivityService.hasConfiguredInstance) {
+        conn = ConnectivityService.current;
+      }
+    }
+
+    if (conn != null) {
+      final online = await conn
+          .refreshConnectivity(
+            forceProbe: true,
+            timeout: const Duration(seconds: 2),
+          )
+          .catchError((_) => conn!.isOnline);
+      if (!online) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('You are offline — sync via QR instead'),
+            action: SnackBarAction(
+              label: 'QR Sync',
+              textColor: const Color(0xFF2DD4BF),
+              onPressed: () {
+                if (!mounted) return;
+                unawaited(
+                  _openDirectQrSyncSheet(
+                    context,
+                    trip,
+                    currentUserId,
+                    tripDetailVm,
+                    initialScanTab: true,
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+        return;
+      }
+    }
+
+    if (!mounted) return;
+    setState(() => _isManualSyncing = true);
+    try {
+      SyncService? syncService;
+      ApiClient? apiClient;
+      try {
+        syncService = context.read<SyncService>();
+      } catch (_) {}
+      try {
+        apiClient = context.read<ApiClient>();
+      } catch (_) {}
+
+      if (syncService != null) {
+        await syncService.forceSyncTrip(trip.id, apiClient: apiClient);
+      }
+      if (currentUserId != null && currentUserId.isNotEmpty) {
+        await tripDetailVm.refresh(currentUserId);
+      }
+
+      if (!mounted) return;
+      setState(() => _lastManualSyncSuccessAt = DateTime.now());
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Trip synced ✓'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to sync right now. Saved locally.'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isManualSyncing = false);
+      }
+    }
+  }
+
+  Widget _buildManualSyncNowBar(
+    BuildContext context,
+    Trip trip,
+    String? userId,
+    TripDetailViewModel tripDetailVm,
+    bool isDark,
+  ) {
+    final cardBg = isDark ? const Color(0xFF161E27) : const Color(0xFFFFFFFF);
+    final border = isDark ? Colors.white12 : const Color(0xFFE2E8F0);
+    final ink = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Cloud Sync',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: ink,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  _formatLastSyncedLabel(_lastManualSyncSuccessAt),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TactilePressable(
+            key: const Key('trip_sync_now_btn'),
+            onTap: _isManualSyncing
+                ? null
+                : () => _handleManualSyncNow(trip, userId, tripDetailVm),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0D9488),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_isManualSyncing)
+                    const SizedBox(
+                      width: 13,
+                      height: 13,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                  else
+                    const Icon(
+                      Icons.sync_rounded,
+                      size: 15,
+                      color: Colors.white,
+                    ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _isManualSyncing ? 'Syncing...' : 'Sync Now',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildParticipantAwareSyncSection(
     BuildContext context,
     Trip trip,
@@ -1652,78 +1862,71 @@ class _TripDetailViewState extends State<TripDetailView> {
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 220),
                       child: active
-                          ? StreamBuilder<int>(
+                          ? GestureDetector(
                               key: const Key('trip_detail_top_sync_bar'),
-                              stream: syncSvc?.syncProgressStream,
-                              initialData: syncSvc?.syncProgressPercent ?? 12,
-                              builder: (context, progressSnap) {
-                                final pct = (progressSnap.data ??
-                                        syncSvc?.syncProgressPercent ??
-                                        12)
-                                    .clamp(5, 99);
-                                return Container(
-                                  width: double.infinity,
-                                  color: isDark
-                                      ? const Color(0xFF0F172A)
-                                      : const Color(0xFFFFFFFF),
-                                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          const Icon(
-                                            Icons.sync_rounded,
-                                            size: 15,
-                                            color: Color(0xFF0D9488),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: Text(
-                                              'Syncing trip ledger & settlements...',
-                                              style: TextStyle(
-                                                fontSize: 12.5,
-                                                fontWeight: FontWeight.w600,
-                                                color: isDark
-                                                    ? const Color(0xFFF8FAFC)
-                                                    : const Color(0xFF0F172A),
-                                              ),
-                                            ),
-                                          ),
-                                          Text(
-                                            '$pct%',
-                                            key: const Key('trip_detail_sync_pct_text'),
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w800,
-                                              color: Color(0xFF0D9488),
-                                              fontFeatures: [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 6),
-                                      ClipRRect(
-                                        borderRadius: const BorderRadius.all(
-                                          Radius.circular(4),
-                                        ),
-                                        child: LinearProgressIndicator(
-                                          minHeight: 2.5,
-                                          value: pct / 100.0,
-                                          backgroundColor: const Color(0xFFE2E8F0),
-                                          valueColor:
-                                              const AlwaysStoppedAnimation<Color>(
-                                            Color(0xFF0D9488),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                HapticHelper.light();
+                                SyncDelaySorryDialog.show(context);
                               },
+                              child: Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 6,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 7,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: (isDark
+                                              ? const Color(0xFF0F172A)
+                                              : const Color(0xFFFFFFFF))
+                                          .withValues(alpha: 0.88),
+                                      borderRadius: BorderRadius.circular(100),
+                                      border: Border.all(
+                                        color: isDark
+                                            ? Colors.white12
+                                            : const Color(0xFFE2E8F0),
+                                      ),
+                                      boxShadow: const [
+                                        BoxShadow(
+                                          color: Color(0x0D000000),
+                                          blurRadius: 10,
+                                          offset: Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.sync_rounded,
+                                          size: 15,
+                                          color: Color(0xFF0D9488),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Flexible(
+                                          child: Text(
+                                            'Some changes are getting synced',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: isDark
+                                                  ? const Color(0xFFF8FAFC)
+                                                  : const Color(0xFF0F172A),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
                             )
                           : const SizedBox.shrink(key: Key('trip_detail_top_sync_idle')),
                     ),
@@ -1910,6 +2113,15 @@ class _TripDetailViewState extends State<TripDetailView> {
                   ),
 
                   const SizedBox(height: AppSpacing.md),
+
+                  // Explicit trip-level Sync Now button + Last synced caption
+                  _buildManualSyncNowBar(
+                    context,
+                    trip,
+                    user?.id,
+                    tripDetailVm,
+                    isDark,
+                  ),
 
                   // Participant-aware sync status: CloudBackupStatusPill (solo/virtual)
                   // or Layer 3 InlineNearbySyncCard (multi-device offline fallback)

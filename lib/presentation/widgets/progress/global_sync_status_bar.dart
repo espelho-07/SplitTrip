@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +8,7 @@ import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../data/services/sync_service.dart';
 import '../../router/app_router.dart';
 import '../offline/server_outage_qr_guide_dialog.dart';
+import '../offline/sync_delay_sorry_dialog.dart';
 import '../../views/sync/offline_synchronization_sheet.dart';
 
 /// Top-level reactive connectivity status bar.
@@ -249,75 +251,66 @@ class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
         !needsManualRecovery &&
         (conn?.connectivityState == DeviceConnectivityState.onlineBackendWaking ||
             (syncService?.isSyncing ?? false))) {
-      child = StreamBuilder<int>(
+      child = GestureDetector(
         key: const ValueKey('global_waking_sync_banner'),
-        stream: syncService?.syncProgressStream,
-        initialData: syncService?.syncProgressPercent ?? 12,
-        builder: (context, progressSnap) {
-          final pct =
-              (progressSnap.data ?? syncService?.syncProgressPercent ?? 12)
-                  .clamp(5, 99);
-          return Container(
-            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: bgColor,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: borderColor, width: 1.0),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.sync_rounded,
-                      size: 15,
-                      color: Color(0xFF0D9488),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Syncing latest expenses & settlements...',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: textColor,
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          HapticHelper.light();
+          SyncDelaySorryDialog.show(context);
+        },
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(100),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: bgColor.withValues(alpha: 0.86),
+                    borderRadius: BorderRadius.circular(100),
+                    border: Border.all(color: borderColor, width: 1.0),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x0D000000),
+                        blurRadius: 10,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.sync_rounded,
+                        size: 15,
+                        color: Color(0xFF0D9488),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'Some changes are getting synced',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: textColor,
+                            letterSpacing: -0.1,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '$pct%',
-                      key: const Key('global_sync_pct_text'),
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF0D9488),
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                ClipRRect(
-                  borderRadius: const BorderRadius.all(Radius.circular(4)),
-                  child: LinearProgressIndicator(
-                    minHeight: 2.5,
-                    value: pct / 100.0,
-                    backgroundColor: const Color(0xFFE2E8F0),
-                    valueColor: const AlwaysStoppedAnimation<Color>(
-                      Color(0xFF0D9488),
-                    ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
-          );
-        },
+          ),
+        ),
       );
     } else if (needsManualRecovery) {
       child = Container(

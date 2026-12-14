@@ -112,10 +112,15 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Syncing latest expenses & settlements...'), findsOneWidget);
-      expect(find.text('45%'), findsOneWidget);
+      expect(find.text('Some changes are getting synced'), findsOneWidget);
       expect(find.text('Syncing trip ledger & settlements...'), findsNothing);
-      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+
+      // Tapping the pill opens the apologetic resource/free-app dialog
+      await tester.tap(find.text('Some changes are getting synced'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sorry for making you wait!'), findsOneWidget);
+      expect(find.text('Got it'), findsOneWidget);
     },
   );
 }

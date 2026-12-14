@@ -362,8 +362,12 @@ class _HomeViewState extends State<HomeView> {
         final notifService = context.read<NotificationService>();
         final fcmService = context.read<FcmService>();
 
-        await syncService.flushQueue(apiClient);
-        await homeVm.loadTrips(user.id);
+        final didCatchUp = await syncService.runCatchUpMidnightSyncIfMissed(
+          apiClient: apiClient,
+        );
+        if (didCatchUp) {
+          await homeVm.loadTrips(user.id);
+        }
 
         // Ensure Android 13+ notification permissions and FCM push registration
         try {

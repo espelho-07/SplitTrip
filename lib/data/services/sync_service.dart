@@ -1,3 +1,4 @@
+import '../../core/services/background_sync_worker.dart';
 import '../../core/services/connectivity_service.dart';
 import '../../core/services/supabase_cloud_sync.dart';
 import '../../core/events/app_event_bus.dart';
@@ -925,9 +926,33 @@ class SyncService {
   }
 
   bool _resumeSyncInFlight = false;
+  bool _manualAndMidnightSyncOnly = true;
+
+  bool get manualAndMidnightSyncOnly => _manualAndMidnightSyncOnly;
+
+  @visibleForTesting
+  void setManualAndMidnightSyncOnlyForTesting(bool value) {
+    _manualAndMidnightSyncOnly = value;
+  }
+
+  /// Runs a catch-up midnight batch sync only if today's 12:00 AM sync was missed
+  /// (e.g., device was asleep at 00:00) and queued mutations exist.
+  Future<bool> runCatchUpMidnightSyncIfMissed({ApiClient? apiClient}) async {
+    final client = apiClient ?? _registeredApiClient;
+    if (client == null || isSyncPaused || client.isRateLimited) return false;
+    if (!BackgroundSyncWorker.hasMissedMidnightSyncToday(_storage)) {
+      return false;
+    }
+    await _runOnAppResumed(apiClient: client);
+    return true;
+  }
 
   /// Trigger 4 entry point: invoked when the app returns to the foreground (`AppLifecycleState.resumed`).
   Future<void> onAppResumed({ApiClient? apiClient}) async {
+    if (_manualAndMidnightSyncOnly) {
+      await runCatchUpMidnightSyncIfMissed(apiClient: apiClient);
+      return;
+    }
     if (_resumeSyncInFlight) return;
     _resumeSyncInFlight = true;
     try {
@@ -1306,11 +1331,13 @@ class SyncService {
         final pending = getPendingMutations(includeQuarantined: true);
         if (pending.isNotEmpty) {
           _setStatus(SyncStatus.pending);
-          if (_registeredApiClient != null) {
-            // Immediate Trigger 2 (/health probe + flush) with exponential backoff (500ms -> 1s -> 2s -> 5s)
-            unawaited(_verifyHealthAndFlushOnReconnect(_registeredApiClient!));
-          } else {
-            _scheduleReconnectFlushWithBackoff();
+          if (!_manualAndMidnightSyncOnly) {
+            if (_registeredApiClient != null) {
+              // Immediate Trigger 2 (/health probe + flush) with exponential backoff (500ms -> 1s -> 2s -> 5s)
+              unawaited(_verifyHealthAndFlushOnReconnect(_registeredApiClient!));
+            } else {
+              _scheduleReconnectFlushWithBackoff();
+            }
           }
         } else {
           _setStatus(SyncStatus.synced);
@@ -1471,10 +1498,13 @@ class SyncService {
 
     _setStatus(SyncStatus.pending);
 
-    // Trigger 1: Immediate post-write background sync attempt
-    final client = backgroundApiClient ?? _registeredApiClient;
-    if (client != null) {
-      unawaited(flushQueue(client));
+    // Free-tier quota-saving mode: keep writes local in `mutation_outbox` until
+    // the 12:00 AM midnight batch or an explicit user "Sync Now" tap.
+    if (!_manualAndMidnightSyncOnly) {
+      final client = backgroundApiClient ?? _registeredApiClient;
+      if (client != null) {
+        unawaited(flushQueue(client));
+      }
     }
 
     return mutation;
