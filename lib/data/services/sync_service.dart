@@ -924,8 +924,20 @@ class SyncService {
     }
   }
 
+  bool _resumeSyncInFlight = false;
+
   /// Trigger 4 entry point: invoked when the app returns to the foreground (`AppLifecycleState.resumed`).
   Future<void> onAppResumed({ApiClient? apiClient}) async {
+    if (_resumeSyncInFlight) return;
+    _resumeSyncInFlight = true;
+    try {
+      await _runOnAppResumed(apiClient: apiClient);
+    } finally {
+      _resumeSyncInFlight = false;
+    }
+  }
+
+  Future<void> _runOnAppResumed({ApiClient? apiClient}) async {
     final client = apiClient ?? _registeredApiClient;
     if (client == null) return;
     _registeredApiClient = client;
@@ -1006,6 +1018,7 @@ class SyncService {
 
   void _showBackOnlineSyncedToast() {
     _backOnlineBannerTimer?.cancel();
+    _statusDebounceTimer?.cancel();
     _backOnlineNoticeVisible = true;
     if (!_backOnlineController.isClosed) {
       _backOnlineController.add(true);
@@ -1125,13 +1138,17 @@ class SyncService {
   SyncStatus get currentStatus => _currentStatus;
   Stream<SyncStatus> get statusStream => _statusController.stream;
 
+  Timer? _statusDebounceTimer;
+
   void _setStatus(SyncStatus status) {
-    if (_currentStatus != status) {
-      _currentStatus = status;
+    if (_currentStatus == status) return;
+    _currentStatus = status;
+    _statusDebounceTimer?.cancel();
+    _statusDebounceTimer = Timer(const Duration(milliseconds: 300), () {
       if (!_statusController.isClosed) {
-        _statusController.add(status);
+        _statusController.add(_currentStatus);
       }
-    }
+    });
   }
 
   /// Returns all mutations in the local storage outbox table (including quarantined).
@@ -4605,6 +4622,7 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
   void dispose() {
     stopPeriodicSync();
     _backOnlineBannerTimer?.cancel();
+    _statusDebounceTimer?.cancel();
     if (_connectivityListener != null && _connectivityService != null) {
       _connectivityService!.removeListener(_connectivityListener!);
     }

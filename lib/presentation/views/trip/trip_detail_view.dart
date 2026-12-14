@@ -60,8 +60,6 @@ import 'widgets/inline_nearby_sync_card.dart';
 import 'widgets/member_spend_breakdown_sheet.dart';
 import 'widgets/nearby_sync_badge.dart';
 import 'widgets/nearby_trip_friends_radar_sheet.dart';
-import '../../widgets/offline/server_outage_qr_guide_dialog.dart';
-import '../../widgets/offline/slow_sync_qr_tip_dialog.dart';
 import '../../widgets/refresh/context_refresh_cartoon_dialog.dart';
 import '../../widgets/refresh/repeated_refresh_helper.dart';
 import 'widgets/offline_qr_sync_sheet.dart';
@@ -1200,31 +1198,6 @@ class _TripDetailViewState extends State<TripDetailView> {
       setState(() => _isBackgroundSyncing = true);
     }
     _pullRefreshTipTimer?.cancel();
-    if (syncService != null && !syncService.hasShownSlowSyncQrTipThisSession) {
-      _pullRefreshTipTimer = Timer(const Duration(seconds: 3), () {
-        if (!mounted || !_isBackgroundSyncing) return;
-        if (syncService!.hasShownSlowSyncQrTipThisSession) return;
-        syncService.markSlowSyncQrTipShown();
-        unawaited(
-          SlowSyncQrTipDialog.show(
-            context,
-            syncService: syncService,
-            onScanQrNow: () {
-              if (!mounted) return;
-              unawaited(
-                _openDirectQrSyncSheet(
-                  context,
-                  trip,
-                  currentUserId,
-                  tripDetailVm,
-                  initialScanTab: true,
-                ),
-              );
-            },
-          ),
-        );
-      });
-    }
     try {
       if (syncService != null) {
         await syncService
@@ -1248,22 +1221,7 @@ class _TripDetailViewState extends State<TripDetailView> {
           _isBackgroundSyncing = false;
           _showMissingExpensesQrBanner = true;
         });
-        if (syncService?.shouldShowOutageDialogOnce == true) {
-          syncService!.markOutageDialogShown();
-          unawaited(
-            ServerOutageQrGuideDialog.show(
-              context,
-              trip: trip,
-              onOpenQrScanner: () => _openDirectQrSyncSheet(
-                context,
-                trip,
-                currentUserId,
-                tripDetailVm,
-                initialScanTab: true,
-              ),
-            ),
-          );
-        } else if (RepeatedRefreshHelperTracker.instance
+        if (RepeatedRefreshHelperTracker.instance
             .recordRefreshAndShouldShowHelper(
               _isPaymentsExpanded
                   ? RefreshContextKey.paymentsHistory
@@ -1313,43 +1271,8 @@ class _TripDetailViewState extends State<TripDetailView> {
     SyncService syncService,
     ConnectivityService? connectivityService,
   ) {
-    if (syncService.hasShownSlowSyncQrTipThisSession) return;
-    if (connectivityService != null && !connectivityService.isOnline) return;
-    _slowSyncTipTimer?.cancel();
-    _slowSyncTipTimer = Timer(const Duration(seconds: 4), () {
-      if (!mounted) return;
-      if (syncService.hasShownSlowSyncQrTipThisSession) return;
-      if (connectivityService != null && !connectivityService.isOnline) return;
-      if (!syncService.isSyncing && !_isBackgroundSyncing) return;
-
-      final vm = context.read<TripDetailViewModel>();
-      final trip = vm.trip;
-      if (trip == null) return;
-      String? uid;
-      try {
-        uid = context.read<AuthViewModel>().currentUser?.id;
-      } catch (_) {}
-
-      syncService.markSlowSyncQrTipShown();
-      unawaited(
-        SlowSyncQrTipDialog.show(
-          context,
-          syncService: syncService,
-          onScanQrNow: () {
-            if (!mounted) return;
-            unawaited(
-              _openDirectQrSyncSheet(
-                context,
-                trip,
-                uid,
-                vm,
-                initialScanTab: true,
-              ),
-            );
-          },
-        ),
-      );
-    });
+    // Non-blocking inline sync bar + pull-to-refresh QR banner handles slow sync
+    // without auto-launching modal dialogs.
   }
 
   void _showInviteShareDialog(Trip trip) {

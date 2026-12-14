@@ -208,6 +208,20 @@ class HomeViewModel extends ChangeNotifier {
     _totalSpentOnTripsInPaise = totalSpent;
   }
 
+  /// Synchronously hydrates cached trips without triggering any network calls.
+  void hydrateCachedTrips(String currentUserId) {
+    if (_isDisposed) return;
+    _currentUserId = currentUserId;
+    final cachedTrips = tripRepo.getCachedTrips();
+    if (cachedTrips.isNotEmpty) {
+      _trips = cachedTrips;
+      _computeLocalBalances(_trips, currentUserId);
+      _isLoading = false;
+      _errorMessage = null;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
   Future<void> loadTrips(String currentUserId) async {
     if (_isDisposed) return;
     _currentUserId = currentUserId;

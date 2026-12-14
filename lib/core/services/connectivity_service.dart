@@ -352,9 +352,17 @@ class ConnectivityService extends ChangeNotifier with WidgetsBindingObserver {
         changed = true;
       }
       if (changed) notifyListeners();
-    } else if (status == SyncStatus.syncing && _isOnline) {
-      notifyListeners();
     }
+  }
+
+  Timer? _notifyDebounceTimer;
+
+  void _scheduleNotify() {
+    if (_isDisposed) return;
+    _notifyDebounceTimer?.cancel();
+    _notifyDebounceTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!_isDisposed) notifyListeners();
+    });
   }
 
   /// Current device connectivity status (strictly independent of backend cold-start/401/502).
@@ -379,7 +387,7 @@ class ConnectivityService extends ChangeNotifier with WidgetsBindingObserver {
     if (_isDisposed) return;
     if (_isBackendWaking != waking) {
       _isBackendWaking = waking;
-      notifyListeners();
+      _scheduleNotify();
     }
   }
 
@@ -389,7 +397,7 @@ class ConnectivityService extends ChangeNotifier with WidgetsBindingObserver {
     _lastProbeAt = DateTime.now();
     if (_isOnline != online) {
       _isOnline = online;
-      notifyListeners();
+      _scheduleNotify();
     }
   }
 
@@ -419,6 +427,7 @@ class ConnectivityService extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     _isDisposed = true;
+    _notifyDebounceTimer?.cancel();
     if (_lifecycleObserverAttached) {
       try {
         WidgetsBinding.instance.removeObserver(this);

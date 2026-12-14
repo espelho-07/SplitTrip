@@ -25,7 +25,6 @@ import '../../viewmodels/version_viewmodel.dart';
 import '../profile/profile_home_tab.dart';
 import '../trip/trips_home_tab.dart';
 import '../version/update_available_banner.dart';
-import '../version/kith_update_popup_dialog.dart';
 import '../../widgets/progress/global_sync_status_bar.dart';
 import 'widgets/dashboard_tab.dart';
 
@@ -75,7 +74,7 @@ class _HomeViewState extends State<HomeView> {
         if (mounted) {
           final user = context.read<AuthViewModel>().currentUser;
           if (user != null) {
-            unawaited(context.read<HomeViewModel>().loadTrips(user.id));
+            context.read<HomeViewModel>().hydrateCachedTrips(user.id);
           }
         }
       } catch (_) {}
@@ -95,11 +94,12 @@ class _HomeViewState extends State<HomeView> {
         }
       } catch (_) {}
       if (mounted) {
-        _refreshAllData();
         _setupRealtimeListener();
-        try {
-          unawaited(context.read<SyncService>().triggerPriorityForegroundSync());
-        } catch (_) {}
+        Future.delayed(const Duration(milliseconds: 220), () {
+          if (mounted) {
+            unawaited(_refreshAllData());
+          }
+        });
       }
     });
   }
@@ -405,10 +405,6 @@ class _HomeViewState extends State<HomeView> {
           }
           await expenseRepo.syncPendingVerifications(user.id);
           await notifService.syncServerNotifications(apiClient);
-
-          if (mounted) {
-            await KithUpdatePopupDialog.showIfAvailable(context);
-          }
         }
       }
     } catch (e) {
