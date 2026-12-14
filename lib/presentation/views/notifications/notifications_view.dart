@@ -22,6 +22,8 @@ import '../../../domain/models/payment_verification_request.dart';
 import '../../../domain/services/notification_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/home_viewmodel.dart';
+import '../../widgets/refresh/context_refresh_cartoon_dialog.dart';
+import '../../widgets/refresh/repeated_refresh_helper.dart';
 import '../payment/payment_verification_view.dart';
 
 enum _DateGroup {
@@ -730,7 +732,21 @@ class _NotificationsViewState extends State<NotificationsView> {
     }
 
     return RefreshIndicator(
-      onRefresh: _syncNotifications,
+      onRefresh: () async {
+        await _syncNotifications();
+        if (mounted &&
+            RepeatedRefreshHelperTracker.instance
+                .recordRefreshAndShouldShowHelper(
+                  RefreshContextKey.profileNotifications,
+                )) {
+          unawaited(
+            ContextRefreshCartoonDialog.show(
+              context,
+              contextKey: RefreshContextKey.profileNotifications,
+            ),
+          );
+        }
+      },
       color: AppColors.rauschPrimary,
       backgroundColor: isDark ? AppColors.darkSurfaceCard : AppColors.cardSurface,
       child: ListView(

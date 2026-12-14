@@ -1356,10 +1356,13 @@ class LocalStorageService {
 
     // 1. Transactionally update authoritative SQLite database
     if (databaseService != null) {
-      databaseService!.translateMemberIds(
+      final dbTranslated = databaseService!.translateMemberIds(
         tripId: tripId,
         translationMap: translationMap,
       );
+      if (dbTranslated) {
+        _bumpExpensesRevision(tripId);
+      }
     }
 
     // 2. Synchronize SharedPreferences Expenses Cache
@@ -1443,6 +1446,7 @@ class LocalStorageService {
         }
         if (expModified) {
           await _prefs.setString('$_expensesPrefix$tripId', jsonEncode(expList));
+          _bumpExpensesRevision(tripId);
         }
       } catch (_) {}
     }

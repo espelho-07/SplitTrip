@@ -63,11 +63,25 @@ class NotificationService {
     amountInPaise = 0,
     currencyCode = 'INR',
     route = null,
+    idempotencyKey = null,
     metadata = {},
   }) {
     if (!recipientUserId) {
       console.warn('[NotificationService] createNotification skipped: missing recipientUserId');
       return null;
+    }
+
+    if (idempotencyKey) {
+      const existing = db.findOne(
+        'notifications',
+        (n) =>
+          n.recipientUserId === recipientUserId &&
+          n.idempotencyKey === idempotencyKey &&
+          !n.deleted
+      );
+      if (existing) {
+        return existing;
+      }
     }
 
     if (tripId && !this._isActiveTripRecipient(tripId, recipientUserId)) {
@@ -98,6 +112,7 @@ class NotificationService {
       route: route || (tripId ? `/trip/${tripId}${expenseId ? `?expenseId=${expenseId}` : (settlementId ? `?settlementId=${settlementId}` : '')}` : '/notifications'),
       status: 'UNREAD', // 'UNREAD' | 'READ' | 'RESOLVED'
       isRead: false,
+      idempotencyKey: idempotencyKey || null,
       metadata,
       createdAt: now,
       updatedAt: now,
@@ -863,6 +878,191 @@ class NotificationService {
       pending: pendingSettlements.map(enrich),
       disputed: disputedSettlements.map(enrich),
     };
+  }
+
+  /**
+   * Dispatches notifications and FCM push alerts when a member leaves a trip.
+   * Departed member is already converted to virtual (userId = null) and excluded.
+   */
+  async notifyMemberLeft({ trip, member, actor }) {
+    if (!trip || !member || !actor) return;
+    const pushService = require('./push_notification_service');
+    const actorName = member.displayName || actor.displayName || 'A member';
+    const tripName = trip.name || 'Trip';
+    const recipientUserIds = this._getActiveNonVirtualMemberUserIds(trip.id, actor.id);
+
+    for (const recipientUserId of recipientUserIds) {
+      const title = 'Member left trip';
+      const body = `${actorName} left "${tripName}". Their expenses remain preserved.`;
+      const route = `/trip/${trip.id}/members`;
+
+      this.createNotification({
+        recipientUserId,
+        actorUserId: actor.id,
+        actorName,
+        tripId: trip.id,
+        tripName,
+        type: 'MEMBER_LEFT',
+        title,
+        body,
+        route,
+        metadata: { memberId: member.id, tripId: trip.id },
+      });
+
+      pushService.sendToUser(db, recipientUserId, {
+        title,
+        body,
+        data: {
+          type: 'member_left',
+          tripId: trip.id,
+          tripName,
+          actorUserId: actor.id,
+          actorName,
+          route,
+          channelId: 'kith_trip_updates',
+        },
+      });
+    }
+  }
+
+  /**
+   * Dispatches notifications and FCM push alerts when a creator deletes an active trip.
+   */
+  async notifyTripDeletedByCreator({ trip, actor, targetUserIds = [] }) {
+    if (!trip || !actor) return;
+    const pushService = require('./push_notification_service');
+    const actorName = actor.displayName || 'Trip Owner';
+    const tripName = trip.name || 'Trip';
+
+    const recipients = targetUserIds.length > 0
+      ? targetUserIds.filter((uid) => uid && uid !== actor.id)
+      : Array.from(this._getActiveNonVirtualMemberUserIds(trip.id, actor.id));
+
+    for (const recipientUserId of recipients) {
+      const title = 'Trip closed by creator';
+      const body = `${actorName} deleted "${tripName}". Your final hisab is still available in Past Trips.`;
+      const route = `/trip/${trip.id}`;
+
+      this.createNotification({
+        recipientUserId,
+        actorUserId: actor.id,
+        actorName,
+        tripId: trip.id,
+        tripName,
+        type: 'TRIP_DELETED_BY_CREATOR',
+        title,
+        body,
+        route,
+      });
+
+      pushService.sendToUser(db, recipientUserId, {
+        title,
+        body,
+        data: {
+          type: 'trip_deleted_by_creator',
+          tripId: trip.id,
+          tripName,
+          actorUserId: actor.id,
+          actorName,
+          route,
+          channelId: 'kith_trip_updates',
+        },
+      });
+    }
+  }
+
+  /**
+   * Dispatches notification and FCM push alert when advance payment custody is transferred.
+   */
+  async notifyCustodyTransferred({ trip, expense, actor, targetMember, actorMember = null }) {
+    if (!trip || !expense || !actor || !targetMember) return;
+    if (!this._isEligibleNotificationRecipient(targetMember, actor.id)) return;
+
+    const pushService = require('./push_notification_service');
+    const actorName = actorMember?.displayName || actor.displayName || 'A member';
+    const tripName = trip.name || 'Trip';
+    const title = 'Remaining payment custody assigned';
+    const body = `${actorName} transferred remaining payment custody for "${expense.title}" in ${tripName} to you.`;
+    const route = `/trip/${trip.id}?expenseId=${expense.id}`;
+
+    this.createNotification({
+      recipientUserId: targetMember.userId,
+      actorUserId: actor.id,
+      actorName,
+      tripId: trip.id,
+      tripName,
+      expenseId: expense.id,
+      type: 'EXPENSE_CUSTODY_TRANSFERRED',
+      title,
+      body,
+      amountInPaise: expense.remainingAmountInPaise || expense.amountInPaise,
+      route,
+    });
+
+    pushService.sendToUser(db, targetMember.userId, {
+      title,
+      body,
+      data: {
+        type: 'expense_custody_transferred',
+        tripId: trip.id,
+        tripName,
+        expenseId: expense.id,
+        actorUserId: actor.id,
+        actorName,
+        route,
+        channelId: 'kith_settlements',
+      },
+    });
+  }
+
+  /**
+   * Dispatches notifications and FCM push alerts when a partial/remaining installment is recorded.
+   */
+  async notifyPartialPaymentRecorded({ trip, expense, payerMember, actor, amountInPaise, remainingAmountInPaise }) {
+    if (!trip || !expense || !actor) return;
+    const pushService = require('./push_notification_service');
+    const actorName = payerMember?.displayName || actor.displayName || 'A member';
+    const tripName = trip.name || 'Trip';
+    const formattedAmt = '₹' + (amountInPaise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+    const recipientUserIds = this._getActiveNonVirtualMemberUserIds(trip.id, actor.id);
+
+    for (const recipientUserId of recipientUserIds) {
+      const title = remainingAmountInPaise <= 0 ? 'Expense paid in full' : 'Installment recorded';
+      const body = remainingAmountInPaise <= 0
+        ? `${actorName} paid the remaining ${formattedAmt} for "${expense.title}" in ${tripName}.`
+        : `${actorName} paid ${formattedAmt} toward "${expense.title}" in ${tripName}.`;
+      const route = `/trip/${trip.id}?expenseId=${expense.id}`;
+
+      this.createNotification({
+        recipientUserId,
+        actorUserId: actor.id,
+        actorName,
+        tripId: trip.id,
+        tripName,
+        expenseId: expense.id,
+        type: 'EXPENSE_PARTIAL_PAYMENT',
+        title,
+        body,
+        amountInPaise,
+        route,
+      });
+
+      pushService.sendToUser(db, recipientUserId, {
+        title,
+        body,
+        data: {
+          type: 'expense_partial_payment',
+          tripId: trip.id,
+          tripName,
+          expenseId: expense.id,
+          actorUserId: actor.id,
+          actorName,
+          amountInPaise: String(amountInPaise),
+          route,
+          channelId: 'kith_expenses',
+        },
+      });
+    }
   }
 }
 

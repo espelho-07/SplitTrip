@@ -2234,6 +2234,8 @@ class TripRepository {
       sourceMemberId: sourceMemberId,
       canonicalMemberId: canonicalMemberId,
     );
+    // Invalidate in-memory cache so subsequent getTrips() / UI reads never serve stale members
+    _cachedTripsInMemory = null;
 
     // 2. Try online API merge first; if offline/unreachable, enqueue idempotent MERGE_VIRTUAL_MEMBER outbox mutation
     try {
@@ -2249,14 +2251,25 @@ class TripRepository {
 
       if (res is Map<String, dynamic>) {
         final serverTrip = Trip.fromJson(res);
-        final trips = await getTrips();
+        final trips = getCachedTrips();
         final idx = trips.indexWhere((t) => t.id == tripId);
-        final updatedTrip = idx != -1
+        final baseTrip = idx != -1
             ? trips[idx].mergeWithDetailed(serverTrip).mergedTrip
             : serverTrip;
+        // Authoritative backend excludes merged sourceMemberId; ensure local active list removes it too
+        final activeMembers = baseTrip.members
+            .where((m) => m.id != sourceMemberId && !m.isMerged)
+            .toList();
+        final updatedTrip = baseTrip.copyWith(
+          members: activeMembers,
+          updatedAt: DateTime.now(),
+        );
         if (idx != -1) {
           trips[idx] = updatedTrip;
           await _saveTripsAndCache(trips.map((t) => t.toJson()).toList());
+        } else {
+          final next = [updatedTrip, ...trips];
+          await _saveTripsAndCache(next.map((t) => t.toJson()).toList());
         }
 
         eventBus?.emit(TripUpdatedEvent(trip: updatedTrip));

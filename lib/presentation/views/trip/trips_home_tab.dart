@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +11,8 @@ import '../../../core/widgets/kith_components.dart';
 import '../../../data/services/sync_service.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/home_viewmodel.dart';
+import '../../widgets/refresh/context_refresh_cartoon_dialog.dart';
+import '../../widgets/refresh/repeated_refresh_helper.dart';
 import 'widgets/active_trip_hero_card.dart';
 import 'widgets/historical_trip_card.dart';
 import 'widgets/trip_filter_sheet.dart';
@@ -89,9 +92,26 @@ class _TripsHomeTabState extends State<TripsHomeTab> {
     }
 
     return RefreshIndicator(
+      color: const Color(0xFF0D9488),
       onRefresh: () async {
         if (user != null) {
           await homeVm.refresh(user.id);
+        }
+        if (context.mounted &&
+            RepeatedRefreshHelperTracker.instance
+                .recordRefreshAndShouldShowHelper(RefreshContextKey.tripsHome)) {
+          unawaited(
+            ContextRefreshCartoonDialog.show(
+              context,
+              contextKey: RefreshContextKey.tripsHome,
+              onPrimaryAction: () {
+                if (context.mounted) context.push('/join');
+              },
+              onSecondaryAction: () {
+                if (context.mounted) context.push('/create-trip');
+              },
+            ),
+          );
         }
       },
       child: AnimatedSwitcher(
@@ -113,6 +133,76 @@ class _TripsHomeTabState extends State<TripsHomeTab> {
                   children: [
                     // 1. Top Bar: [ Trips ]     [ + Create ] [ Join ]
                     _buildTopBar(context, isDark, l10n),
+
+                    StreamBuilder<SyncStatus>(
+                      stream: syncService?.statusStream,
+                      initialData: syncService?.currentStatus ?? SyncStatus.synced,
+                      builder: (context, _) {
+                        final syncing = syncService?.isSyncing ?? false;
+                        return AnimatedSize(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 220),
+                            child: syncing
+                                ? Container(
+                                    key: const Key('trips_home_top_sync_bar'),
+                                    margin: const EdgeInsets.only(top: 12),
+                                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                                    decoration: BoxDecoration(
+                                      color: isDark
+                                          ? const Color(0xFF0F172A)
+                                          : const Color(0xFFFFFFFF),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: isDark
+                                            ? Colors.white.withValues(alpha: 0.12)
+                                            : const Color(0xFFE2E8F0),
+                                      ),
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            const Icon(
+                                              Icons.sync_rounded,
+                                              size: 14,
+                                              color: Color(0xFF0D9488),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              'Syncing trip ledger & settlements...',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: isDark
+                                                    ? const Color(0xFFF8FAFC)
+                                                    : const Color(0xFF0F172A),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        const ClipRRect(
+                                          borderRadius: BorderRadius.all(Radius.circular(4)),
+                                          child: LinearProgressIndicator(
+                                            minHeight: 2.5,
+                                            backgroundColor: Color(0xFFE2E8F0),
+                                            valueColor: AlwaysStoppedAnimation<Color>(
+                                              Color(0xFF0D9488),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : const SizedBox.shrink(key: Key('trips_home_top_sync_idle')),
+                          ),
+                        );
+                      },
+                    ),
 
                     const SizedBox(height: 24),
 

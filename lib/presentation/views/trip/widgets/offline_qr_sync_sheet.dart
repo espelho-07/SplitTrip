@@ -17,6 +17,7 @@ import '../../../../data/sync/cascade_offline_sync_orchestrator.dart';
 import '../../../../data/sync/mutual_qr_reconciliation_service.dart';
 import '../../../../data/sync/trip_sync_security_guard.dart';
 import '../../../../domain/engine/deterministic_ledger_reconciler.dart';
+import 'qr_sync_result_cartoon_dialog.dart';
 
 /// Optional custom scanner widget builder (primarily for widget testing without
 /// requiring physical camera channels).
@@ -27,6 +28,7 @@ typedef MutualQrScannerBuilder =
     );
 
 enum _MutualQrSheetStage {
+  modeChooser,
   phase1Share,
   scanPeer,
   step2ReturnShare,
@@ -46,6 +48,7 @@ class OfflineQrSyncSheet extends StatefulWidget {
   final MutualQrScannerBuilder? scannerBuilder;
   final Duration syncStageAnimationDuration;
   final bool initialScanTab;
+  final bool showResultCartoonDialogs;
 
   const OfflineQrSyncSheet({
     super.key,
@@ -55,6 +58,7 @@ class OfflineQrSyncSheet extends StatefulWidget {
     this.scannerBuilder,
     this.syncStageAnimationDuration = const Duration(milliseconds: 400),
     this.initialScanTab = false,
+    this.showResultCartoonDialogs = true,
   });
 
   static Future<void> show(
@@ -86,7 +90,7 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
   late final AnimationController _progressController;
   MobileScannerController? _scannerController;
 
-  _MutualQrSheetStage _stage = _MutualQrSheetStage.phase1Share;
+  _MutualQrSheetStage _stage = _MutualQrSheetStage.modeChooser;
   bool _isLoading = true;
   bool _isImporting = false;
   bool _showManualPaste = false;
@@ -123,6 +127,8 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
     super.initState();
     if (widget.initialScanTab) {
       _stage = _MutualQrSheetStage.scanPeer;
+    } else {
+      _stage = _MutualQrSheetStage.modeChooser;
     }
     _progressController = AnimationController(
       vsync: this,
@@ -130,7 +136,7 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
     );
     _progressController.addListener(_onProgressTick);
     _progressController.addStatusListener(_onProgressStatus);
-    unawaited(_loadPhase1Share());
+    unawaited(_loadPhase1Share(preserveCurrentStage: true));
   }
 
   void _onProgressTick() {
@@ -194,6 +200,44 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
         _stage = _MutualQrSheetStage.step2ReturnShare;
       }
     });
+
+    if (widget.showResultCartoonDialogs) {
+      if (outcome.isVerifiedIdentical) {
+        unawaited(
+          QrSyncResultCartoonDialog.show(
+            context,
+            resultState: QrSyncResultState.fullTwoWayComplete,
+            fingerprint: outcome.localFingerprint,
+            onDone: () {
+              if (mounted) Navigator.of(context).maybePop();
+            },
+          ),
+        );
+      } else {
+        final summary = outcome.appliedCount > 0
+            ? '+${outcome.appliedCount} new expense${outcome.appliedCount == 1 ? '' : 's'} merged'
+            : "Already up to date with friend's QR";
+        unawaited(
+          QrSyncResultCartoonDialog.show(
+            context,
+            resultState: QrSyncResultState.scanSuccessOneWay,
+            summaryText: summary,
+            fingerprint: outcome.localFingerprint,
+            onShowMyQrNow: () {
+              if (!mounted) return;
+              setState(() {
+                _stage = outcome.returnDeltaQr != null
+                    ? _MutualQrSheetStage.step2ReturnShare
+                    : _MutualQrSheetStage.phase1Share;
+              });
+            },
+            onDone: () {
+              if (mounted) Navigator.of(context).maybePop();
+            },
+          ),
+        );
+      }
+    }
   }
 
   void _resumeCameraForNext() {
@@ -239,7 +283,7 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
     super.dispose();
   }
 
-  Future<void> _loadPhase1Share() async {
+  Future<void> _loadPhase1Share({bool preserveCurrentStage = false}) async {
     setState(() {
       _isLoading = true;
       _errorBanner = null;
@@ -255,7 +299,9 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
         _memberNamesById = memberMap;
         _activeQrPayload = payload;
         _localSnapshot = payload.snapshot;
-        _stage = _MutualQrSheetStage.phase1Share;
+        if (!preserveCurrentStage) {
+          _stage = _MutualQrSheetStage.phase1Share;
+        }
         _isLoading = false;
       });
     } catch (e) {
@@ -369,38 +415,71 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
       _pendingOutcome = null;
       _assembler.reset();
       if (!mounted) return;
+      final reason = 'Security Check Rejected: ${e.message}';
       setState(() {
         _isImporting = false;
         _syncProgress = 0.0;
         _syncProgressStage = null;
         _lastScannedRaw = null;
-        _errorBanner = 'Security Check Rejected: ${e.message}';
+        _errorBanner = reason;
       });
+      if (widget.showResultCartoonDialogs) {
+        unawaited(
+          QrSyncResultCartoonDialog.show(
+            context,
+            resultState: QrSyncResultState.scanError,
+            errorReason: reason,
+            onTryAgain: _resumeCameraForNext,
+          ),
+        );
+      }
     } on FormatException {
       _progressController.reset();
       _pendingOutcome = null;
       _assembler.reset();
       if (!mounted) return;
+      const reason =
+          "Invalid sync code — scan your friend's full QR code or enter a valid 6-character LEDGER-XXXXXX code.";
       setState(() {
         _isImporting = false;
         _syncProgress = 0.0;
         _syncProgressStage = null;
         _lastScannedRaw = null;
-        _errorBanner =
-            "Invalid sync code — scan your friend's full QR code or enter a valid 6-character LEDGER-XXXXXX code.";
+        _errorBanner = reason;
       });
+      if (widget.showResultCartoonDialogs) {
+        unawaited(
+          QrSyncResultCartoonDialog.show(
+            context,
+            resultState: QrSyncResultState.scanError,
+            errorReason: reason,
+            onTryAgain: _resumeCameraForNext,
+          ),
+        );
+      }
     } catch (e) {
       _progressController.reset();
       _pendingOutcome = null;
       _assembler.reset();
       if (!mounted) return;
+      final reason = 'Could not verify QR code: $e';
       setState(() {
         _isImporting = false;
         _syncProgress = 0.0;
         _syncProgressStage = null;
         _lastScannedRaw = null;
-        _errorBanner = 'Could not verify QR code: $e';
+        _errorBanner = reason;
       });
+      if (widget.showResultCartoonDialogs) {
+        unawaited(
+          QrSyncResultCartoonDialog.show(
+            context,
+            resultState: QrSyncResultState.scanError,
+            errorReason: reason,
+            onTryAgain: _resumeCameraForNext,
+          ),
+        );
+      }
     }
   }
 
@@ -460,7 +539,8 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
                 ),
               ),
               _buildHeader(isDark),
-              if (_stage == _MutualQrSheetStage.phase1Share ||
+              if (_stage == _MutualQrSheetStage.modeChooser ||
+                  _stage == _MutualQrSheetStage.phase1Share ||
                   _stage == _MutualQrSheetStage.scanPeer) ...[
                 const SizedBox(height: AppSpacing.md),
                 _buildModeToggle(isDark),
@@ -470,7 +550,12 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
                 _buildErrorBanner(isDark),
               ],
               const SizedBox(height: AppSpacing.md),
-              _buildBody(isDark),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: _buildBody(isDark),
+              ),
             ],
           ),
         ),
@@ -505,15 +590,16 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Mutual Offline QR Sync',
+                'Offline QR Sync',
                 style: AppTypography.titleLarge(isDark: isDark).copyWith(
                   color: textPrimary,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
               const SizedBox(height: 2),
               Text(
-                'HMAC-SHA256 verified • Zero duplicate ledger convergence',
+                'Zero-duplicate offline ledger merge',
                 style: AppTypography.bodySmall(isDark: isDark).copyWith(
                   color: textSecondary,
                 ),
@@ -542,6 +628,16 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
             ),
           ),
         ],
+        IconButton(
+          key: const Key('qr_how_it_works_info_btn'),
+          tooltip: 'How Offline QR Sync works',
+          icon: Icon(
+            Icons.info_outline_rounded,
+            color: textSecondary,
+            size: 22,
+          ),
+          onPressed: () => QrSyncHowItWorksDialog.show(context),
+        ),
       ],
     );
   }
@@ -690,14 +786,54 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
     }
 
     switch (_stage) {
+      case _MutualQrSheetStage.modeChooser:
+        return _buildModeChooser(isDark);
       case _MutualQrSheetStage.phase1Share:
-        return _buildQrDisplayView(
-          isDark: isDark,
-          payload: _activeQrPayload,
-          isStep2Delta: false,
+        return Column(
+          key: const ValueKey('qr_stage_share'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const Key('qr_back_to_chooser_btn'),
+                onPressed: () => setState(() => _stage = _MutualQrSheetStage.modeChooser),
+                icon: const Icon(Icons.arrow_back_rounded, size: 16),
+                label: const Text('Back'),
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFF0F172A),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                ),
+              ),
+            ),
+            _buildQrDisplayView(
+              isDark: isDark,
+              payload: _activeQrPayload,
+              isStep2Delta: false,
+            ),
+          ],
         );
       case _MutualQrSheetStage.scanPeer:
-        return _buildScanView(isDark);
+        return Column(
+          key: const ValueKey('qr_stage_scan'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const Key('qr_back_to_chooser_btn'),
+                onPressed: () => setState(() => _stage = _MutualQrSheetStage.modeChooser),
+                icon: const Icon(Icons.arrow_back_rounded, size: 16),
+                label: const Text('Back'),
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFF0F172A),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                ),
+              ),
+            ),
+            _buildScanView(isDark),
+          ],
+        );
       case _MutualQrSheetStage.step2ReturnShare:
         return _buildQrDisplayView(
           isDark: isDark,
@@ -707,6 +843,36 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
       case _MutualQrSheetStage.verifiedConverged:
         return _buildVerifiedConvergedView(isDark);
     }
+  }
+
+  Widget _buildModeChooser(bool isDark) {
+    return Column(
+      key: const ValueKey('qr_stage_mode_chooser'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _QuickShareModeCard(
+          cardKey: const Key('qr_mode_receive_card'),
+          icon: Icons.qr_code_scanner_rounded,
+          accentColor: const Color(0xFF0D9488),
+          title: "Receive Data (Scan Friend's QR)",
+          subtitle:
+              "Scan your friend's QR to pull their expenses & settlements",
+          isDark: isDark,
+          onTap: _resumeCameraForNext,
+        ),
+        const SizedBox(height: 12),
+        _QuickShareModeCard(
+          cardKey: const Key('qr_mode_share_card'),
+          icon: Icons.qr_code_2_rounded,
+          accentColor: const Color(0xFF0F172A),
+          title: 'Share My QR to Sync',
+          subtitle:
+              'Show your trip QR so your friend can scan your records',
+          isDark: isDark,
+          onTap: () => unawaited(_loadPhase1Share()),
+        ),
+      ],
+    );
   }
 
   Widget _buildQrDisplayView({
@@ -1342,6 +1508,92 @@ class _OfflineQrSyncSheetState extends State<OfflineQrSyncSheet>
     final decimals = (absPaise % 100).toString().padLeft(2, '0');
     final prefix = paise > 0 ? '+₹' : '-₹';
     return '$prefix$rupees.$decimals';
+  }
+}
+
+class _QuickShareModeCard extends StatelessWidget {
+  final Key cardKey;
+  final IconData icon;
+  final Color accentColor;
+  final String title;
+  final String subtitle;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _QuickShareModeCard({
+    required this.cardKey,
+    required this.icon,
+    required this.accentColor,
+    required this.title,
+    required this.subtitle,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TactilePressable(
+      key: cardKey,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: accentColor.withValues(alpha: 0.25),
+            width: 1.2,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: accentColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(icon, color: accentColor, size: 24),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: isDark
+                          ? const Color(0xFFF8FAFC)
+                          : const Color(0xFF0F172A),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: isDark
+                          ? const Color(0xFFCBD5E1)
+                          : const Color(0xFF475569),
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              Icons.chevron_right_rounded,
+              color: isDark ? Colors.white54 : const Color(0xFF64748B),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

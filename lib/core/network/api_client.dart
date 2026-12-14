@@ -117,17 +117,40 @@ class ApiClient {
 
   /// Silently wakes a cold-starting Render backend in the background without
   /// falsely flagging active 5G/Wi-Fi devices as offline.
-  Future<void> wakeUpBackendInBackground() async {
+  Future<bool> wakeUpBackendInBackground({
+    Duration maxDuration = const Duration(seconds: 40),
+    void Function(bool waking)? onBackendWakingChanged,
+  }) async {
+    final deadline = DateTime.now().add(maxDuration);
+    const delays = <int>[1, 2, 4, 8];
+    int attempt = 0;
+    onBackendWakingChanged?.call(true);
+
     try {
-      final uri = _buildUri('/health');
-      final response = await _httpClient
-          .get(uri, headers: _buildHeaders())
-          .timeout(const Duration(seconds: 15));
-      if (response.statusCode >= 200 && response.statusCode < 500) {
-        onConnectivityChanged?.call(true);
+      while (DateTime.now().isBefore(deadline)) {
+        try {
+          final uri = _buildUri('/health');
+          final response = await _httpClient
+              .get(uri, headers: _buildHeaders())
+              .timeout(const Duration(seconds: 8));
+          if (response.statusCode >= 200 && response.statusCode < 500) {
+            onConnectivityChanged?.call(true);
+            return true;
+          }
+        } catch (_) {
+          // Backend still waking up; retry with backoff up to maxDuration
+        }
+
+        final remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) break;
+        final waitSec = delays[attempt < delays.length ? attempt : delays.length - 1];
+        attempt++;
+        final wait = Duration(seconds: waitSec);
+        await Future<void>.delayed(wait < remaining ? wait : remaining);
       }
-    } catch (_) {
-      // Ignore background wake-up timeouts
+      return false;
+    } finally {
+      onBackendWakingChanged?.call(false);
     }
   }
 

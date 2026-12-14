@@ -1,13 +1,13 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import '../../../core/config/feature_flags.dart';
 import '../../../core/design_system/kith_motion.dart';
 import '../../../core/design_system/kith_responsive.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/services/background_expense_context_service.dart';
 import '../../../core/services/connectivity_service.dart';
 import '../../../core/services/receipt_scanner_service.dart';
 import '../../../core/theme/app_colors.dart';
@@ -16,7 +16,6 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../core/utils/kith_calculator_engine.dart';
-import '../../../core/services/location_service.dart';
 import '../../../core/services/voice_speech_service.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/kith_amount_calculator_field.dart';
@@ -194,9 +193,15 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     if (!silent) HapticHelper.selection();
 
     try {
-      final place = await LocationService().getCurrentPlaceName().timeout(const Duration(seconds: 2));
+      final ctx = await BackgroundExpenseContextService.instance
+          .captureContext()
+          .timeout(
+            const Duration(milliseconds: 2500),
+            onTimeout: () => BackgroundExpenseContext(timestamp: DateTime.now()),
+          );
       if (!mounted) return;
 
+      final place = ctx.locationName;
       if (place != null && place.trim().isNotEmpty) {
         if (!silent) HapticHelper.medium();
         _locationController.text = place;
@@ -328,6 +333,18 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     }
 
     HapticHelper.light();
+    if (widget.existingExpense == null) {
+      final nowCtx = await BackgroundExpenseContextService.instance
+          .captureContext(timeout: const Duration(milliseconds: 500))
+          .timeout(
+            const Duration(milliseconds: 600),
+            onTimeout: () => BackgroundExpenseContext(timestamp: DateTime.now()),
+          );
+      addVm.setDate(nowCtx.timestamp);
+      if (nowCtx.locationName != null && nowCtx.locationName!.trim().isNotEmpty) {
+        addVm.setLocation(nowCtx.locationName!.trim());
+      }
+    }
     final expense = await addVm.saveExpense(trip.id);
     if (expense != null && mounted) {
       final syncService = Provider.of<SyncService?>(context, listen: false);
@@ -1767,11 +1784,6 @@ class _AddExpenseViewState extends State<AddExpenseView> {
 
         // 4. Split with Whom?
         _buildSplitAndParticipantsSection(isDark, addVm, trip, currency, l10n),
-
-        const SizedBox(height: 14),
-
-        // 5. Date & Location Selector
-        _buildDateAndLocationSection(isDark, addVm, l10n),
 
         const SizedBox(height: 40),
       ],
@@ -3350,166 +3362,9 @@ class _AddExpenseViewState extends State<AddExpenseView> {
     );
   }
 
-  Widget _buildLocationField(bool isDark, AddExpenseViewModel addVm) {
-    return Container(
-      height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF141A21) : const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
-          width: 0.8,
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.location_on_outlined,
-            color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
-            size: 19,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: TextField(
-              controller: _locationController,
-              textCapitalization: TextCapitalization.words,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: isDark ? Colors.white : const Color(0xFF0F172A),
-              ),
-              decoration: const InputDecoration(
-                hintText: 'Location (e.g. Cafe, Airport)',
-                hintStyle: TextStyle(
-                  color: Color(0xFF94A3B8),
-                  fontSize: 13.5,
-                ),
-                border: InputBorder.none,
-                isDense: true,
-              ),
-              onChanged: (val) => addVm.setLocation(val),
-            ),
-          ),
-          if (_locationController.text.isNotEmpty)
-            GestureDetector(
-              onTap: () {
-                HapticHelper.light();
-                _locationController.clear();
-                addVm.setLocation('');
-                setState(() {});
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Icon(Icons.close_rounded, size: 16, color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted),
-              ),
-            ),
-          InkWell(
-            onTap: _isFetchingLocation ? null : () => _fetchCurrentLocation(addVm),
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              decoration: BoxDecoration(
-                color: const Color(0xFF14B8A6).withValues(alpha: isDark ? 0.18 : 0.12),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: const Color(0xFF14B8A6).withValues(alpha: 0.3),
-                  width: 0.8,
-                ),
-              ),
-              child: _isFetchingLocation
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.8,
-                        valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF14B8A6)),
-                      ),
-                    )
-                  : const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.my_location_rounded, size: 13, color: Color(0xFF14B8A6)),
-                        SizedBox(width: 4),
-                        Text(
-                          'GPS',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF14B8A6)),
-                        ),
-                      ],
-                    ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  // (Removed manual _buildLocationField)
 
-  Widget _buildDateAndLocationSection(bool isDark, AddExpenseViewModel addVm, AppLocalizations l10n) {
-    return Column(
-      children: [
-        _buildDateSelectorPill(isDark, l10n),
-        const SizedBox(height: 10),
-        _buildLocationField(isDark, addVm),
-      ],
-    );
-  }
-
-  Widget _buildDateSelectorPill(bool isDark, AppLocalizations l10n) {
-    final dateStr = DateFormat('EEE, dd MMM yyyy').format(_selectedDate);
-    return InkWell(
-      onTap: () async {
-        final picked = await showDatePicker(
-          context: context,
-          initialDate: _selectedDate,
-          firstDate: DateTime(2020),
-          lastDate: DateTime(2035),
-        );
-        if (picked != null) {
-          setState(() => _selectedDate = picked);
-        }
-      },
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        height: 48,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF141A21) : const Color(0xFFF8FAFC),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isDark ? AppColors.darkBorderSubtle : AppColors.lightBorderSubtle,
-            width: 0.8,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              Icons.calendar_today_rounded,
-              size: 15,
-              color: isDark ? AppColors.emeraldLight : AppColors.emeraldPrimary,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '${l10n.translate('add_expense_date_label')}: $dateStr',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? AppColors.darkTextPrimary : const Color(0xFF334155),
-                ),
-              ),
-            ),
-            Icon(
-              Icons.arrow_forward_ios_rounded,
-              size: 11,
-              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  // Date & Location UI inputs removed; BackgroundExpenseContextService captures them silently.
 
   Widget _buildBottomActionDock(
     BuildContext context,

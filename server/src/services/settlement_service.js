@@ -248,6 +248,7 @@ class SettlementService {
       isSettled: isActuallyPaid,
       recordedByUserId: user.id,
       markedPaidAt: now,
+      lastAlertSentAt: now,
       settledAt: isActuallyPaid ? now : null,
       confirmedAt: isActuallyPaid ? now : null,
       disputedAt: null,
@@ -320,41 +321,54 @@ class SettlementService {
     if (toMember.userId) {
       const formattedAmount = (amountInPaise / 100).toFixed(amountInPaise % 100 === 0 ? 0 : 2);
       const notificationService = require('./notification_service');
-      notificationService.createNotification({
-        recipientUserId: toMember.userId,
-        actorUserId: fromMember.userId,
-        actorName: fromMember.displayName || 'Member',
-        tripId,
-        tripName: trip.name,
-        paymentId: settlement.id,
-        settlementId: settlement.id,
-        type: 'PAYMENT_CONFIRMATION_REQUIRED',
-        title: 'Payment received',
-        body: `${fromMember.displayName} says they paid you ₹${formattedAmount}.`,
-        amountInPaise,
-        currencyCode: trip.currencyCode || 'INR',
-        route: `/trip/${tripId}?settlementId=${settlement.id}`,
-        metadata: {
-          settlementId: settlement.id,
+      const idempotencyKey = `settlement_confirm_${settlement.id}`;
+      const existingNotif = db.findOne(
+        'notifications',
+        (n) =>
+          n.recipientUserId === toMember.userId &&
+          (n.idempotencyKey === idempotencyKey ||
+            (n.settlementId === settlement.id && n.type === 'PAYMENT_CONFIRMATION_REQUIRED')) &&
+          !n.deleted
+      );
+      if (!existingNotif) {
+        notificationService.createNotification({
+          recipientUserId: toMember.userId,
+          actorUserId: fromMember.userId,
+          actorName: fromMember.displayName || 'Member',
           tripId,
-          fromMemberId: fromMember.id,
-          toMemberId: toMember.id,
+          tripName: trip.name,
+          paymentId: settlement.id,
+          settlementId: settlement.id,
+          type: 'PAYMENT_CONFIRMATION_REQUIRED',
+          title: 'Payment received',
+          body: `${fromMember.displayName} says they paid you ₹${formattedAmount}.`,
           amountInPaise,
-        },
-      });
-
-      // FCM push strictly to receiver (Rule 1, 10, 12, 13)
-      pushNotificationService.sendToUser(db, toMember.userId, {
-        title: 'Payment received',
-        body: `${fromMember.displayName} says they paid you ₹${formattedAmount}.`,
-        data: {
-          type: 'settlement_marked_paid',
+          currencyCode: trip.currencyCode || 'INR',
           route: `/trip/${tripId}?settlementId=${settlement.id}`,
-          tripId,
-          settlementId: settlement.id,
-          idempotencyKey: `${settlement.id}_marked_paid`,
-        },
-      });
+          idempotencyKey,
+          metadata: {
+            settlementId: settlement.id,
+            tripId,
+            fromMemberId: fromMember.id,
+            toMemberId: toMember.id,
+            amountInPaise,
+          },
+        });
+
+        // FCM push strictly to receiver (Rule 1, 10, 12, 13)
+        pushNotificationService.sendToUser(db, toMember.userId, {
+          title: 'Payment received',
+          body: `${fromMember.displayName} says they paid you ₹${formattedAmount}.`,
+          data: {
+            type: 'settlement_marked_paid',
+            route: `/trip/${tripId}?settlementId=${settlement.id}`,
+            tripId,
+            settlementId: settlement.id,
+            idempotencyKey,
+            channelId: 'kith_settlements',
+          },
+        });
+      }
     }
 
     if (cleanMutationId) {
@@ -793,6 +807,117 @@ class SettlementService {
     }
 
     return { settlement: updatedSettlement, settlements: allSettlements };
+    });
+  }
+
+  /**
+   * Payer manually resends a confirmation alert for a PENDING_CONFIRMATION settlement
+   * once the 10-minute cooldown has elapsed.
+   */
+  resendAlert(user, tripId, settlementId, realtimeHub = null) {
+    return db.runInTransaction(() => {
+      const settlement = db.get('settlements', settlementId);
+      if (!settlement || settlement.tripId !== tripId) {
+        throw AppError.notFound('Settlement not found');
+      }
+
+      const trip = db.get('trips', tripId);
+      if (!trip) throw AppError.notFound('Trip not found');
+
+      const fromMember = db.get('trip_members', settlement.fromMemberId);
+      const toMember = db.get('trip_members', settlement.toMemberId);
+      if (!fromMember || fromMember.userId !== user.id) {
+        throw AppError.forbidden('Only the payer can resend a confirmation reminder');
+      }
+
+      const st = (settlement.status || '').toLowerCase();
+      if (
+        settlement.isSettled ||
+        (st !== 'marked_paid' && st !== 'pending_verification' && st !== 'pending_confirmation')
+      ) {
+        throw AppError.conflict(
+          'Only pending confirmation settlements can be reminded',
+          'SETTLEMENT_NOT_PENDING'
+        );
+      }
+
+      const lastSentIso = settlement.lastAlertSentAt || settlement.markedPaidAt || settlement.createdAt;
+      const lastSentMs = lastSentIso ? new Date(lastSentIso).getTime() : 0;
+      const elapsedMs = Date.now() - lastSentMs;
+      const cooldownMs = 10 * 60 * 1000;
+      if (elapsedMs < cooldownMs) {
+        const retryAfterSeconds = Math.max(1, Math.ceil((cooldownMs - elapsedMs) / 1000));
+        const remainingMinutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+        throw new AppError(
+          429,
+          `Alert recently sent. Resend available in ${remainingMinutes}m`,
+          'ALERT_COOLDOWN_ACTIVE',
+          { retryAfterSeconds }
+        );
+      }
+
+      const now = new Date().toISOString();
+      const updatedSettlement = db.update('settlements', settlementId, {
+        lastAlertSentAt: now,
+      });
+
+      const formattedAmount = (settlement.amountInPaise / 100).toFixed(
+        settlement.amountInPaise % 100 === 0 ? 0 : 2
+      );
+      const payerName = fromMember.displayName || user.displayName || 'Friend';
+
+      if (toMember && toMember.userId) {
+        const notificationService = require('./notification_service');
+        notificationService.createNotification({
+          recipientUserId: toMember.userId,
+          actorUserId: user.id,
+          actorName: payerName,
+          tripId,
+          tripName: trip.name,
+          paymentId: settlement.id,
+          settlementId: settlement.id,
+          type: 'PAYMENT_REMINDER',
+          title: 'Payment confirmation reminder',
+          body: `${payerName} sent a reminder: Please confirm ₹${formattedAmount} payment for ${trip.name}`,
+          amountInPaise: settlement.amountInPaise,
+          currencyCode: trip.currencyCode || 'INR',
+          route: `/trip/${tripId}?settlementId=${settlement.id}`,
+          metadata: {
+            settlementId: settlement.id,
+            tripId,
+            fromMemberId: fromMember.id,
+            toMemberId: toMember.id,
+            amountInPaise: settlement.amountInPaise,
+            reminderSentAt: now,
+          },
+        });
+
+        pushNotificationService.sendToUser(db, toMember.userId, {
+          title: 'Payment confirmation reminder',
+          body: `${payerName} sent a reminder: Please confirm ₹${formattedAmount} payment for ${trip.name}`,
+          data: {
+            type: 'settlement_reminder',
+            route: `/trip/${tripId}?settlementId=${settlement.id}`,
+            tripId,
+            settlementId: settlement.id,
+            channelId: 'kith_settlements',
+          },
+        });
+      }
+
+      if (realtimeHub) {
+        realtimeHub.broadcastToTrip(tripId, 'settlement_alert_resent', {
+          tripId,
+          settlementId: settlement.id,
+          settlement: updatedSettlement,
+          lastAlertSentAt: now,
+        });
+      }
+
+      return {
+        settlement: updatedSettlement,
+        lastAlertSentAt: now,
+      };
     });
   }
 

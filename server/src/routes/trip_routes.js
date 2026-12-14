@@ -568,6 +568,22 @@ router.post('/:id/settlements/:settlementId/proof', (req, res, next) => {
   }
 });
 
+// POST /api/trips/:id/settlements/:settlementId/resend-alert - Payer manually resends confirmation alert after 10m cooldown
+router.post('/:id/settlements/:settlementId/resend-alert', (req, res, next) => {
+  try {
+    const settlementService = require('../services/settlement_service');
+    const result = settlementService.resendAlert(
+      req.user,
+      req.params.id,
+      req.params.settlementId,
+      realtimeHub
+    );
+    res.status(200).json({ data: result });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // GET /api/trips/:id/settlements - Get all recorded settlements
 router.get('/:id/settlements', (req, res, next) => {
   try {

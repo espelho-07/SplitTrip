@@ -1045,6 +1045,16 @@ class TripService {
         });
       }
 
+      try {
+        notificationService.notifyMemberLeft({
+          trip: enriched,
+          member: updatedMember,
+          actor: userRecord || { id: currentUserId, displayName: preservedName },
+        });
+      } catch (err) {
+        console.warn('[TripService] notifyMemberLeft notice:', err.message);
+      }
+
       return {
         left: true,
         tripId,
@@ -1426,6 +1436,17 @@ class TripService {
         }
       }
 
+      try {
+        const actorUser = db.get('users', currentUserId);
+        notificationService.notifyTripDeletedByCreator({
+          trip: enriched,
+          actor: actorUser || { id: currentUserId, displayName: 'Creator' },
+          targetUserIds: otherRealMembers.map((m) => m.userId).filter(Boolean),
+        });
+      } catch (err) {
+        console.warn('[TripService] notifyTripDeletedByCreator notice:', err.message);
+      }
+
       return {
         deleted: true,
         mode: 'auto_completed_for_members',
@@ -1522,6 +1543,21 @@ class TripService {
         expModified = true;
       }
 
+      let updatedPaidByMap = exp.paidByMap;
+      if (exp.paidByMap && exp.paidByMap[sourceMemberId] !== undefined) {
+        updatedPaidByMap = { ...exp.paidByMap };
+        const srcAmt = updatedPaidByMap[sourceMemberId];
+        delete updatedPaidByMap[sourceMemberId];
+        updatedPaidByMap[canonicalMemberId] = (updatedPaidByMap[canonicalMemberId] || 0) + srcAmt;
+        expModified = true;
+      }
+
+      let updatedCustodian = exp.remainingCustodianMemberId;
+      if (exp.remainingCustodianMemberId === sourceMemberId) {
+        updatedCustodian = canonicalMemberId;
+        expModified = true;
+      }
+
       let updatedSplits = [...(exp.splits || [])];
       const sourceSplitIdx = updatedSplits.findIndex((s) => s.memberId === sourceMemberId);
       const canonSplitIdx = updatedSplits.findIndex((s) => s.memberId === canonicalMemberId);
@@ -1550,6 +1586,8 @@ class TripService {
       if (expModified) {
         db.update('expenses', exp.id, {
           paidById: updatedPayer,
+          paidByMap: updatedPaidByMap,
+          remainingCustodianMemberId: updatedCustodian,
           splits: updatedSplits,
           updatedAt: now,
         });

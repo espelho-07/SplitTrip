@@ -61,6 +61,10 @@ import 'widgets/inline_nearby_sync_card.dart';
 import 'widgets/member_spend_breakdown_sheet.dart';
 import 'widgets/nearby_sync_badge.dart';
 import 'widgets/nearby_trip_friends_radar_sheet.dart';
+import '../../widgets/offline/server_outage_qr_guide_dialog.dart';
+import '../../widgets/offline/slow_sync_qr_tip_dialog.dart';
+import '../../widgets/refresh/context_refresh_cartoon_dialog.dart';
+import '../../widgets/refresh/repeated_refresh_helper.dart';
 import 'widgets/offline_qr_sync_sheet.dart';
 import 'widgets/partial_payment_ledger_sheet.dart';
 import 'widgets/payments_remaining_section.dart';
@@ -108,6 +112,10 @@ class _TripDetailViewState extends State<TripDetailView> {
   String? _activePresentedExpenseId;
   bool _isPresentedSheetOpen = false;
   bool _viewingCreatorDeletedSummary = false;
+  bool _isBackgroundSyncing = false;
+  bool _showMissingExpensesQrBanner = false;
+  Timer? _slowSyncTipTimer;
+  Timer? _pullRefreshTipTimer;
   int? _lastObservedRealMembersCount;
   StreamSubscription<Map<String, dynamic>>? _notifSubscription;
 
@@ -227,6 +235,17 @@ class _TripDetailViewState extends State<TripDetailView> {
       }
 
       // 3. Background settlements & trip sync non-blocking
+      if (mounted) {
+        try {
+          final syncSvc = context.read<SyncService>();
+          ConnectivityService? connSvc;
+          try {
+            connSvc = context.read<ConnectivityService>();
+          } catch (_) {}
+          unawaited(syncSvc.triggerPriorityForegroundSync());
+          _scheduleSlowSyncQrTip(syncSvc, connSvc);
+        } catch (_) {}
+      }
       unawaited(tripDetailVm.loadTrip(widget.tripId, effectiveUserId));
       if (mounted) {
         expenseRepo.getSettlements(widget.tripId);
@@ -257,6 +276,8 @@ class _TripDetailViewState extends State<TripDetailView> {
 
   @override
   void dispose() {
+    _slowSyncTipTimer?.cancel();
+    _pullRefreshTipTimer?.cancel();
     _notifSubscription?.cancel();
     _searchController.dispose();
     try {
@@ -1171,31 +1192,165 @@ class _TripDetailViewState extends State<TripDetailView> {
       syncService = context.read<SyncService>();
     } catch (_) {}
 
-    final pending = syncService?.pendingCount ?? 0;
-    await SyncProgressOverlayDialog.show(
-      context,
-      pendingCount: pending,
-      runSync: (onProgress) async {
-        onProgress(0.25, 'Checking cloud connection...');
-        if (syncService != null && pending > 0) {
-          onProgress(
-            0.65,
-            'Syncing $pending pending ${pending == 1 ? 'change' : 'changes'}...',
-          );
-          await syncService.flushOutbox(force: true).timeout(
-                const Duration(seconds: 4),
-                onTimeout: () {},
+    ApiClient? apiClient;
+    try {
+      apiClient = context.read<ApiClient>();
+    } catch (_) {}
+
+    if (mounted) {
+      setState(() => _isBackgroundSyncing = true);
+    }
+    _pullRefreshTipTimer?.cancel();
+    if (syncService != null && !syncService.hasShownSlowSyncQrTipThisSession) {
+      _pullRefreshTipTimer = Timer(const Duration(seconds: 3), () {
+        if (!mounted || !_isBackgroundSyncing) return;
+        if (syncService!.hasShownSlowSyncQrTipThisSession) return;
+        syncService.markSlowSyncQrTipShown();
+        unawaited(
+          SlowSyncQrTipDialog.show(
+            context,
+            syncService: syncService,
+            onScanQrNow: () {
+              if (!mounted) return;
+              unawaited(
+                _openDirectQrSyncSheet(
+                  context,
+                  trip,
+                  currentUserId,
+                  tripDetailVm,
+                  initialScanTab: true,
+                ),
               );
-        } else {
-          onProgress(0.65, 'Syncing 0 pending changes...');
+            },
+          ),
+        );
+      });
+    }
+    try {
+      if (syncService != null) {
+        await syncService
+            .forceSyncTrip(trip.id, apiClient: apiClient)
+            .timeout(const Duration(seconds: 10), onTimeout: () {});
+      } else if (apiClient != null) {
+        unawaited(
+          apiClient.wakeUpBackendInBackground(
+            maxDuration: const Duration(seconds: 35),
+          ),
+        );
+      }
+      await tripDetailVm.refresh(currentUserId).timeout(
+            const Duration(seconds: 10),
+            onTimeout: () {},
+          );
+    } finally {
+      _pullRefreshTipTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _isBackgroundSyncing = false;
+          _showMissingExpensesQrBanner = true;
+        });
+        if (syncService?.shouldShowOutageDialogOnce == true) {
+          syncService!.markOutageDialogShown();
+          unawaited(
+            ServerOutageQrGuideDialog.show(
+              context,
+              trip: trip,
+              onOpenQrScanner: () => _openDirectQrSyncSheet(
+                context,
+                trip,
+                currentUserId,
+                tripDetailVm,
+                initialScanTab: true,
+              ),
+            ),
+          );
+        } else if (RepeatedRefreshHelperTracker.instance
+            .recordRefreshAndShouldShowHelper(
+              _isPaymentsExpanded
+                  ? RefreshContextKey.paymentsHistory
+                  : RefreshContextKey.tripDetail,
+            )) {
+          final ctxKey = _isPaymentsExpanded
+              ? RefreshContextKey.paymentsHistory
+              : RefreshContextKey.tripDetail;
+          unawaited(
+            ContextRefreshCartoonDialog.show(
+              context,
+              contextKey: ctxKey,
+              onPrimaryAction: () {
+                if (!mounted) return;
+                unawaited(
+                  _openDirectQrSyncSheet(
+                    context,
+                    trip,
+                    currentUserId,
+                    tripDetailVm,
+                    initialScanTab: true,
+                  ),
+                );
+              },
+              onSecondaryAction: ctxKey == RefreshContextKey.tripDetail
+                  ? () {
+                      if (!mounted) return;
+                      unawaited(
+                        _openDirectQrSyncSheet(
+                          context,
+                          trip,
+                          currentUserId,
+                          tripDetailVm,
+                          initialScanTab: false,
+                        ),
+                      );
+                    }
+                  : null,
+            ),
+          );
         }
-        onProgress(0.90, 'Merging latest trip updates...');
-        await tripDetailVm.refresh(currentUserId).timeout(
-              const Duration(seconds: 5),
-              onTimeout: () {},
+      }
+    }
+  }
+
+  void _scheduleSlowSyncQrTip(
+    SyncService syncService,
+    ConnectivityService? connectivityService,
+  ) {
+    if (syncService.hasShownSlowSyncQrTipThisSession) return;
+    if (connectivityService != null && !connectivityService.isOnline) return;
+    _slowSyncTipTimer?.cancel();
+    _slowSyncTipTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      if (syncService.hasShownSlowSyncQrTipThisSession) return;
+      if (connectivityService != null && !connectivityService.isOnline) return;
+      if (!syncService.isSyncing && !_isBackgroundSyncing) return;
+
+      final vm = context.read<TripDetailViewModel>();
+      final trip = vm.trip;
+      if (trip == null) return;
+      String? uid;
+      try {
+        uid = context.read<AuthViewModel>().currentUser?.id;
+      } catch (_) {}
+
+      syncService.markSlowSyncQrTipShown();
+      unawaited(
+        SlowSyncQrTipDialog.show(
+          context,
+          syncService: syncService,
+          onScanQrNow: () {
+            if (!mounted) return;
+            unawaited(
+              _openDirectQrSyncSheet(
+                context,
+                trip,
+                uid,
+                vm,
+                initialScanTab: true,
+              ),
             );
-      },
-    );
+          },
+        ),
+      );
+    });
   }
 
   void _showInviteShareDialog(Trip trip) {
@@ -1556,25 +1711,204 @@ class _TripDetailViewState extends State<TripDetailView> {
           const SizedBox(width: 4),
         ],
       ),
-      body: Stack(
+      body: Column(
         children: [
-          RefreshIndicator(
-            onRefresh: () async {
-              if (user != null) {
-                await _handleSmartTripRefresh(trip, user.id, tripDetailVm);
-              }
+          Builder(
+            builder: (context) {
+              SyncService? syncSvc;
+              try {
+                syncSvc = context.read<SyncService>();
+              } catch (_) {}
+              return StreamBuilder<SyncStatus>(
+                stream: syncSvc?.statusStream,
+                initialData: syncSvc?.currentStatus ?? SyncStatus.synced,
+                builder: (context, _) {
+                  final active = _isBackgroundSyncing || (syncSvc?.isSyncing ?? false);
+                  return AnimatedSize(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      child: active
+                          ? Container(
+                              key: const Key('trip_detail_top_sync_bar'),
+                              width: double.infinity,
+                              color: isDark
+                                  ? const Color(0xFF0F172A)
+                                  : const Color(0xFFFFFFFF),
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.sync_rounded,
+                                        size: 15,
+                                        color: Color(0xFF0D9488),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Syncing trip ledger & settlements...',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDark
+                                              ? const Color(0xFFF8FAFC)
+                                              : const Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const ClipRRect(
+                                    borderRadius: BorderRadius.all(Radius.circular(4)),
+                                    child: LinearProgressIndicator(
+                                      minHeight: 2.5,
+                                      backgroundColor: Color(0xFFE2E8F0),
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        Color(0xFF0D9488),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : const SizedBox.shrink(key: Key('trip_detail_top_sync_idle')),
+                    ),
+                  );
+                },
+              );
             },
-            child: KithResponsiveShell(
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.symmetric(
-                  horizontal: context.kithHorizontalPadding,
-                  vertical: 8.0,
-                ),
-                child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Hero Trip Financial Overview Card
+          ),
+          Expanded(
+            child: Stack(
+              children: [
+                RefreshIndicator(
+                  color: const Color(0xFF0D9488),
+                  onRefresh: () async {
+                    if (user != null) {
+                      await _handleSmartTripRefresh(trip, user.id, tripDetailVm);
+                    }
+                  },
+                  child: KithResponsiveShell(
+                    child: SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: context.kithHorizontalPadding,
+                        vertical: 8.0,
+                      ),
+                      child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (_showMissingExpensesQrBanner) ...[
+                          Container(
+                            key: const Key('missing_expenses_qr_banner'),
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? const Color(0xFF1E293B)
+                                  : const Color(0xFFFFFFFF),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: const Color(0xFF0D9488).withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(6),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: const Icon(
+                                        Icons.qr_code_scanner_rounded,
+                                        size: 18,
+                                        color: Color(0xFF0D9488),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Looking like some expenses are missing?',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDark
+                                              ? const Color(0xFFF8FAFC)
+                                              : const Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      key: const Key('dismiss_missing_expenses_qr_banner'),
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(),
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 18,
+                                        color: Color(0xFF64748B),
+                                      ),
+                                      onPressed: () {
+                                        setState(() => _showMissingExpensesQrBanner = false);
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  "Sync the whole ledger offline by scanning your friend's QR.",
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: isDark
+                                        ? const Color(0xFFCBD5E1)
+                                        : const Color(0xFF475569),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                ElevatedButton.icon(
+                                  key: const Key('scan_friends_qr_banner_btn'),
+                                  onPressed: () => _openDirectQrSyncSheet(
+                                    context,
+                                    trip,
+                                    user?.id,
+                                    tripDetailVm,
+                                    initialScanTab: true,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.qr_code_scanner_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text(
+                                    "Scan Friend's QR",
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0D9488),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 9,
+                                    ),
+                                    shape: const StadiumBorder(),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        // Hero Trip Financial Overview Card
                   _buildHeroTripCard(
                     trip,
                     balanceSummary,
@@ -1675,6 +2009,9 @@ class _TripDetailViewState extends State<TripDetailView> {
                 child: _buildDeepLinkLoadingBanner(isDark),
               ),
             ),
+        ],
+      ),
+          ),
         ],
       ),
       floatingActionButton: trip.isDeletedByCreator
@@ -3059,6 +3396,15 @@ class _TripDetailViewState extends State<TripDetailView> {
                         PaymentVerificationView.markResolvedByIds(
                           settlementId: sid,
                           status: 'confirmed',
+                        );
+                        await vm.refresh(currentUserId);
+                      },
+                      onResendAlert: (s) async {
+                        final sid =
+                            s.id ?? '${s.fromMemberId}_${s.toMemberId}';
+                        await expenseRepo.resendSettlementAlert(
+                          tripId: trip.id,
+                          settlementId: sid,
                         );
                         await vm.refresh(currentUserId);
                       },

@@ -9,6 +9,14 @@ import 'package:provider/provider.dart';
 import '../../data/services/sync_service.dart';
 import '../network/api_client.dart';
 
+/// Granular connectivity state distinguishing true offline from an active
+/// 5G/Wi-Fi connection while the Render backend is waking from cold-start sleep.
+enum DeviceConnectivityState {
+  offline,
+  onlineBackendWaking,
+  online,
+}
+
 /// Reactive device connectivity tracker bridging [Connectivity] (`connectivity_plus`),
 /// lightweight DNS/HTTPS port-443 reachability (`1.1.1.1` / `dns.google`),
 /// native Android `ConnectivityManager.NetworkCallback` events,
@@ -31,6 +39,7 @@ class ConnectivityService extends ChangeNotifier with WidgetsBindingObserver {
   final Duration probeCacheTtl;
 
   bool _isOnline;
+  bool _isBackendWaking = false;
   bool? _testOverrideOnline;
   bool _isDisposed = false;
   bool _lifecycleObserverAttached = false;
@@ -332,8 +341,18 @@ class ConnectivityService extends ChangeNotifier with WidgetsBindingObserver {
     // Only allow SyncService.synced to restore an online signal if needed;
     // NEVER allow backend SyncStatus.offline / error / 401 / 502 / 504 to mark
     // an active 5G/Wi-Fi device offline.
-    if (status == SyncStatus.synced && !_isOnline && _testOverrideOnline == null) {
-      _isOnline = true;
+    if (status == SyncStatus.synced) {
+      bool changed = false;
+      if (!_isOnline && _testOverrideOnline == null) {
+        _isOnline = true;
+        changed = true;
+      }
+      if (_isBackendWaking) {
+        _isBackendWaking = false;
+        changed = true;
+      }
+      if (changed) notifyListeners();
+    } else if (status == SyncStatus.syncing && _isOnline) {
       notifyListeners();
     }
   }
@@ -342,6 +361,26 @@ class ConnectivityService extends ChangeNotifier with WidgetsBindingObserver {
   bool get isOnline {
     if (_testOverrideOnline != null) return _testOverrideOnline!;
     return _isOnline;
+  }
+
+  bool get isBackendWaking => _isBackendWaking;
+
+  /// Distinct connectivity state distinguishing true offline from backend cold-start wake-up.
+  DeviceConnectivityState get connectivityState {
+    if (!isOnline) return DeviceConnectivityState.offline;
+    if (_isBackendWaking || (syncService?.isSyncing ?? false)) {
+      return DeviceConnectivityState.onlineBackendWaking;
+    }
+    return DeviceConnectivityState.online;
+  }
+
+  /// Marks whether the app is currently waiting on a cold-starting backend.
+  void setBackendWaking(bool waking) {
+    if (_isDisposed) return;
+    if (_isBackendWaking != waking) {
+      _isBackendWaking = waking;
+      notifyListeners();
+    }
   }
 
   /// Updates cached connectivity state (without letting already-disposed instances crash).

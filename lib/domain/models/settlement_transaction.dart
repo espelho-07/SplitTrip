@@ -13,6 +13,7 @@ class SettlementTransaction {
   final DateTime? confirmedAt;
   final DateTime? disputedAt;
   final DateTime? proofSubmittedAt;
+  final DateTime? lastAlertSentAt;
   final String? paymentReference;
   final String? recipientUpiId;
   final String? payerName;
@@ -35,6 +36,7 @@ class SettlementTransaction {
     this.confirmedAt,
     this.disputedAt,
     this.proofSubmittedAt,
+    this.lastAlertSentAt,
     this.paymentReference,
     this.recipientUpiId,
     this.payerName,
@@ -62,6 +64,7 @@ class SettlementTransaction {
     DateTime? confirmedAt,
     DateTime? disputedAt,
     DateTime? proofSubmittedAt,
+    DateTime? lastAlertSentAt,
     String? paymentReference,
     String? recipientUpiId,
     String? payerName,
@@ -84,6 +87,7 @@ class SettlementTransaction {
       confirmedAt: confirmedAt ?? this.confirmedAt,
       disputedAt: disputedAt ?? this.disputedAt,
       proofSubmittedAt: proofSubmittedAt ?? this.proofSubmittedAt,
+      lastAlertSentAt: lastAlertSentAt ?? this.lastAlertSentAt,
       paymentReference: paymentReference ?? this.paymentReference,
       recipientUpiId: recipientUpiId ?? this.recipientUpiId,
       payerName: payerName ?? this.payerName,
@@ -108,6 +112,7 @@ class SettlementTransaction {
     'confirmedAt': confirmedAt?.toIso8601String(),
     'disputedAt': disputedAt?.toIso8601String(),
     'proofSubmittedAt': proofSubmittedAt?.toIso8601String(),
+    'lastAlertSentAt': lastAlertSentAt?.toIso8601String(),
     'paymentReference': paymentReference,
     'recipientUpiId': recipientUpiId,
     'payerName': payerName,
@@ -147,6 +152,9 @@ class SettlementTransaction {
           : null,
       proofSubmittedAt: json['proofSubmittedAt'] != null
           ? DateTime.tryParse(json['proofSubmittedAt'] as String)
+          : null,
+      lastAlertSentAt: (json['lastAlertSentAt'] ?? json['last_alert_sent_at'] ?? json['markedPaidAt']) != null
+          ? DateTime.tryParse((json['lastAlertSentAt'] ?? json['last_alert_sent_at'] ?? json['markedPaidAt']).toString())
           : null,
       paymentReference: json['paymentReference'] as String?,
       recipientUpiId: json['recipientUpiId'] as String?,

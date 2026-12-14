@@ -1353,6 +1353,19 @@ class ExpenseService {
       });
     }
 
+    try {
+      notificationService.notifyPartialPaymentRecorded({
+        trip,
+        expense: updatedExpense,
+        payerMember,
+        actor: user,
+        amountInPaise,
+        remainingAmountInPaise: nextRemaining,
+      });
+    } catch (err) {
+      console.warn('[ExpenseService] notifyPartialPaymentRecorded notice:', err.message);
+    }
+
     if (cleanMutationId) {
       db.recordProcessedMutation({
         clientMutationId: cleanMutationId,
@@ -1470,6 +1483,18 @@ class ExpenseService {
         expense: updatedExpense,
         remainingCustodianMemberId: targetMember.id,
       });
+    }
+
+    try {
+      notificationService.notifyCustodyTransferred({
+        trip,
+        expense: updatedExpense,
+        actor: user,
+        targetMember,
+        actorMember: authMember,
+      });
+    } catch (err) {
+      console.warn('[ExpenseService] notifyCustodyTransferred notice:', err.message);
     }
 
     return updatedExpense;

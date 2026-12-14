@@ -96,6 +96,9 @@ class _HomeViewState extends State<HomeView> {
       if (mounted) {
         _refreshAllData();
         _setupRealtimeListener();
+        try {
+          unawaited(context.read<SyncService>().triggerPriorityForegroundSync());
+        } catch (_) {}
       }
     });
   }

@@ -326,6 +326,7 @@ class LocalDatabaseService {
       'INTEGER NOT NULL DEFAULT 0',
     );
     _addColumnIfMissing('settlements', 'client_mutation_id', 'TEXT');
+    _addColumnIfMissing('settlements', 'last_alert_sent_at', 'TEXT');
     repairCorruptedPlaceholderMemberNames();
 
     _db.execute('''

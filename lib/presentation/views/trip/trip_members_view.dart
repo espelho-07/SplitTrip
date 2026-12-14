@@ -46,7 +46,11 @@ class _TripMembersViewState extends State<TripMembersView> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final tripRepo = context.watch<TripRepository>();
-    final trip = tripRepo.getCachedTripById(widget.tripId);
+    final tripDetailVm = Provider.of<TripDetailViewModel?>(context);
+    final vmTrip = tripDetailVm?.trip;
+    final trip = (vmTrip != null && vmTrip.id == widget.tripId)
+        ? vmTrip
+        : tripRepo.getCachedTripById(widget.tripId);
     final authVm = context.watch<AuthViewModel>();
     final currentUserId = authVm.currentUser?.id ?? '';
 

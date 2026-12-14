@@ -10,6 +10,49 @@ class LocationService {
   factory LocationService() => _instance;
   LocationService._internal();
 
+  /// Silently fetches human-readable place name + coordinates with a fast 2.5s ceiling.
+  /// Never throws or blocks if GPS is off or permissions are denied.
+  Future<({String? placeName, double? latitude, double? longitude})>
+      getCurrentPlaceWithCoords() async {
+    try {
+      final hasPermission = await PermissionService.requestLocationPermission()
+          .timeout(const Duration(milliseconds: 1200), onTimeout: () => false);
+      if (!hasPermission) {
+        return (placeName: null, latitude: null, longitude: null);
+      }
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled()
+          .timeout(const Duration(milliseconds: 800), onTimeout: () => false);
+      if (!serviceEnabled) {
+        return (placeName: null, latitude: null, longitude: null);
+      }
+      Position? position;
+      try {
+        position = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(milliseconds: 1800),
+          ),
+        );
+      } catch (_) {
+        position = await Geolocator.getLastKnownPosition();
+      }
+      if (position == null) {
+        return (placeName: null, latitude: null, longitude: null);
+      }
+      final placeName =
+          await _reverseGeocode(position.latitude, position.longitude)
+              .timeout(const Duration(milliseconds: 1500), onTimeout: () => null);
+      return (
+        placeName: placeName ??
+            '${position.latitude.toStringAsFixed(3)}, ${position.longitude.toStringAsFixed(3)}',
+        latitude: position.latitude,
+        longitude: position.longitude,
+      );
+    } catch (_) {
+      return (placeName: null, latitude: null, longitude: null);
+    }
+  }
+
   /// Fetches the user's current human-readable location (place/neighbourhood/city).
   /// Falls back gracefully to formatted coordinates if offline.
   Future<String?> getCurrentPlaceName() async {

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/config/feature_flags.dart';
 import '../../../../data/services/sync_service.dart';
@@ -729,6 +730,63 @@ class _ExpenseDetailSheetState extends State<ExpenseDetailSheet> {
                 },
               ),
 
+              const SizedBox(height: 18),
+
+              // More Details Card (Auto-captured Date, Time & Place/Cafe Name)
+              Container(
+                key: const Key('expense_detail_more_details_card'),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isDark ? Colors.white.withValues(alpha: 0.12) : const Color(0xFFE2E8F0),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'More Details',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: inkPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _MoreDetailRow(
+                      icon: Icons.calendar_today_rounded,
+                      label: 'Date',
+                      value: DateFormat('EEE, dd MMM yyyy')
+                          .format(expense.createdAt.toLocal()),
+                      inkPrimary: inkPrimary,
+                      inkMuted: inkMuted,
+                    ),
+                    const SizedBox(height: 8),
+                    _MoreDetailRow(
+                      icon: Icons.access_time_rounded,
+                      label: 'Time',
+                      value: DateFormat('h:mm a')
+                          .format(expense.createdAt.toLocal()),
+                      inkPrimary: inkPrimary,
+                      inkMuted: inkMuted,
+                    ),
+                    const SizedBox(height: 8),
+                    _MoreDetailRow(
+                      icon: Icons.location_on_outlined,
+                      label: 'Location',
+                      value: (expense.location != null &&
+                              expense.location!.trim().isNotEmpty)
+                          ? '📍 ${expense.location!.trim()}'
+                          : 'Location not recorded',
+                      inkPrimary: inkPrimary,
+                      inkMuted: inkMuted,
+                    ),
+                  ],
+                ),
+              ),
+
               const SizedBox(height: 22),
 
               // Actions
@@ -1085,6 +1143,54 @@ class _ExpenseDetailSheetState extends State<ExpenseDetailSheet> {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _MoreDetailRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color inkPrimary;
+  final Color inkMuted;
+
+  const _MoreDetailRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.inkPrimary,
+    required this.inkMuted,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 15, color: const Color(0xFF0D9488)),
+        const SizedBox(width: 8),
+        Text(
+          '$label:',
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: inkMuted,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: inkPrimary,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

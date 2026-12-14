@@ -113,6 +113,14 @@ Future<void> bootstrapAndRunKithApp(AppFlavor flavor) async {
     ),
   );
 
+  // Register top-level background FCM handler before runApp() so Android can
+  // wake the background isolate even when the app is killed or swiped away.
+  try {
+    FcmService.registerBackgroundHandler();
+  } catch (e) {
+    debugPrint('[FCM] Pre-runApp background handler registration notice: $e');
+  }
+
   final rootWidget = await buildKithAppRoot(flavor);
   runApp(rootWidget);
 }
@@ -368,7 +376,6 @@ Future<Widget> buildKithAppRoot(
             await firebaseInitOverride().timeout(startupTimeout);
           } else {
             await Firebase.initializeApp().timeout(startupTimeout);
-            FcmService.registerBackgroundHandler();
             await fcmService.init().timeout(startupTimeout);
           }
         } catch (e) {
@@ -701,12 +708,28 @@ class _KithAppState extends State<KithApp> with WidgetsBindingObserver {
       try {
         final syncService = context.read<SyncService>();
         final apiClient = context.read<ApiClient>();
+        final tripRepo = Provider.of<TripRepository?>(context, listen: false);
+        final homeVm = Provider.of<HomeViewModel?>(context, listen: false);
+        final authVm = Provider.of<AuthViewModel?>(context, listen: false);
+        syncService.onDeltaPullRequested ??= (_) async {
+          if (tripRepo != null) {
+            await tripRepo.getTrips();
+          }
+          final uid = authVm?.currentUser?.id;
+          if (homeVm != null && uid != null && uid.isNotEmpty) {
+            await homeVm.refresh(uid);
+          }
+        };
         unawaited(
           syncService
               .onAppResumed(apiClient: apiClient)
-              .timeout(kStartupStepTimeout)
+              .timeout(const Duration(seconds: 40))
               .catchError((_) {}),
         );
+      } catch (_) {}
+      try {
+        final fcmService = context.read<FcmService>();
+        unawaited(fcmService.registerToken().catchError((_) {}));
       } catch (_) {}
     }
   }

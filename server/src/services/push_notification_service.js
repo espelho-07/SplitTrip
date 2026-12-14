@@ -140,6 +140,9 @@ function getStatus() {
  * @param {Object} payload - { title, body, data }
  */
 async function sendToUser(db, userId, payload) {
+  if (!userId || typeof userId !== 'string') {
+    return;
+  }
   if (!isInitialized || !admin) {
     console.debug('[PushNotification] FCM not configured — skipping push for user', userId);
     return;
@@ -158,16 +161,23 @@ async function sendToUser(db, userId, payload) {
     const tokens = tokenRecords.map((r) => r.token).filter(Boolean);
     if (!tokens.length) return;
 
-    const { title, body, data = {} } = payload;
+    const { title = 'Kith', body = '', data = {} } = payload || {};
+
+    const normalizedData = Object.fromEntries(
+      Object.entries({
+        click_action: 'FLUTTER_NOTIFICATION_CLICK',
+        ...data,
+      })
+        .filter(([, v]) => v !== undefined && v !== null)
+        .map(([k, v]) => [k, String(v)])
+    );
 
     const message = {
       notification: {
-        title,
-        body,
+        title: String(title || 'Kith'),
+        body: String(body || ''),
       },
-      data: Object.fromEntries(
-        Object.entries(data).map(([k, v]) => [k, String(v)])
-      ),
+      data: normalizedData,
       android: {
         notification: {
           channelId: data.channelId || (
@@ -232,8 +242,14 @@ async function sendToUser(db, userId, payload) {
   }
 }
 
+function _setAdminForTesting(mockAdmin, initialized = true) {
+  admin = mockAdmin;
+  isInitialized = initialized;
+}
+
 module.exports = {
   sendToUser,
   initFirebaseAdmin,
   getStatus,
+  _setAdminForTesting,
 };

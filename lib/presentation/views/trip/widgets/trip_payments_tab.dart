@@ -502,6 +502,8 @@ class TripPaymentsTab extends StatefulWidget {
     SettlementTransaction settlement,
     MarkPaidSubmission submission,
   ) onSubmitProof;
+  final Future<void> Function(SettlementTransaction settlement)? onResendAlert;
+  final DateTime Function()? nowProvider;
   final Future<String?> Function()? onPickProofImage;
 
   const TripPaymentsTab({
@@ -515,6 +517,8 @@ class TripPaymentsTab extends StatefulWidget {
     required this.onConfirmReceived,
     required this.onMarkNotReceived,
     required this.onSubmitProof,
+    this.onResendAlert,
+    this.nowProvider,
     this.onPickProofImage,
   });
 
@@ -937,6 +941,67 @@ class _TripPaymentsTabState extends State<TripPaymentsTab> {
                   shape: const StadiumBorder(),
                 ),
               ),
+              if (!isDisputed && s.isAwaitingConfirmation)
+                Builder(
+                  builder: (context) {
+                    final now = (widget.nowProvider ?? DateTime.now)();
+                    final lastSent = s.lastAlertSentAt ?? s.markedPaidAt;
+                    final elapsed = lastSent != null
+                        ? now.difference(lastSent)
+                        : const Duration(minutes: 10);
+                    final cooldownRemaining = 10 - elapsed.inMinutes;
+                    if (elapsed < const Duration(minutes: 10)) {
+                      final minsLeft = cooldownRemaining < 1 ? 1 : cooldownRemaining;
+                      return Container(
+                        key: ValueKey('resend_cooldown_${s.id ?? s.toMemberId}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Text(
+                          'Alert sent • Resend available in ${minsLeft}m',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      );
+                    }
+                    return OutlinedButton.icon(
+                      key: ValueKey('resend_alert_btn_${s.id ?? s.toMemberId}'),
+                      onPressed: isBusy || widget.onResendAlert == null
+                          ? null
+                          : () => _runLocked(busyKey, () async {
+                                await widget.onResendAlert!(s);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Reminder alert sent to $receiverName ✓',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }),
+                      icon: const Icon(
+                        Icons.notifications_active_outlined,
+                        size: 16,
+                      ),
+                      label: const Text('Resend Alert'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF0D9488),
+                        side: const BorderSide(color: Color(0xFF0D9488)),
+                        shape: const StadiumBorder(),
+                      ),
+                    );
+                  },
+                ),
             ],
           ),
         ],

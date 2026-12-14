@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../config/app_config.dart';
 import '../config/supabase_config.dart';
@@ -15,10 +16,123 @@ import 'supabase_cloud_sync.dart';
 /// Top-level background message entry-point for Firebase Cloud Messaging.
 /// Executed in an isolated headless VM when Android receives a background/terminated push.
 @pragma('vm:entry-point')
-Future<void> kithFcmBackgroundHandler(RemoteMessage message) async {
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  try {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
+  } catch (_) {}
   debugPrint('[FCM] Background push received: messageId=${message.messageId}, data=${message.data}');
-  // System-level notification payloads with android.notification.channel_id are posted
-  // natively to the Android notification shade by Google Play Services without requiring Dart UI.
+
+  await persistBackgroundFcmMessage(message);
+
+  // If the push arrived as a data-only payload (no system notification block),
+  // attempt to post a high-priority local notification if a platform messenger is bound.
+  if (message.notification == null) {
+    final data = message.data;
+    final title = (data['title'] as String?)?.trim();
+    final body = (data['body'] as String?)?.trim();
+    if (title != null && title.isNotEmpty) {
+      try {
+        const channel = MethodChannel('com.nirniq.kith/notifications');
+        final type = (data['type'] as String? ?? '').toLowerCase();
+        final channelId = data['channelId'] as String? ??
+            ((type.contains('settlement') || type.contains('payment'))
+                ? 'kith_settlements'
+                : 'kith_trip_updates');
+        await channel.invokeMethod('showNotification', {
+          'id': (message.messageId ?? DateTime.now().millisecondsSinceEpoch.toString()).hashCode.abs() % 100000,
+          'title': title,
+          'body': body ?? '',
+          'route': FcmService.extractRouteFromData(data),
+          'channelId': channelId,
+        });
+      } catch (_) {
+        // Expected when MainActivity is not attached in a headless background isolate.
+      }
+    }
+  }
+}
+
+/// Legacy alias kept for backwards compatibility.
+@pragma('vm:entry-point')
+Future<void> kithFcmBackgroundHandler(RemoteMessage message) =>
+    firebaseMessagingBackgroundHandler(message);
+
+/// Persists incoming background FCM notification metadata into local storage so it
+/// appears immediately in the in-app Notifications feed on next launch.
+Future<void> persistBackgroundFcmMessage(
+  RemoteMessage message, {
+  LocalStorageService? storageOverride,
+}) async {
+  try {
+    final storage = storageOverride ??
+        await LocalStorageService.init(stepTimeout: const Duration(seconds: 2));
+    final data = message.data;
+    final idempotencyKey =
+        (data['idempotencyKey'] as String?) ?? message.messageId ?? '';
+    final title =
+        message.notification?.title ?? data['title'] as String? ?? 'Kith';
+    final body =
+        message.notification?.body ?? data['body'] as String? ?? '';
+    final eventType = data['type'] as String? ?? 'activity';
+    final tripId = data['tripId'] as String?;
+    final tripName = data['tripName'] as String?;
+    final settlementId = data['settlementId'] as String?;
+    final amountInPaise = int.tryParse(data['amountInPaise']?.toString() ?? '');
+    final targetRoute = FcmService.extractRouteFromData(data);
+
+    final notifType = eventType.toLowerCase().contains('ipo')
+        ? NotificationType.ipo
+        : (eventType.toLowerCase().contains('expense') ||
+                eventType.toLowerCase().contains('debt'))
+            ? NotificationType.expense
+            : (eventType.toLowerCase().contains('trip') ||
+                    eventType.toLowerCase().contains('member'))
+                ? NotificationType.trip
+                : NotificationType.settlement;
+
+    await storage.addNotification({
+      'id': idempotencyKey.isNotEmpty
+          ? 'fcm_$idempotencyKey'
+          : 'fcm_${DateTime.now().millisecondsSinceEpoch}',
+      'title': title,
+      'description': body,
+      'timestamp': (message.sentTime ?? DateTime.now()).toIso8601String(),
+      'type': notifType.name,
+      'subtype': eventType,
+      'isRead': false,
+      'route': ?targetRoute,
+      if (idempotencyKey.isNotEmpty) 'idempotencyKey': idempotencyKey,
+      'tripId': ?tripId,
+      'tripName': ?tripName,
+      'amountInPaise': ?amountInPaise,
+      if (data['actorName'] != null) 'actorName': data['actorName'],
+      if (data.isNotEmpty) 'metadata': Map<String, dynamic>.from(data),
+    });
+
+    if ((eventType == 'settlement_marked_paid' ||
+            eventType == 'PAYMENT_RECEIVED') &&
+        settlementId != null) {
+      await storage.addPaymentVerification({
+        'id': 'pvr_$settlementId',
+        'settlementId': settlementId,
+        'tripId': tripId ?? '',
+        'tripName': tripName ?? 'Trip',
+        'payerMemberId': data['payerMemberId'],
+        'payerUserId': data['payerUserId'],
+        'payerName': data['payerName'] ?? title,
+        'receiverUserId': storage.getSavedUser()?['id'],
+        'receiverName': storage.getSavedUser()?['displayName'] ?? 'You',
+        'amountInPaise': amountInPaise ?? 0,
+        'paymentMethod': 'Direct',
+        'status': 'pending_verification',
+        'markedAt': DateTime.now().toIso8601String(),
+      });
+    }
+  } catch (e) {
+    debugPrint('[FCM] Background persistence notice: $e');
+  }
 }
 
 /// Production FCM Service managing token lifecycle, foreground/background dispatch,
@@ -100,9 +214,9 @@ class FcmService {
     return route;
   }
 
-  /// Registers the top-level background handler. Must be called in main().
+  /// Registers the top-level background handler. Must be called before runApp().
   static void registerBackgroundHandler() {
-    FirebaseMessaging.onBackgroundMessage(kithFcmBackgroundHandler);
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   }
 
   /// Initializes FCM permissions, token registration, streams, and initial messages.
@@ -372,16 +486,24 @@ class FcmService {
           _apiClient.setAuthToken(tokenStr);
         }
 
-        // 1. Register with backend API
+        // 1. Register with backend API (PATCH /api/users/me/push-token + POST /api/auth/fcm-token)
+        final tokenBody = {
+          'token': token,
+          'deviceId': deviceId,
+          'platform': 'android',
+          'userId': userId,
+          'accountId': accountId,
+        };
+        bool registered = false;
         try {
-          await _apiClient.post('/auth/fcm-token', body: {
-            'token': token,
-            'deviceId': deviceId,
-            'platform': 'android',
-            'userId': userId,
-            'accountId': accountId,
-          });
+          await _apiClient.patch('/users/me/push-token', body: tokenBody);
+          registered = true;
         } catch (_) {}
+        if (!registered) {
+          try {
+            await _apiClient.post('/auth/fcm-token', body: tokenBody);
+          } catch (_) {}
+        }
 
         // 2. Register on Supabase user_fcm_tokens
         if (SupabaseConfig.isConfigured) {

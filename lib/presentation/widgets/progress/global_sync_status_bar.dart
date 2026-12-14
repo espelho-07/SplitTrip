@@ -6,6 +6,7 @@ import '../../../core/services/connectivity_service.dart';
 import '../../../core/utils/haptic_feedback_helper.dart';
 import '../../../data/services/sync_service.dart';
 import '../../router/app_router.dart';
+import '../offline/server_outage_qr_guide_dialog.dart';
 import '../../views/sync/offline_synchronization_sheet.dart';
 
 /// Top-level reactive connectivity status bar.
@@ -123,6 +124,8 @@ class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
     }
 
     final bool isOffline = _resolveIsOffline(syncService, conn);
+    final bool isServerError = !isOffline &&
+        (syncService?.healthState == SyncHealthState.serverError);
     final bool needsManualRecovery = _resolveNeedsManualRecovery(syncService);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -182,6 +185,115 @@ class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
               ],
             ),
           ),
+        ),
+      );
+    } else if (isServerError) {
+      child = GestureDetector(
+        key: const ValueKey('global_server_error_banner'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          HapticHelper.light();
+          ServerOutageQrGuideDialog.show(context);
+        },
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFEF3C7),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFD97706), width: 1.0),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.cloud_off_outlined,
+                size: 18,
+                color: Color(0xFFD97706),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: const [
+                    Text(
+                      'Looking like some error at our end',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    SizedBox(height: 1),
+                    Text(
+                      'Your expenses are saved locally • Tap for QR sync',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(
+                Icons.qr_code_scanner_rounded,
+                size: 18,
+                color: Color(0xFF0D9488),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else if (!isOffline &&
+        !needsManualRecovery &&
+        (conn?.connectivityState == DeviceConnectivityState.onlineBackendWaking ||
+            (syncService?.isSyncing ?? false))) {
+      child = Container(
+        key: const ValueKey('global_waking_sync_banner'),
+        margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: borderColor, width: 1.0),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.sync_rounded,
+                  size: 15,
+                  color: Color(0xFF0D9488),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Syncing latest expenses & settlements...',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: textColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const ClipRRect(
+              borderRadius: BorderRadius.all(Radius.circular(4)),
+              child: LinearProgressIndicator(
+                minHeight: 2.5,
+                backgroundColor: Color(0xFFE2E8F0),
+                valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
+              ),
+            ),
+          ],
         ),
       );
     } else if (needsManualRecovery) {

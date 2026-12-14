@@ -57,6 +57,10 @@ enum MutationType {
 
 enum SyncStatus { synced, syncing, pending, offline, reconnecting, error }
 
+/// Distinguishes device-level offline from cloud/server/Render/Supabase outages
+/// when the user's phone has active 5G/Wi-Fi connectivity.
+enum SyncHealthState { healthy, deviceOffline, serverError }
+
 enum SyncState { localPending, p2pShared, serverPending, serverAcked, failed, quarantined }
 
 /// Explicit persistent SQLite outbox state machine (`PENDING -> IN_FLIGHT -> ACKED`).
@@ -434,6 +438,17 @@ class SyncService {
   ApiClient? _registeredApiClient;
   ConnectivityService? _connectivityService;
   VoidCallback? _connectivityListener;
+  Future<void> Function(ApiClient client)? onDeltaPullRequested;
+
+  bool get isSyncing => _currentStatus == SyncStatus.syncing;
+
+  @visibleForTesting
+  void setStatusForTesting(SyncStatus status) {
+    _currentStatus = status;
+    if (!_statusController.isClosed) {
+      _statusController.add(status);
+    }
+  }
   AppEventBus? _eventBus;
   Future<void> Function()? _nearbyPeerSyncTrigger;
 
@@ -441,6 +456,10 @@ class SyncService {
   bool _isAuthPaused = false;
   bool _isRefreshingSession = false;
   bool _requiresManualAuthRecovery = false;
+  bool _hasServerError = false;
+  bool _outageDialogShownForSession = false;
+  bool _hasShownSlowSyncQrTipThisSession = false;
+  double? _progressOverrideForTesting;
   DateTime? _rateLimitedUntil;
   AuthService? _authService;
   Future<bool> Function()? _sessionRefresher;
@@ -792,6 +811,101 @@ class SyncService {
     } catch (_) {}
   }
 
+  bool get hasServerError => _hasServerError;
+  bool get hasShownSlowSyncQrTipThisSession => _hasShownSlowSyncQrTipThisSession;
+  bool get shouldShowOutageDialogOnce =>
+      healthState == SyncHealthState.serverError && !_outageDialogShownForSession;
+
+  int get syncProgressPercent {
+    if (_progressOverrideForTesting != null) {
+      return (_progressOverrideForTesting!.clamp(0.0, 1.0) * 100).round();
+    }
+    if (!isSyncing) return 100;
+    return 62;
+  }
+
+  void markSlowSyncQrTipShown() {
+    _hasShownSlowSyncQrTipThisSession = true;
+  }
+
+  @visibleForTesting
+  void resetSlowSyncQrTipForTesting() {
+    _hasShownSlowSyncQrTipThisSession = false;
+  }
+
+  @visibleForTesting
+  void setProgressForTesting(double? value) {
+    _progressOverrideForTesting = value;
+  }
+
+  SyncHealthState get healthState {
+    if (_connectivityService != null && !_connectivityService!.isOnline) {
+      return SyncHealthState.deviceOffline;
+    }
+    if (currentStatus == SyncStatus.offline) {
+      return SyncHealthState.deviceOffline;
+    }
+    if (_hasServerError || currentStatus == SyncStatus.error || isRateLimited) {
+      return SyncHealthState.serverError;
+    }
+    return SyncHealthState.healthy;
+  }
+
+  void markOutageDialogShown() {
+    _outageDialogShownForSession = true;
+  }
+
+  void reportServerOutage({String? message, int? statusCode}) {
+    _hasServerError = true;
+    _lastErrorMessage = message ??
+        'Looking like some error at our end • Your expenses are saved locally';
+    _setStatus(SyncStatus.error);
+  }
+
+  void clearServerOutage() {
+    if (!_hasServerError && !_outageDialogShownForSession) return;
+    _hasServerError = false;
+    _outageDialogShownForSession = false;
+    if (currentStatus == SyncStatus.error) {
+      _setStatus(SyncStatus.synced);
+    }
+  }
+
+  /// Triggers an immediate priority foreground sync (wake backend, renew session
+  /// if needed, flush outbox, and pull full trip deltas).
+  Future<void> triggerPriorityForegroundSync({ApiClient? apiClient}) =>
+      onAppResumed(apiClient: apiClient);
+
+  /// Forces an immediate sync for [tripId] (wakes backend, flushes outbox, and pulls deltas).
+  Future<void> forceSyncTrip(String tripId, {ApiClient? apiClient}) async {
+    final client = apiClient ?? _registeredApiClient;
+    _setStatus(SyncStatus.syncing);
+    _connectivityService?.setBackendWaking(true);
+    try {
+      if (client != null) {
+        final awake = await client.wakeUpBackendInBackground(
+          maxDuration: const Duration(seconds: 35),
+          onBackendWakingChanged: _connectivityService?.setBackendWaking,
+        );
+        if (!awake) {
+          reportServerOutage();
+          return;
+        }
+        if (getPendingMutations(includeQuarantined: true).isNotEmpty &&
+            !isSyncPaused) {
+          await flushQueue(client, force: true, retryQuarantined: true);
+        }
+        await onDeltaPullRequested?.call(client);
+      }
+      clearServerOutage();
+      if (currentStatus == SyncStatus.syncing) {
+        _setStatus(SyncStatus.synced);
+      }
+    } finally {
+      _connectivityService?.setBackendWaking(false);
+    }
+  }
+
   /// Trigger 4 entry point: invoked when the app returns to the foreground (`AppLifecycleState.resumed`).
   Future<void> onAppResumed({ApiClient? apiClient}) async {
     final client = apiClient ?? _registeredApiClient;
@@ -839,15 +953,27 @@ class SyncService {
       if (hasInternet) {
         _connectivityService?.reportConnectivity(true);
         handleConnectivityChange(true);
-        if (getPendingMutations(includeQuarantined: true).isNotEmpty &&
-            !isSyncPaused) {
-          await flushQueue(
-            client,
-            force: true,
-            retryQuarantined: true,
+        _connectivityService?.setBackendWaking(true);
+        _setStatus(SyncStatus.syncing);
+        try {
+          await client.wakeUpBackendInBackground(
+            maxDuration: const Duration(seconds: 40),
+            onBackendWakingChanged: _connectivityService?.setBackendWaking,
           );
-        } else {
-          unawaited(client.wakeUpBackendInBackground());
+          if (getPendingMutations(includeQuarantined: true).isNotEmpty &&
+              !isSyncPaused) {
+            await flushQueue(
+              client,
+              force: true,
+              retryQuarantined: true,
+            );
+          }
+          await onDeltaPullRequested?.call(client);
+          if (currentStatus == SyncStatus.syncing) {
+            _setStatus(SyncStatus.synced);
+          }
+        } finally {
+          _connectivityService?.setBackendWaking(false);
         }
       } else {
         handleConnectivityChange(false);

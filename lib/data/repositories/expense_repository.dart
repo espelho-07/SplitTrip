@@ -1365,6 +1365,30 @@ class ExpenseRepository {
     );
   }
 
+  /// Payer manually resends a confirmation reminder for a PENDING_CONFIRMATION settlement
+  /// after the 10-minute cooldown has elapsed.
+  Future<void> resendSettlementAlert({
+    required String tripId,
+    required String settlementId,
+  }) async {
+    final now = DateTime.now();
+    final settlements = storage.getSavedTripSettlements(tripId);
+    final idx = settlements.indexWhere((s) => s['id'] == settlementId);
+    if (idx != -1) {
+      settlements[idx]['lastAlertSentAt'] = now.toIso8601String();
+      await storage.saveTripSettlements(tripId, settlements);
+    }
+
+    try {
+      await apiClient.post(
+        '/trips/$tripId/settlements/$settlementId/resend-alert',
+        body: {'lastAlertSentAt': now.toIso8601String()},
+      );
+    } catch (_) {
+      // Non-fatal in offline mode; local cooldown still updates cleanly
+    }
+  }
+
 
   void _logLocalActivity({
     required String tripId,

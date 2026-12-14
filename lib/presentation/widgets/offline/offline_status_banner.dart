@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../core/services/connectivity_service.dart';
 import '../../../data/services/sync_service.dart';
+import 'server_outage_qr_guide_dialog.dart';
 
 /// Minimal, non-blocking connectivity pill displayed in the app shell and trip
 /// headers ONLY when the device is offline (`isOnline == false`).
@@ -86,6 +87,8 @@ class _OfflineStatusBannerState extends State<OfflineStatusBanner> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final bool isOffline = _resolveIsOffline(syncService, conn);
+    final bool isServerError = !isOffline &&
+        (syncService?.healthState == SyncHealthState.serverError);
 
     final Color pillBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
     final Color borderColor = isDark
@@ -93,16 +96,60 @@ class _OfflineStatusBannerState extends State<OfflineStatusBanner> {
         : const Color(0xFFE2E8F0);
     final Color textColor = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
 
-    final Widget content = !isOffline
-        ? const SizedBox.shrink(key: ValueKey('online_hidden'))
-        : Center(
-            key: const ValueKey('offline_pill'),
-            child: _buildOfflinePill(
-              pillBg: pillBg,
-              borderColor: borderColor,
-              textColor: textColor,
+    final Widget content = isServerError
+        ? GestureDetector(
+            key: const ValueKey('server_error_banner'),
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap ?? () => ServerOutageQrGuideDialog.show(context),
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF3C7),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFD97706), width: 1),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.warning_amber_rounded, size: 17, color: Color(0xFFD97706)),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Looking like some error at our end',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        Text(
+                          'Your expenses are saved locally • Tap for QR sync',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          );
+          )
+        : !isOffline
+            ? const SizedBox.shrink(key: ValueKey('online_hidden'))
+            : Center(
+                key: const ValueKey('offline_pill'),
+                child: _buildOfflinePill(
+                  pillBg: pillBg,
+                  borderColor: borderColor,
+                  textColor: textColor,
+                ),
+              );
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 220),

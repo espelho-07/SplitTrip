@@ -16,6 +16,8 @@ class Expense {
   final List<ExpenseSplit> splits;
   final SplitType splitType;
   final String? location;
+  final double? latitude;
+  final double? longitude;
   final String? receiptUrl;
   final String? voiceTranscript;
   final DateTime createdAt;
@@ -39,6 +41,8 @@ class Expense {
     required this.splits,
     this.splitType = SplitType.equal,
     this.location,
+    this.latitude,
+    this.longitude,
     this.receiptUrl,
     this.voiceTranscript,
     required this.createdAt,
@@ -90,6 +94,7 @@ class Expense {
 
   bool get isPaidFull => remainingAmountInPaise == 0;
   bool get hasPendingBalance => isPartialPaymentEnabled && remainingAmountInPaise > 0;
+  String? get locationName => location;
 
   /// Effective member ID responsible for paying/managing the remaining balance.
   /// Defaults to [paidById] (the advance payer) when unset.
@@ -110,6 +115,8 @@ class Expense {
     List<ExpenseSplit>? splits,
     SplitType? splitType,
     String? location,
+    double? latitude,
+    double? longitude,
     String? receiptUrl,
     String? voiceTranscript,
     DateTime? createdAt,
@@ -150,6 +157,8 @@ class Expense {
       splits: splits ?? this.splits,
       splitType: splitType ?? this.splitType,
       location: location ?? this.location,
+      latitude: latitude ?? this.latitude,
+      longitude: longitude ?? this.longitude,
       receiptUrl: receiptUrl ?? this.receiptUrl,
       voiceTranscript: voiceTranscript ?? this.voiceTranscript,
       createdAt: createdAt ?? this.createdAt,
@@ -176,6 +185,8 @@ class Expense {
         'splits': splits.map((s) => s.toJson()).toList(),
         'splitType': splitType.name,
         if (location != null && location!.isNotEmpty) 'location': location,
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
         'receiptUrl': receiptUrl,
         'voiceTranscript': voiceTranscript,
         'createdAt': createdAt.toIso8601String(),
@@ -271,7 +282,9 @@ class Expense {
           [],
       splitType: SplitType.fromString(
           (json['splitType'] ?? json['split_type'] ?? 'equal').toString()),
-      location: json['location'] as String?,
+      location: (json['location'] ?? json['locationName'] ?? json['location_name']) as String?,
+      latitude: (json['latitude'] as num?)?.toDouble(),
+      longitude: (json['longitude'] as num?)?.toDouble(),
       receiptUrl: (json['receiptUrl'] ?? json['receipt_url']) as String?,
       voiceTranscript: (json['voiceTranscript'] ?? json['voice_transcript']) as String?,
       createdAt: json['createdAt'] != null

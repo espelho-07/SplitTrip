@@ -21,6 +21,10 @@ object KithNotificationHelper {
     const val CHANNEL_NAME_EXPENSES = "Kith Expenses"
     const val CHANNEL_ID_TRIPS = "kith_trips"
     const val CHANNEL_NAME_TRIPS = "Kith Trips & Members"
+    const val CHANNEL_ID_TRIP_UPDATES = "kith_trip_updates"
+    const val CHANNEL_NAME_TRIP_UPDATES = "Kith Trip Updates"
+    const val CHANNEL_ID_SETTLEMENTS = "kith_settlements"
+    const val CHANNEL_NAME_SETTLEMENTS = "Kith Settlements"
     const val CHANNEL_ID_IPO = "kith_ipo"
     const val CHANNEL_NAME_IPO = "Kith IPO Alerts & Milestones"
 
@@ -90,6 +94,26 @@ object KithNotificationHelper {
                 setSound(soundUri, audioAttributes)
             }
             notificationManager.createNotificationChannel(ipoChannel)
+
+            // 6. Explicit Trip Updates channel (HIGH Priority)
+            val tripUpdatesChannel = NotificationChannel(CHANNEL_ID_TRIP_UPDATES, CHANNEL_NAME_TRIP_UPDATES, NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Trip expenses, member updates, and reopen alerts"
+                enableLights(true)
+                enableVibration(true)
+                vibrationPattern = subtleVibrationPattern
+                setSound(soundUri, audioAttributes)
+            }
+            notificationManager.createNotificationChannel(tripUpdatesChannel)
+
+            // 7. Explicit Settlements channel (HIGH Priority)
+            val settlementsChannel = NotificationChannel(CHANNEL_ID_SETTLEMENTS, CHANNEL_NAME_SETTLEMENTS, NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Payment verification, custody transfer, and settlement alerts"
+                enableLights(true)
+                enableVibration(true)
+                vibrationPattern = subtleVibrationPattern
+                setSound(soundUri, audioAttributes)
+            }
+            notificationManager.createNotificationChannel(settlementsChannel)
         }
     }
 

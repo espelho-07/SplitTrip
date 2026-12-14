@@ -169,6 +169,55 @@ app.patch('/api/users/me', mutationLimiter, require('./middleware/auth').authMid
     next(e);
   }
 });
+app.patch('/api/users/me/push-token', authSessionLimiter, require('./middleware/auth').authMiddleware, (req, res, next) => {
+  try {
+    const { token, deviceId, platform } = req.body || {};
+    if (!token) {
+      return res.status(400).json({ error: { code: 'MISSING_TOKEN', message: 'FCM token required' } });
+    }
+    const userId = req.user.id;
+    const { db } = require('./db/database');
+    const now = new Date().toISOString();
+
+    const staleTokens = db.find(
+      'user_fcm_tokens',
+      (r) => (r.token === token || (deviceId && r.deviceId === deviceId)) && r.userId !== userId && !r.deleted
+    );
+    for (const stale of staleTokens) {
+      db.update('user_fcm_tokens', stale.id, { deleted: true, deletedAt: now });
+    }
+
+    const existing = db.findOne(
+      'user_fcm_tokens',
+      (r) => r.userId === userId && (r.deviceId === deviceId || r.token === token)
+    );
+    if (existing) {
+      db.update('user_fcm_tokens', existing.id, {
+        token,
+        deviceId: deviceId || existing.deviceId,
+        platform: platform || existing.platform,
+        updatedAt: now,
+        deleted: false,
+        deletedAt: null,
+      });
+    } else {
+      const { v4: uuidv4 } = require('uuid');
+      db.insert('user_fcm_tokens', {
+        id: uuidv4(),
+        userId,
+        token,
+        deviceId: deviceId || `device_${Date.now()}`,
+        platform: platform || 'android',
+        createdAt: now,
+        updatedAt: now,
+        deleted: false,
+      });
+    }
+    res.status(200).json({ data: { registered: true } });
+  } catch (e) {
+    next(e);
+  }
+});
 app.use('/api/trips', mutationLimiter, tripRoutes);
 app.use('/api/trips/:tripId/expenses', mutationLimiter, expenseRoutes);
 app.use('/api/personal', mutationLimiter, personalRoutes);

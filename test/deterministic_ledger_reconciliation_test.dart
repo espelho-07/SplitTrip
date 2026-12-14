@@ -824,6 +824,7 @@ void main() {
               home: Scaffold(
                 body: OfflineQrSyncSheet(
                   key: const ValueKey('sheet_dev_b'),
+                  showResultCartoonDialogs: false,
                   tripId: 'trip-goa-recon',
                   orchestrator: devB.orchestrator,
                   mutualQrService: devB.mutualQr,
@@ -892,6 +893,7 @@ void main() {
               home: Scaffold(
                 body: OfflineQrSyncSheet(
                   key: const ValueKey('sheet_dev_a'),
+                  showResultCartoonDialogs: false,
                   tripId: 'trip-goa-recon',
                   orchestrator: devA.orchestrator,
                   mutualQrService: devA.mutualQr,
@@ -946,6 +948,7 @@ void main() {
               home: Scaffold(
                 body: OfflineQrSyncSheet(
                   key: const ValueKey('sheet_tamper_test'),
+                  showResultCartoonDialogs: false,
                   tripId: 'trip-goa-recon',
                   orchestrator: devA.orchestrator,
                   mutualQrService: devA.mutualQr,
@@ -1449,6 +1452,7 @@ void main() {
               home: Scaffold(
                 body: OfflineQrSyncSheet(
                   key: const ValueKey('sheet_progress_test'),
+                  showResultCartoonDialogs: false,
                   tripId: 'trip-goa-recon',
                   orchestrator: freshB.orchestrator,
                   mutualQrService: freshB.mutualQr,
@@ -1621,6 +1625,7 @@ void main() {
               body: OfflineQrSyncSheet(
                 tripId: 'trip-goa-recon',
                 orchestrator: devB.orchestrator,
+                showResultCartoonDialogs: false,
                 syncStageAnimationDuration: Duration.zero,
                 scannerBuilder: (_, trigger) {
                   onDetect = trigger;
@@ -1689,6 +1694,7 @@ void main() {
               body: OfflineQrSyncSheet(
                 tripId: 'trip-goa-recon',
                 orchestrator: devA.orchestrator,
+                showResultCartoonDialogs: false,
                 syncStageAnimationDuration: Duration.zero,
                 scannerBuilder: (_, _) => const SizedBox(height: 120),
               ),
@@ -1746,6 +1752,7 @@ void main() {
               body: OfflineQrSyncSheet(
                 tripId: 'trip-goa-recon',
                 orchestrator: devA.orchestrator,
+                showResultCartoonDialogs: false,
                 syncStageAnimationDuration: Duration.zero,
                 scannerBuilder: (_, _) => const SizedBox(height: 120),
               ),
@@ -2027,6 +2034,7 @@ void main() {
                 tripId: 'trip-goa-recon',
                 orchestrator: devA.orchestrator,
                 mutualQrService: devA.mutualQr,
+                showResultCartoonDialogs: false,
                 syncStageAnimationDuration: Duration.zero,
                 scannerBuilder: (ctx, onScanned) {
                   simulateScan = onScanned;
