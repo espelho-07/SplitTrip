@@ -443,13 +443,33 @@ class _TripDetailViewState extends State<TripDetailView> {
                   ),
                 ),
                 const SizedBox(height: 1),
-                Text(
-                  _formatLastSyncedLabel(_lastManualSyncSuccessAt),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: muted,
-                  ),
+                Builder(
+                  builder: (context) {
+                    SyncService? syncSvc;
+                    try {
+                      syncSvc = context.read<SyncService>();
+                    } catch (_) {}
+                    return StreamBuilder<DateTime?>(
+                      stream: syncSvc?.lastSyncedAtStream,
+                      initialData: _lastManualSyncSuccessAt ?? syncSvc?.lastSyncedAt,
+                      builder: (context, snap) {
+                        final streamTs = snap.data;
+                        final manualTs = _lastManualSyncSuccessAt;
+                        final ts = (streamTs != null &&
+                                (manualTs == null || streamTs.isAfter(manualTs)))
+                            ? streamTs
+                            : manualTs;
+                        return Text(
+                          _formatLastSyncedLabel(ts),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: muted,
+                          ),
+                        );
+                      },
+                    );
+                  },
                 ),
               ],
             ),

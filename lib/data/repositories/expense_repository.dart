@@ -494,6 +494,10 @@ class ExpenseRepository {
         onPullTripDelta: (id) async {
           await getExpenses(id);
           await getSettlements(id);
+          final uid = storage.getSavedUser()?['id']?.toString() ?? '';
+          if (uid.isNotEmpty) {
+            await syncPendingVerifications(uid);
+          }
           final cachedTrip =
               storage.getSavedTrips().where((t) => t['id'] == id).firstOrNull;
           if (cachedTrip != null) {
@@ -1384,6 +1388,7 @@ class ExpenseRepository {
       idempotencyKey: proofMutId,
       backgroundApiClient: apiClient,
     );
+    _triggerPostWriteSync(tripId);
   }
 
   /// Payer manually resends a confirmation reminder for a PENDING_CONFIRMATION settlement

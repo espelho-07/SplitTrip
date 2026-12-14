@@ -110,6 +110,30 @@ class _HomeViewState extends State<HomeView> {
     super.dispose();
   }
 
+  void _syncTripOnSettlementEvent(String tripId) {
+    if (!mounted || tripId.isEmpty) return;
+    Future.microtask(() async {
+      if (!mounted) return;
+      try {
+        final syncSvc = context.read<SyncService>();
+        final apiClient = context.read<ApiClient>();
+        final expenseRepo = context.read<ExpenseRepository>();
+        final userId = context.read<AuthViewModel>().currentUser?.id ?? '';
+        await syncSvc.syncTripAfterWrite(
+          tripId,
+          apiClient: apiClient,
+          onPullTripDelta: (id) async {
+            await expenseRepo.getExpenses(id);
+            await expenseRepo.getSettlements(id);
+            if (userId.isNotEmpty) {
+              await expenseRepo.syncPendingVerifications(userId);
+            }
+          },
+        );
+      } catch (_) {}
+    });
+  }
+
   void _setupRealtimeListener() {
     RealtimeClient? realtimeClient;
     try {
@@ -182,16 +206,8 @@ class _HomeViewState extends State<HomeView> {
             idempotencyKey: '${settlementId}_marked_paid',
           );
 
-          // Sync pending verifications silently for inline Payments tab (zero popup spam)
-          Future.microtask(() async {
-            if (!mounted) return;
-            try {
-              final user = context.read<AuthViewModel>().currentUser;
-              if (user != null) {
-                await context.read<ExpenseRepository>().syncPendingVerifications(user.id);
-              }
-            } catch (_) {}
-          });
+          // Sync pending verifications & trip ledger silently on payment event
+          _syncTripOnSettlementEvent(event.tripId);
         }
       } else if (event.type == 'settlement_confirmed') {
         final storage = context.read<LocalStorageService>();
@@ -261,6 +277,7 @@ class _HomeViewState extends State<HomeView> {
             idempotencyKey: '${event.data['settlementId'] ?? event.eventId}_confirmed',
           );
         }
+        _syncTripOnSettlementEvent(event.tripId);
       } else if (event.type == 'settlement_disputed') {
         // X (payer) receives dispute from Y
         final nd = notifData(event);
@@ -275,6 +292,7 @@ class _HomeViewState extends State<HomeView> {
             idempotencyKey: '${event.data['settlementId'] ?? event.eventId}_disputed',
           );
         }
+        _syncTripOnSettlementEvent(event.tripId);
       } else if (event.type == 'payment_proof_submitted') {
         // Y (receiver) gets notified that X uploaded proof
         final nd = notifData(event);
@@ -289,6 +307,7 @@ class _HomeViewState extends State<HomeView> {
             idempotencyKey: '${event.data['settlementId'] ?? event.eventId}_proof',
           );
         }
+        _syncTripOnSettlementEvent(event.tripId);
       } else if (event.type == 'expense_added' || event.type == 'expense_created') {
         // Don't notify the person who added the expense
         if (event.actorId == currentUserId) return;

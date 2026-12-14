@@ -120,6 +120,29 @@ void main() {
         if (req.method == 'GET' && req.url.path.endsWith('/settlements')) {
           return http.Response(jsonEncode({'data': []}), 200);
         }
+        if (req.method == 'GET' && req.url.path.endsWith('/settlements/pending')) {
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'pending': [
+                  {
+                    'id': 'pvr_sync_1',
+                    'settlementId': 'set_sync_1',
+                    'tripId': 'trip_goa',
+                    'tripName': 'Goa Beach Trip',
+                    'payerName': 'Meet',
+                    'receiverName': 'Darpan',
+                    'receiverUserId': 'u_darpan',
+                    'amountInPaise': 25000,
+                    'status': 'pending_verification',
+                  },
+                ],
+                'disputed': [],
+              },
+            }),
+            200,
+          );
+        }
         return http.Response(jsonEncode({'data': {}}), 200);
       });
 
@@ -178,6 +201,11 @@ void main() {
       expect(merged.any((e) => e.id == 'exp_friend_meet'), isTrue);
       expect(merged.any((e) => e.id == 'exp_local_1'), isTrue);
       expect(merged.any((e) => e.id == 'exp_local_2'), isTrue);
+      expect(syncService.lastSyncedAt, isNotNull);
+      expect(
+        storage.getSavedPaymentVerifications().any((v) => v['id'] == 'pvr_sync_1'),
+        isTrue,
+      );
 
       await sub.cancel();
       syncService.dispose();

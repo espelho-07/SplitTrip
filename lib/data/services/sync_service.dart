@@ -936,6 +936,7 @@ class SyncService {
             } else if (onDeltaPullRequested != null) {
               await onDeltaPullRequested!(client);
             }
+            await _recordLastSyncSuccess();
           } catch (_) {
             // Silent failure: expense remains safely queued in mutation_outbox.
           }
