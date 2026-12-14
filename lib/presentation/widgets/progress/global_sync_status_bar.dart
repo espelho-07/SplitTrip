@@ -117,7 +117,7 @@ class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
 
   @override
   Widget build(BuildContext context) {
-    final syncService = Provider.of<SyncService?>(context);
+    final syncService = Provider.of<SyncService?>(context, listen: false);
     final conn = Provider.of<ConnectivityService?>(context);
     if (syncService == null && conn == null) {
       return const SizedBox.shrink();
@@ -249,52 +249,75 @@ class _GlobalSyncStatusBarState extends State<GlobalSyncStatusBar> {
         !needsManualRecovery &&
         (conn?.connectivityState == DeviceConnectivityState.onlineBackendWaking ||
             (syncService?.isSyncing ?? false))) {
-      child = Container(
+      child = StreamBuilder<int>(
         key: const ValueKey('global_waking_sync_banner'),
-        margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: bgColor,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: borderColor, width: 1.0),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+        stream: syncService?.syncProgressStream,
+        initialData: syncService?.syncProgressPercent ?? 12,
+        builder: (context, progressSnap) {
+          final pct =
+              (progressSnap.data ?? syncService?.syncProgressPercent ?? 12)
+                  .clamp(5, 99);
+          return Container(
+            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: borderColor, width: 1.0),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(
-                  Icons.sync_rounded,
-                  size: 15,
-                  color: Color(0xFF0D9488),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.sync_rounded,
+                      size: 15,
+                      color: Color(0xFF0D9488),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Syncing latest expenses & settlements...',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: textColor,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '$pct%',
+                      key: const Key('global_sync_pct_text'),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0D9488),
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Syncing latest expenses & settlements...',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: textColor,
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: const BorderRadius.all(Radius.circular(4)),
+                  child: LinearProgressIndicator(
+                    minHeight: 2.5,
+                    value: pct / 100.0,
+                    backgroundColor: const Color(0xFFE2E8F0),
+                    valueColor: const AlwaysStoppedAnimation<Color>(
+                      Color(0xFF0D9488),
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 6),
-            const ClipRRect(
-              borderRadius: BorderRadius.all(Radius.circular(4)),
-              child: LinearProgressIndicator(
-                minHeight: 2.5,
-                backgroundColor: Color(0xFFE2E8F0),
-                valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
-              ),
-            ),
-          ],
-        ),
+          );
+        },
       );
     } else if (needsManualRecovery) {
       child = Container(

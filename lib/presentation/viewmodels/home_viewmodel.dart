@@ -45,6 +45,17 @@ class HomeViewModel extends ChangeNotifier {
     _subscribeToEventBus();
   }
 
+  Timer? _balanceRecomputeDebounceTimer;
+
+  void _scheduleLocalBalanceRecompute(String userId) {
+    _balanceRecomputeDebounceTimer?.cancel();
+    _balanceRecomputeDebounceTimer = Timer(const Duration(milliseconds: 80), () {
+      if (_isDisposed) return;
+      _computeLocalBalances(_trips, userId);
+      if (!_isDisposed) notifyListeners();
+    });
+  }
+
   void _subscribeToEventBus() {
     if (eventBus == null) return;
     _eventBusSubscription = eventBus!.on<AppEvent>().listen((event) {
@@ -59,8 +70,7 @@ class HomeViewModel extends ChangeNotifier {
           event is SettlementRecordedEvent ||
           event is MeshSyncCompletedEvent ||
           event is OutboxSyncedEvent) {
-        _computeLocalBalances(_trips, userId);
-        if (!_isDisposed) notifyListeners();
+        _scheduleLocalBalanceRecompute(userId);
       } else if (event is TripCreatedEvent) {
         addTripLocally(event.trip, userId);
       } else if (event is TripJoinedEvent) {
@@ -207,13 +217,15 @@ class HomeViewModel extends ChangeNotifier {
     if (cachedTrips.isNotEmpty) {
       _trips = cachedTrips;
       _computeLocalBalances(_trips, currentUserId);
+      _isLoading = false;
+      _errorMessage = null;
       if (!_isDisposed) notifyListeners();
       debugPrint('[HomeViewModel] Hydrated ${cachedTrips.length} cached trips from storage');
+    } else {
+      _isLoading = true;
+      _errorMessage = null;
+      if (!_isDisposed) notifyListeners();
     }
-
-    _isLoading = _trips.isEmpty;
-    _errorMessage = null;
-    if (!_isDisposed) notifyListeners();
 
     try {
       // 2. Non-blocking network sync
@@ -263,6 +275,7 @@ class HomeViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _balanceRecomputeDebounceTimer?.cancel();
     storage?.removeOnClearDataListener(clearData);
     _realtimeSubscription?.cancel();
     _eventBusSubscription?.cancel();

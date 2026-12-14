@@ -1729,50 +1729,78 @@ class _TripDetailViewState extends State<TripDetailView> {
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 220),
                       child: active
-                          ? Container(
+                          ? StreamBuilder<int>(
                               key: const Key('trip_detail_top_sync_bar'),
-                              width: double.infinity,
-                              color: isDark
-                                  ? const Color(0xFF0F172A)
-                                  : const Color(0xFFFFFFFF),
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
+                              stream: syncSvc?.syncProgressStream,
+                              initialData: syncSvc?.syncProgressPercent ?? 12,
+                              builder: (context, progressSnap) {
+                                final pct = (progressSnap.data ??
+                                        syncSvc?.syncProgressPercent ??
+                                        12)
+                                    .clamp(5, 99);
+                                return Container(
+                                  width: double.infinity,
+                                  color: isDark
+                                      ? const Color(0xFF0F172A)
+                                      : const Color(0xFFFFFFFF),
+                                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      const Icon(
-                                        Icons.sync_rounded,
-                                        size: 15,
-                                        color: Color(0xFF0D9488),
+                                      Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.sync_rounded,
+                                            size: 15,
+                                            color: Color(0xFF0D9488),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              'Syncing trip ledger & settlements...',
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: isDark
+                                                    ? const Color(0xFFF8FAFC)
+                                                    : const Color(0xFF0F172A),
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            '$pct%',
+                                            key: const Key('trip_detail_sync_pct_text'),
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                              color: Color(0xFF0D9488),
+                                              fontFeatures: [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        'Syncing trip ledger & settlements...',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: isDark
-                                              ? const Color(0xFFF8FAFC)
-                                              : const Color(0xFF0F172A),
+                                      const SizedBox(height: 6),
+                                      ClipRRect(
+                                        borderRadius: const BorderRadius.all(
+                                          Radius.circular(4),
+                                        ),
+                                        child: LinearProgressIndicator(
+                                          minHeight: 2.5,
+                                          value: pct / 100.0,
+                                          backgroundColor: const Color(0xFFE2E8F0),
+                                          valueColor:
+                                              const AlwaysStoppedAnimation<Color>(
+                                            Color(0xFF0D9488),
+                                          ),
                                         ),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 6),
-                                  const ClipRRect(
-                                    borderRadius: BorderRadius.all(Radius.circular(4)),
-                                    child: LinearProgressIndicator(
-                                      minHeight: 2.5,
-                                      backgroundColor: Color(0xFFE2E8F0),
-                                      valueColor: AlwaysStoppedAnimation<Color>(
-                                        Color(0xFF0D9488),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                );
+                              },
                             )
                           : const SizedBox.shrink(key: Key('trip_detail_top_sync_idle')),
                     ),

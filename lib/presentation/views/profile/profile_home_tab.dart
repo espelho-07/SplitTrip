@@ -358,10 +358,10 @@ class _ProfileHomeTabState extends State<ProfileHomeTab> {
       localeVm = context.watch<LocaleViewModel>();
     } catch (_) {}
 
-    final storage = context.watch<LocalStorageService>();
+    final storage = context.read<LocalStorageService>();
     SyncService? syncService;
     try {
-      syncService = context.watch<SyncService>();
+      syncService = context.read<SyncService>();
     } catch (_) {}
 
     final l10n = context.l10n;

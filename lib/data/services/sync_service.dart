@@ -480,6 +480,20 @@ class SyncService {
       StreamController<int>.broadcast();
   final StreamController<DateTime?> _lastSyncController =
       StreamController<DateTime?>.broadcast();
+  final StreamController<int> _syncProgressController =
+      StreamController<int>.broadcast();
+  int _syncProgressPercent = 0;
+
+  Stream<int> get syncProgressStream => _syncProgressController.stream;
+
+  void _reportSyncProgress(double fraction) {
+    final nextPct = (fraction.clamp(0.0, 1.0) * 100).round();
+    if (nextPct == _syncProgressPercent) return;
+    _syncProgressPercent = nextPct;
+    if (!_syncProgressController.isClosed) {
+      _syncProgressController.add(nextPct);
+    }
+  }
 
   static const List<int> _reconnectBackoffMs = [500, 1000, 2000, 5000];
 
@@ -821,7 +835,7 @@ class SyncService {
       return (_progressOverrideForTesting!.clamp(0.0, 1.0) * 100).round();
     }
     if (!isSyncing) return 100;
-    return 62;
+    return _syncProgressPercent > 0 ? _syncProgressPercent : 12;
   }
 
   void markSlowSyncQrTipShown() {
@@ -879,6 +893,7 @@ class SyncService {
   /// Forces an immediate sync for [tripId] (wakes backend, flushes outbox, and pulls deltas).
   Future<void> forceSyncTrip(String tripId, {ApiClient? apiClient}) async {
     final client = apiClient ?? _registeredApiClient;
+    _reportSyncProgress(0.15);
     _setStatus(SyncStatus.syncing);
     _connectivityService?.setBackendWaking(true);
     try {
@@ -891,12 +906,15 @@ class SyncService {
           reportServerOutage();
           return;
         }
+        _reportSyncProgress(0.42);
         if (getPendingMutations(includeQuarantined: true).isNotEmpty &&
             !isSyncPaused) {
           await flushQueue(client, force: true, retryQuarantined: true);
         }
+        _reportSyncProgress(0.75);
         await onDeltaPullRequested?.call(client);
       }
+      _reportSyncProgress(1.0);
       clearServerOutage();
       if (currentStatus == SyncStatus.syncing) {
         _setStatus(SyncStatus.synced);
@@ -954,12 +972,14 @@ class SyncService {
         _connectivityService?.reportConnectivity(true);
         handleConnectivityChange(true);
         _connectivityService?.setBackendWaking(true);
+        _reportSyncProgress(0.12);
         _setStatus(SyncStatus.syncing);
         try {
           await client.wakeUpBackendInBackground(
             maxDuration: const Duration(seconds: 40),
             onBackendWakingChanged: _connectivityService?.setBackendWaking,
           );
+          _reportSyncProgress(0.40);
           if (getPendingMutations(includeQuarantined: true).isNotEmpty &&
               !isSyncPaused) {
             await flushQueue(
@@ -968,7 +988,9 @@ class SyncService {
               retryQuarantined: true,
             );
           }
+          _reportSyncProgress(0.76);
           await onDeltaPullRequested?.call(client);
+          _reportSyncProgress(1.0);
           if (currentStatus == SyncStatus.syncing) {
             _setStatus(SyncStatus.synced);
           }
@@ -4593,5 +4615,6 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
     _nearbySyncController.close();
     _outboxCountController.close();
     _lastSyncController.close();
+    _syncProgressController.close();
   }
 }
