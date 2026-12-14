@@ -19,7 +19,7 @@ import '../../../core/utils/kith_calculator_engine.dart';
 import '../../../core/services/voice_speech_service.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/kith_amount_calculator_field.dart';
-import '../../../core/widgets/kith_components.dart';
+// import '../../../core/widgets/kith_components.dart'; // Used when Voice/Receipt tabs are enabled
 import '../../../core/widgets/kith_description_input_field.dart';
 import '../../../core/widgets/member_avatar.dart';
 import '../../../core/widgets/offline_mode_notice_dialog.dart';
@@ -601,6 +601,17 @@ class _AddExpenseViewState extends State<AddExpenseView> {
   }
 
   Widget _buildModeTabs(BuildContext context, bool isDark, AddExpenseViewModel addVm, AppLocalizations l10n) {
+    // Voice AI and Receipt Scan tabs are temporarily commented out until
+    // parsing/scanning accuracy is improved.
+    if (addVm.currentTab != 2) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && addVm.currentTab != 2) {
+          addVm.setTab(2);
+        }
+      });
+    }
+    return const SizedBox.shrink();
+    /*
     final tabs = [
       {'label': l10n.expenseManualTab, 'icon': Icons.edit_rounded, 'index': 2},
       {'label': l10n.expenseVoiceTab, 'icon': Icons.mic_rounded, 'index': 0},
@@ -617,6 +628,7 @@ class _AddExpenseViewState extends State<AddExpenseView> {
         onSelected: (idx) => addVm.setTab(idx),
       ),
     );
+    */
   }
 
   Future<void> _handleCaptureReceiptCamera(AddExpenseViewModel addVm, Trip trip) async {

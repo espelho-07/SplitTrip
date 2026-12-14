@@ -891,6 +891,65 @@ class SyncService {
   Future<void> triggerPriorityForegroundSync({ApiClient? apiClient}) =>
       onAppResumed(apiClient: apiClient);
 
+  final Map<String, Timer> _postWriteTimers = <String, Timer>{};
+  final Map<String, Completer<void>> _postWriteCompleters =
+      <String, Completer<void>>{};
+  Duration postWriteCoalesceWindow = const Duration(seconds: 3);
+
+  @visibleForTesting
+  void setPostWriteCoalesceWindowForTesting(Duration window) {
+    postWriteCoalesceWindow = window;
+  }
+
+  /// Coalesced non-blocking post-write sync (`3s` trailing window + per-trip
+  /// async mutex): pushes queued `mutation_outbox` items and pulls the latest
+  /// trip delta for [tripId]. Fails silently when offline or rate-limited.
+  Future<void> syncTripAfterWrite(
+    String tripId, {
+    ApiClient? apiClient,
+    Future<void> Function(String tripId)? onPullTripDelta,
+  }) {
+    if (tripId.isEmpty) return Future<void>.value();
+    _postWriteTimers[tripId]?.cancel();
+    final completer =
+        _postWriteCompleters.putIfAbsent(tripId, () => Completer<void>());
+
+    _postWriteTimers[tripId] = Timer(postWriteCoalesceWindow, () async {
+      _postWriteTimers.remove(tripId);
+      final activeCompleter = _postWriteCompleters.remove(tripId);
+      try {
+        await runWithTripLock<void>('post_write_$tripId', () async {
+          final client = apiClient ?? _registeredApiClient;
+          final isDeviceOffline =
+              (_connectivityService != null && !_connectivityService!.isOnline) ||
+                  _currentStatus == SyncStatus.offline;
+          if (client == null ||
+              isDeviceOffline ||
+              isSyncPaused ||
+              client.isRateLimited) {
+            return;
+          }
+          try {
+            await flushQueue(client, force: true);
+            if (onPullTripDelta != null) {
+              await onPullTripDelta(tripId);
+            } else if (onDeltaPullRequested != null) {
+              await onDeltaPullRequested!(client);
+            }
+          } catch (_) {
+            // Silent failure: expense remains safely queued in mutation_outbox.
+          }
+        });
+      } finally {
+        if (activeCompleter != null && !activeCompleter.isCompleted) {
+          activeCompleter.complete();
+        }
+      }
+    });
+
+    return completer.future;
+  }
+
   /// Forces an immediate sync for [tripId] (wakes backend, flushes outbox, and pulls deltas).
   Future<void> forceSyncTrip(String tripId, {ApiClient? apiClient}) async {
     final client = apiClient ?? _registeredApiClient;
@@ -1044,6 +1103,14 @@ class SyncService {
   void _showBackOnlineSyncedToast() {
     _backOnlineBannerTimer?.cancel();
     _statusDebounceTimer?.cancel();
+    for (final timer in _postWriteTimers.values) {
+      timer.cancel();
+    }
+    _postWriteTimers.clear();
+    for (final completer in _postWriteCompleters.values) {
+      if (!completer.isCompleted) completer.complete();
+    }
+    _postWriteCompleters.clear();
     _backOnlineNoticeVisible = true;
     if (!_backOnlineController.isClosed) {
       _backOnlineController.add(true);
@@ -4653,6 +4720,14 @@ await _cloudSync.syncPersonalDebt(payload, accountId: accountId);
     stopPeriodicSync();
     _backOnlineBannerTimer?.cancel();
     _statusDebounceTimer?.cancel();
+    for (final timer in _postWriteTimers.values) {
+      timer.cancel();
+    }
+    _postWriteTimers.clear();
+    for (final completer in _postWriteCompleters.values) {
+      if (!completer.isCompleted) completer.complete();
+    }
+    _postWriteCompleters.clear();
     if (_connectivityListener != null && _connectivityService != null) {
       _connectivityService!.removeListener(_connectivityListener!);
     }

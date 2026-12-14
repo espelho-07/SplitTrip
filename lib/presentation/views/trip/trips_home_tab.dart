@@ -453,6 +453,27 @@ class _TripsHomeTabState extends State<TripsHomeTab> {
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             ),
+            const SizedBox(width: 4),
+
+            // Deleted Trips bin icon
+            IconButton(
+              key: const Key('trips_deleted_bin_btn'),
+              tooltip: 'Deleted Trips',
+              icon: Icon(
+                Icons.delete_outline_rounded,
+                size: 20,
+                color: isDark
+                    ? AppColors.darkTextSecondary
+                    : const Color(0xFF64748B),
+              ),
+              onPressed: () {
+                HapticHelper.light();
+                context.push('/deleted-trips');
+              },
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            ),
             const SizedBox(width: 6),
 
             // Filter button

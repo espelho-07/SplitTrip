@@ -332,7 +332,7 @@ class ExpenseRepository {
       metadata: {'expenseId': canonicalExpense.id, 'amountInPaise': canonicalExpense.amountInPaise},
     );
 
-    unawaited(syncService.flushQueue(apiClient));
+    _triggerPostWriteSync(canonicalExpense.tripId);
     return canonicalExpense;
   }
 
@@ -415,7 +415,7 @@ class ExpenseRepository {
       metadata: {'expenseId': expense.id, 'amountInPaise': expense.amountInPaise},
     );
 
-    unawaited(syncService.flushQueue(apiClient));
+    _triggerPostWriteSync(expense.tripId);
     return expense;
   }
 
@@ -480,7 +480,28 @@ class ExpenseRepository {
       metadata: {'expenseId': expenseId},
     );
 
-    unawaited(syncService.flushQueue(apiClient));
+    _triggerPostWriteSync(tripId);
+  }
+
+  void _triggerPostWriteSync(String tripId) {
+    if (connectivityService != null && !connectivityService!.isOnline) {
+      return;
+    }
+    unawaited(
+      syncService.syncTripAfterWrite(
+        tripId,
+        apiClient: apiClient,
+        onPullTripDelta: (id) async {
+          await getExpenses(id);
+          await getSettlements(id);
+          final cachedTrip =
+              storage.getSavedTrips().where((t) => t['id'] == id).firstOrNull;
+          if (cachedTrip != null) {
+            eventBus?.emit(TripUpdatedEvent(trip: Trip.fromJson(cachedTrip)));
+          }
+        },
+      ),
+    );
   }
 
   /// Records a partial/installment payment in integer paise against [expenseId].
@@ -1041,7 +1062,7 @@ class ExpenseRepository {
     );
 
     eventBus?.emit(SettlementRecordedEvent(tripId: tripId));
-    unawaited(syncService.flushQueue(apiClient));
+    _triggerPostWriteSync(tripId);
   }
 
   bool _isFinalVerificationStatus(String? status) {
@@ -1168,7 +1189,7 @@ class ExpenseRepository {
 
     eventBus?.emit(SettlementRecordedEvent(tripId: tripId));
     // Drain background sync immediately
-    unawaited(syncService.flushQueue(apiClient));
+    _triggerPostWriteSync(tripId);
   }
 
   /// Dispute payment receipt by Receiver (Payee Handshake)
@@ -1288,7 +1309,7 @@ class ExpenseRepository {
     );
 
     eventBus?.emit(SettlementRecordedEvent(tripId: tripId));
-    unawaited(syncService.flushQueue(apiClient));
+    _triggerPostWriteSync(tripId);
   }
 
   /// Submit payment proof for disputed or pending settlement (by Payer)
