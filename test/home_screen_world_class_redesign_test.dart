@@ -122,7 +122,7 @@ void main() {
   }
 
   group('World-Class Home Screen Redesign', () {
-    for (final width in [360.0, 412.0]) {
+    for (final width in [320.0, 360.0, 412.0, 720.0]) {
       testWidgets(
         '1. Renders Header, Unified Net Balance Hero Card, 4 Quick Action pills & Trip Cards with zero overflow on ${width.toInt()}dp',
         (tester) async {
@@ -144,8 +144,13 @@ void main() {
           expect(find.byKey(const Key('home_qa_new_trip')), findsOneWidget);
           expect(find.byKey(const Key('home_qa_scan_qr')), findsOneWidget);
           expect(find.byKey(const Key('home_qa_payments')), findsOneWidget);
+          await tester.scrollUntilVisible(
+            find.text('Your Trips'),
+            200,
+            scrollable: find.byType(Scrollable).first,
+          );
           expect(find.text('Your Trips'), findsOneWidget);
-          expect(find.text('Goa Beach Trip'), findsOneWidget);
+          expect(find.text('Goa Beach Trip'), findsWidgets);
           expect(tester.takeException(), isNull);
 
           d.homeVm.dispose();

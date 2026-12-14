@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../../../../core/design_system/kith_responsive.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/haptic_feedback_helper.dart';
+import '../../../../core/widgets/shimmer_skeleton.dart';
 import '../../../../core/widgets/tactile_pressable.dart';
 import '../../../../data/repositories/expense_repository.dart';
 import '../../../../data/repositories/trip_repository.dart';
@@ -15,12 +17,13 @@ import '../../../viewmodels/home_viewmodel.dart';
 import '../../payment/payment_verification_view.dart';
 import '../../trip/widgets/trip_payments_tab.dart';
 
-/// Redesigned Kith Home Screen (`DashboardTab`) with Wise / Apple HIG / Airbnb craft:
-/// 1. Clean Top Header Bar (`Hi, [FirstName]` + Quick QR + Notifications Bell)
-/// 2. Priority `"Action Needed"` Stack (1-tap Payment Verification + Reopen Requests + UPI Strip)
-/// 3. Unified Cross-Trip Net Balance Hero Card
-/// 4. 4 Thumb-Friendly Quick Action Pills (`+ Expense`, `+ New Trip`, `Scan QR`, `Payments`)
-/// 5. Active & Recent Trips List (`Your Trips` + `Past & Deleted`)
+/// World-Class Responsive & Collapsible Kith Home Screen (`DashboardTab`):
+/// - Pinned collapsible `SliverAppBar` header with live net balance chip when scrolled
+/// - Collapsible `"Action Needed"` stack (1-tap Payment Verification + Reopen Requests)
+/// - Editorial Obsidian-Teal Unified Net Balance Hero Card with Receive/Owe ratio bar
+/// - Responsive Quick Actions (2x2 on <360dp compact phones, 4-up row on >=360dp)
+/// - Active Trip Spotlight with instant `+ Expense`, `Settle`, and `QR Sync` pills
+/// - Collapsible `"Your Trips"` & `"Past & Completed"` sections (2-column grid on tablets)
 class DashboardTab extends StatefulWidget {
   const DashboardTab({super.key});
 
@@ -30,6 +33,9 @@ class DashboardTab extends StatefulWidget {
 
 class _DashboardTabState extends State<DashboardTab> {
   final Set<String> _busyIds = <String>{};
+  bool _actionsExpanded = true;
+  bool _activeTripsExpanded = true;
+  bool _pastTripsExpanded = false;
 
   Future<void> _handleConfirmReceived(
     Map<String, dynamic> req,
@@ -42,7 +48,8 @@ class _DashboardTabState extends State<DashboardTab> {
 
     setState(() => _busyIds.add(settlementId));
     try {
-      final expenseRepo = Provider.of<ExpenseRepository?>(context, listen: false);
+      final expenseRepo =
+          Provider.of<ExpenseRepository?>(context, listen: false);
       final storage = Provider.of<LocalStorageService?>(context, listen: false);
       final homeVm = Provider.of<HomeViewModel?>(context, listen: false);
 
@@ -89,7 +96,8 @@ class _DashboardTabState extends State<DashboardTab> {
 
     setState(() => _busyIds.add(settlementId));
     try {
-      final expenseRepo = Provider.of<ExpenseRepository?>(context, listen: false);
+      final expenseRepo =
+          Provider.of<ExpenseRepository?>(context, listen: false);
       final storage = Provider.of<LocalStorageService?>(context, listen: false);
       final homeVm = Provider.of<HomeViewModel?>(context, listen: false);
 
@@ -136,11 +144,18 @@ class _DashboardTabState extends State<DashboardTab> {
     final userId = user?.id ?? '';
 
     final trips = homeVm.trips;
-    final visibleTrips = trips
+    final activeTrips = trips
         .where(
           (t) =>
-              t.lifecycleState.isActive ||
-              t.lifecycleState.isCompleting ||
+              (t.lifecycleState.isActive || t.lifecycleState.isCompleting) &&
+              !t.isDeletedByCreator,
+        )
+        .toList();
+    final pastTrips = trips
+        .where(
+          (t) =>
+              !t.lifecycleState.isActive &&
+              !t.lifecycleState.isCompleting &&
               !t.isDeletedByCreator,
         )
         .toList();
@@ -158,27 +173,26 @@ class _DashboardTabState extends State<DashboardTab> {
     }
     final netBalanceInPaise = totalOwedToUser - totalUserOwes;
 
-    final pendingVerifications = storage
-        .getSavedPaymentVerifications()
-        .where((v) {
-          final status = (v['status'] ?? '').toString().toLowerCase();
-          final receiverUid = v['receiverUserId']?.toString();
-          final isForMe = receiverUid == null || receiverUid == userId;
-          return isForMe &&
-              (status == 'pending_verification' ||
-                  status == 'marked_paid' ||
-                  status == 'proof_submitted');
-        })
-        .toList();
+    final pendingVerifications = storage.getSavedPaymentVerifications().where((v) {
+      final status = (v['status'] ?? '').toString().toLowerCase();
+      final receiverUid = v['receiverUserId']?.toString();
+      final isForMe = receiverUid == null || receiverUid == userId;
+      return isForMe &&
+          (status == 'pending_verification' ||
+              status == 'marked_paid' ||
+              status == 'proof_submitted');
+    }).toList();
 
     final savedNotifications = storage.getSavedNotifications();
     final unreadNotifCount =
         savedNotifications.where((n) => n['isRead'] != true).length;
 
     final pendingReopenAlerts = savedNotifications.where((n) {
-      final subtype = (n['subtype'] ?? n['type'] ?? '').toString().toUpperCase();
+      final subtype =
+          (n['subtype'] ?? n['type'] ?? '').toString().toUpperCase();
       return n['isRead'] != true &&
-          (subtype.contains('REOPEN') || subtype.contains('COMPLETION_REQUEST'));
+          (subtype.contains('REOPEN') ||
+              subtype.contains('COMPLETION_REQUEST'));
     }).toList();
 
     final hasConfiguredPayment = storage.hasPaymentMethodConfigured();
@@ -192,185 +206,322 @@ class _DashboardTabState extends State<DashboardTab> {
         .first;
 
     final canvasBg = isDark ? const Color(0xFF0B1117) : const Color(0xFFF8FAFC);
+    final hPad = context.kithHorizontalPadding;
 
     return Container(
       color: canvasBg,
-      child: RefreshIndicator(
-        color: const Color(0xFF0D9488),
-        onRefresh: () async {
-          if (user != null) {
-            await homeVm.refresh(user.id);
-          }
-        },
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-          children: [
-            // 1. Clean Top Header Bar
-            _buildTopHeader(
-              context: context,
-              firstName: firstName,
-              actionCount: totalActionCount,
-              unreadCount: unreadNotifCount,
-              isDark: isDark,
-            ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: KithBreakpoints.maxContentWidth,
+          ),
+          child: RefreshIndicator(
+            color: const Color(0xFF0D9488),
+            onRefresh: () async {
+              if (user != null) {
+                await homeVm.refresh(user.id);
+              }
+            },
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                // 1. Pinned Collapsible SliverAppBar Header
+                _buildCollapsibleSliverHeader(
+                  context: context,
+                  canvasBg: canvasBg,
+                  hPad: hPad,
+                  firstName: firstName,
+                  actionCount: totalActionCount,
+                  unreadCount: unreadNotifCount,
+                  netBalanceInPaise: netBalanceInPaise,
+                  isDark: isDark,
+                ),
 
-            // 2. Priority "Action Needed" Stack
-            if (pendingVerifications.isNotEmpty ||
-                pendingReopenAlerts.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              _buildActionNeededSection(
-                context: context,
-                pendingVerifications: pendingVerifications,
-                reopenAlerts: pendingReopenAlerts,
-                storage: storage,
-                userId: userId,
-                isDark: isDark,
-              ),
-            ],
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 96),
+                  sliver: SliverList(
+                    delegate: SliverChildListDelegate([
+                      if (homeVm.isLoading && trips.isEmpty) ...[
+                        _buildLoadingSkeleton(),
+                      ] else ...[
+                        // 2. Collapsible Priority "Action Needed" Stack
+                        if (pendingVerifications.isNotEmpty ||
+                            pendingReopenAlerts.isNotEmpty) ...[
+                          _buildCollapsibleActionNeeded(
+                            context: context,
+                            pendingVerifications: pendingVerifications,
+                            reopenAlerts: pendingReopenAlerts,
+                            storage: storage,
+                            userId: userId,
+                            isDark: isDark,
+                          ),
+                          const SizedBox(height: 14),
+                        ],
 
-            if (!hasConfiguredPayment && !isPromptDismissed) ...[
-              const SizedBox(height: 12),
-              _buildCompactUpiStrip(context, storage, isDark),
-            ],
+                        if (!hasConfiguredPayment && !isPromptDismissed) ...[
+                          _buildCompactUpiStrip(context, storage, isDark),
+                          const SizedBox(height: 14),
+                        ],
 
-            const SizedBox(height: 16),
+                        // 3. Editorial Unified Cross-Trip Net Balance Hero Card
+                        _buildUnifiedBalanceCard(
+                          context: context,
+                          netBalanceInPaise: netBalanceInPaise,
+                          totalOwedToUser: totalOwedToUser,
+                          totalUserOwes: totalUserOwes,
+                          isDark: isDark,
+                        ),
 
-            // 3. Unified Cross-Trip Net Balance Hero Card (Wise / Revolut style)
-            _buildUnifiedBalanceCard(
-              context: context,
-              netBalanceInPaise: netBalanceInPaise,
-              totalOwedToUser: totalOwedToUser,
-              totalUserOwes: totalUserOwes,
-              isDark: isDark,
-            ),
+                        const SizedBox(height: 14),
 
-            const SizedBox(height: 14),
+                        // 4. Responsive Quick Actions (2x2 on <360dp, 4-up row on >=360dp)
+                        _buildResponsiveQuickActions(
+                          context: context,
+                          activeTrip: activeTrips.firstOrNull ?? trips.firstOrNull,
+                          hasPendingPayments: pendingVerifications.isNotEmpty,
+                          isDark: isDark,
+                        ),
 
-            // 4. Thumb-Friendly Quick Actions Row (4 Crisp Pills)
-            _buildQuickActionsRow(
-              context: context,
-              activeTrip: visibleTrips.firstOrNull,
-              hasPendingPayments: pendingVerifications.isNotEmpty,
-              isDark: isDark,
-            ),
+                        const SizedBox(height: 20),
 
-            const SizedBox(height: 22),
+                        // 5. Active Trip Spotlight (when an active trip exists)
+                        if (activeTrips.isNotEmpty) ...[
+                          _buildActiveTripSpotlight(
+                            context: context,
+                            trip: activeTrips.first,
+                            netPaise: homeVm.tripBalances[activeTrips.first.id]
+                                    ?.currentUserNetBalanceInPaise ??
+                                0,
+                            totalSpendPaise:
+                                homeVm.tripTotalsPaise[activeTrips.first.id] ??
+                                    0,
+                            isDark: isDark,
+                          ),
+                          const SizedBox(height: 20),
+                        ],
 
-            // 5. Active & Recent Trips List
-            _buildYourTripsHeader(context, isDark),
-            const SizedBox(height: 10),
-            if (visibleTrips.isEmpty)
-              _buildEmptyTripsCard(context, isDark)
-            else
-              ...visibleTrips.take(8).map((trip) {
-                final bal = homeVm.tripBalances[trip.id];
-                final totalSpend = homeVm.tripTotalsPaise[trip.id] ?? 0;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _buildTripSummaryCard(
-                    context: context,
-                    trip: trip,
-                    netPaise: bal?.currentUserNetBalanceInPaise ?? 0,
-                    totalSpendPaise: totalSpend,
-                    isDark: isDark,
+                        // 6. Collapsible "Your Trips" Section (Responsive 1 or 2 columns)
+                        _buildCollapsibleSectionHeader(
+                          toggleKey: const Key('home_your_trips_toggle'),
+                          title: 'Your Trips',
+                          count: activeTrips.length,
+                          isExpanded: _activeTripsExpanded,
+                          trailingLabel: 'Past & Deleted',
+                          onTrailingTap: () => context.push('/trips'),
+                          onToggle: () => setState(
+                            () => _activeTripsExpanded = !_activeTripsExpanded,
+                          ),
+                          isDark: isDark,
+                        ),
+                        AnimatedSize(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          child: !_activeTripsExpanded
+                              ? const SizedBox.shrink()
+                              : Padding(
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: activeTrips.isEmpty && pastTrips.isEmpty
+                                      ? _buildEmptyTripsCard(context, isDark)
+                                      : _buildResponsiveTripCollection(
+                                          context: context,
+                                          trips: activeTrips.isNotEmpty
+                                              ? activeTrips
+                                              : pastTrips.take(4).toList(),
+                                          homeVm: homeVm,
+                                          isDark: isDark,
+                                        ),
+                                ),
+                        ),
+
+                        // 7. Collapsible "Past & Completed" Bar
+                        if (pastTrips.isNotEmpty && activeTrips.isNotEmpty) ...[
+                          const SizedBox(height: 18),
+                          _buildCollapsibleSectionHeader(
+                            toggleKey: const Key('home_past_trips_toggle'),
+                            title: 'Past & Completed',
+                            count: pastTrips.length,
+                            isExpanded: _pastTripsExpanded,
+                            onToggle: () => setState(
+                              () => _pastTripsExpanded = !_pastTripsExpanded,
+                            ),
+                            isDark: isDark,
+                          ),
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            child: !_pastTripsExpanded
+                                ? const SizedBox.shrink()
+                                : Padding(
+                                    padding: const EdgeInsets.only(top: 10),
+                                    child: _buildResponsiveTripCollection(
+                                      context: context,
+                                      trips: pastTrips.take(6).toList(),
+                                      homeVm: homeVm,
+                                      isDark: isDark,
+                                    ),
+                                  ),
+                          ),
+                        ],
+                      ],
+                    ]),
                   ),
-                );
-              }),
-          ],
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildTopHeader({
+  Widget _buildCollapsibleSliverHeader({
     required BuildContext context,
+    required Color canvasBg,
+    required double hPad,
     required String firstName,
     required int actionCount,
     required int unreadCount,
+    required int netBalanceInPaise,
     required bool isDark,
   }) {
     final ink = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
     final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final String miniChipText;
+    final Color miniChipColor;
+    if (netBalanceInPaise > 0) {
+      miniChipText = '+${CurrencyFormatter.formatPaise(netBalanceInPaise)}';
+      miniChipColor = const Color(0xFF16A34A);
+    } else if (netBalanceInPaise < 0) {
+      miniChipText =
+          '-${CurrencyFormatter.formatPaise(netBalanceInPaise.abs())}';
+      miniChipColor = const Color(0xFFDC2626);
+    } else {
+      miniChipText = 'Settled';
+      miniChipColor = const Color(0xFF0D9488);
+    }
+
+    return SliverAppBar(
+      pinned: true,
+      floating: false,
+      elevation: 0,
+      scrolledUnderElevation: 1.5,
+      surfaceTintColor: Colors.transparent,
+      backgroundColor: canvasBg,
+      automaticallyImplyLeading: false,
+      expandedHeight: 84,
+      toolbarHeight: 62,
+      titleSpacing: hPad,
+      title: LayoutBuilder(
+        builder: (context, constraints) {
+          return Row(
             children: [
-              Text(
-                'Hi, $firstName',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w800,
-                  color: ink,
-                  letterSpacing: -0.6,
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'Hi, $firstName',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: context.isCompactPhone ? 22 : 26,
+                              fontWeight: FontWeight.w800,
+                              color: ink,
+                              letterSpacing: -0.6,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: miniChipColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            miniChipText,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: miniChipColor,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      actionCount == 0
+                          ? 'Everything settled'
+                          : '$actionCount pending ${actionCount == 1 ? 'action needs' : 'actions need'} your review',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: actionCount > 0 ? const Color(0xFF0D9488) : muted,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                actionCount == 0
-                    ? 'Everything settled'
-                    : '$actionCount pending ${actionCount == 1 ? 'action needs' : 'actions need'} your review',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: actionCount > 0 ? const Color(0xFF0D9488) : muted,
-                ),
+              const SizedBox(width: 8),
+              _CircleHeaderButton(
+                buttonKey: const Key('home_quick_qr_btn'),
+                icon: Icons.qr_code_scanner_rounded,
+                isDark: isDark,
+                onTap: () {
+                  HapticHelper.light();
+                  context.push('/join');
+                },
+              ),
+              const SizedBox(width: 8),
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  _CircleHeaderButton(
+                    buttonKey: const Key('home_notifications_btn'),
+                    icon: Icons.notifications_none_rounded,
+                    isDark: isDark,
+                    onTap: () {
+                      HapticHelper.light();
+                      context.push('/notifications');
+                    },
+                  ),
+                  if (unreadCount > 0)
+                    Positioned(
+                      right: 2,
+                      top: 2,
+                      child: Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0D9488),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 1.5),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        _CircleHeaderButton(
-          buttonKey: const Key('home_quick_qr_btn'),
-          icon: Icons.qr_code_scanner_rounded,
-          isDark: isDark,
-          onTap: () {
-            HapticHelper.light();
-            context.push('/join');
-          },
-        ),
-        const SizedBox(width: 8),
-        Stack(
-          clipBehavior: Clip.none,
-          children: [
-            _CircleHeaderButton(
-              buttonKey: const Key('home_notifications_btn'),
-              icon: Icons.notifications_none_rounded,
-              isDark: isDark,
-              onTap: () {
-                HapticHelper.light();
-                context.push('/notifications');
-              },
-            ),
-            if (unreadCount > 0)
-              Positioned(
-                right: 2,
-                top: 2,
-                child: Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0D9488),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 1.5),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ],
+          );
+        },
+      ),
     );
   }
 
-  Widget _buildActionNeededSection({
+  Widget _buildCollapsibleActionNeeded({
     required BuildContext context,
     required List<Map<String, dynamic>> pendingVerifications,
     required List<Map<String, dynamic>> reopenAlerts,
@@ -408,35 +559,113 @@ class _DashboardTabState extends State<DashboardTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            const Text(
-              'Action Needed',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w800,
-                color: Color(0xFF0F172A),
-              ),
-            ),
-            const Spacer(),
-            if (total > 2)
-              GestureDetector(
-                onTap: () => context.push('/notifications'),
-                child: Text(
-                  'View all ($total)',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF0D9488),
+        _buildCollapsibleSectionHeader(
+          toggleKey: const Key('home_action_needed_toggle'),
+          title: 'Action Needed',
+          count: total,
+          isExpanded: _actionsExpanded,
+          trailingLabel: total > 2 ? 'View all ($total)' : null,
+          onTrailingTap: () => context.push('/notifications'),
+          onToggle: () => setState(() => _actionsExpanded = !_actionsExpanded),
+          isDark: isDark,
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: !_actionsExpanded
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Column(
+                    children: cards
+                        .map(
+                          (c) => Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: c,
+                          ),
+                        )
+                        .toList(),
                   ),
                 ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCollapsibleSectionHeader({
+    required Key toggleKey,
+    required String title,
+    required int count,
+    required bool isExpanded,
+    String? trailingLabel,
+    VoidCallback? onTrailingTap,
+    required VoidCallback onToggle,
+    required bool isDark,
+  }) {
+    final ink = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+    return Row(
+      children: [
+        Expanded(
+          child: GestureDetector(
+            key: toggleKey,
+            behavior: HitTestBehavior.opaque,
+            onTap: onToggle,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: ink,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0D9488),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                AnimatedRotation(
+                  turns: isExpanded ? 0.0 : -0.25,
+                  duration: const Duration(milliseconds: 200),
+                  child: const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 20,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (trailingLabel != null && onTrailingTap != null)
+          GestureDetector(
+            onTap: onTrailingTap,
+            child: Text(
+              trailingLabel,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF0D9488),
               ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ...cards.map(
-          (c) => Padding(padding: const EdgeInsets.only(bottom: 10), child: c),
-        ),
+            ),
+          ),
       ],
     );
   }
@@ -727,35 +956,38 @@ class _DashboardTabState extends State<DashboardTab> {
     required int totalUserOwes,
     required bool isDark,
   }) {
-    final cardBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFFFF);
-    final border = isDark ? Colors.white12 : const Color(0xFFE2E8F0);
-    final ink = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
-
     final String heroLabel;
     final Color heroColor;
     if (netBalanceInPaise > 0) {
       heroLabel = '+${CurrencyFormatter.formatPaise(netBalanceInPaise)}';
-      heroColor = const Color(0xFF16A34A);
+      heroColor = const Color(0xFF4ADE80);
     } else if (netBalanceInPaise < 0) {
       heroLabel = '-${CurrencyFormatter.formatPaise(netBalanceInPaise.abs())}';
-      heroColor = const Color(0xFFDC2626);
+      heroColor = const Color(0xFFFCA5A5);
     } else {
       heroLabel = '₹0 • All Settled';
-      heroColor = ink;
+      heroColor = Colors.white;
     }
+
+    final totalFlow = totalOwedToUser + totalUserOwes;
+    final receiveRatio =
+        totalFlow > 0 ? (totalOwedToUser / totalFlow).clamp(0.08, 0.92) : 0.5;
 
     return Container(
       key: const Key('home_overall_balance_card'),
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: cardBg,
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF0F172A), Color(0xFF134E4A)],
+        ),
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: border),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x0A000000),
-            blurRadius: 16,
-            offset: Offset(0, 6),
+            color: Color(0x220F172A),
+            blurRadius: 18,
+            offset: Offset(0, 8),
           ),
         ],
       ),
@@ -769,8 +1001,8 @@ class _DashboardTabState extends State<DashboardTab> {
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF64748B),
-                  letterSpacing: 0.8,
+                  color: Color(0xFF94A3B8),
+                  letterSpacing: 0.9,
                 ),
               ),
               const Spacer(),
@@ -783,7 +1015,7 @@ class _DashboardTabState extends State<DashboardTab> {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF0F172A),
+                    color: const Color(0xFF0D9488),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: const Text(
@@ -813,8 +1045,27 @@ class _DashboardTabState extends State<DashboardTab> {
               ),
             ),
           ),
-          const SizedBox(height: 16),
-          Divider(height: 1, thickness: 1, color: border),
+          const SizedBox(height: 14),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: SizedBox(
+              height: 5,
+              child: totalFlow == 0
+                  ? Container(color: Colors.white.withValues(alpha: 0.18))
+                  : Row(
+                      children: [
+                        Expanded(
+                          flex: (receiveRatio * 100).round(),
+                          child: Container(color: const Color(0xFF22C55E)),
+                        ),
+                        Expanded(
+                          flex: ((1 - receiveRatio) * 100).round(),
+                          child: Container(color: const Color(0xFFEF4444)),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
           const SizedBox(height: 14),
           Row(
             children: [
@@ -827,7 +1078,7 @@ class _DashboardTabState extends State<DashboardTab> {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
-                        color: Color(0xFF64748B),
+                        color: Color(0xFFCBD5E1),
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -836,7 +1087,7 @@ class _DashboardTabState extends State<DashboardTab> {
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF16A34A),
+                        color: Color(0xFF4ADE80),
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),
                     ),
@@ -852,7 +1103,7 @@ class _DashboardTabState extends State<DashboardTab> {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
-                        color: Color(0xFF64748B),
+                        color: Color(0xFFCBD5E1),
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -861,7 +1112,7 @@ class _DashboardTabState extends State<DashboardTab> {
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFFDC2626),
+                        color: Color(0xFFFCA5A5),
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),
                     ),
@@ -875,89 +1126,256 @@ class _DashboardTabState extends State<DashboardTab> {
     );
   }
 
-  Widget _buildQuickActionsRow({
+  Widget _buildResponsiveQuickActions({
     required BuildContext context,
     required Trip? activeTrip,
     required bool hasPendingPayments,
     required bool isDark,
   }) {
+    final pills = [
+      _QuickActionPill(
+        pillKey: const Key('home_qa_add_expense'),
+        icon: Icons.add_rounded,
+        label: '+ Expense',
+        isPrimary: true,
+        isDark: isDark,
+        onTap: () {
+          if (activeTrip != null) {
+            context.push('/trip/${activeTrip.id}/add-expense');
+          } else {
+            context.push('/create-trip');
+          }
+        },
+      ),
+      _QuickActionPill(
+        pillKey: const Key('home_qa_new_trip'),
+        icon: Icons.flight_takeoff_rounded,
+        label: '+ New Trip',
+        isDark: isDark,
+        onTap: () => context.push('/create-trip'),
+      ),
+      _QuickActionPill(
+        pillKey: const Key('home_qa_scan_qr'),
+        icon: Icons.qr_code_scanner_rounded,
+        label: 'Scan QR',
+        isDark: isDark,
+        onTap: () => context.push('/join'),
+      ),
+      _QuickActionPill(
+        pillKey: const Key('home_qa_payments'),
+        icon: Icons.payments_outlined,
+        label: 'Payments',
+        showBadgeDot: hasPendingPayments,
+        isDark: isDark,
+        onTap: () => context.push('/payment-verification'),
+      ),
+    ];
+
+    if (context.isCompactPhone) {
+      return Column(
+        children: [
+          Row(
+            children: [
+              Expanded(child: pills[0]),
+              const SizedBox(width: 8),
+              Expanded(child: pills[1]),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(child: pills[2]),
+              const SizedBox(width: 8),
+              Expanded(child: pills[3]),
+            ],
+          ),
+        ],
+      );
+    }
+
     return Row(
       children: [
-        Expanded(
-          child: _QuickActionPill(
-            pillKey: const Key('home_qa_add_expense'),
-            icon: Icons.add_rounded,
-            label: '+ Expense',
-            isPrimary: true,
-            isDark: isDark,
-            onTap: () {
-              if (activeTrip != null) {
-                context.push('/trip/${activeTrip.id}/add-expense');
-              } else {
-                context.push('/create-trip');
-              }
-            },
-          ),
-        ),
+        Expanded(child: pills[0]),
         const SizedBox(width: 8),
-        Expanded(
-          child: _QuickActionPill(
-            pillKey: const Key('home_qa_new_trip'),
-            icon: Icons.flight_takeoff_rounded,
-            label: '+ New Trip',
-            isDark: isDark,
-            onTap: () => context.push('/create-trip'),
-          ),
-        ),
+        Expanded(child: pills[1]),
         const SizedBox(width: 8),
-        Expanded(
-          child: _QuickActionPill(
-            pillKey: const Key('home_qa_scan_qr'),
-            icon: Icons.qr_code_scanner_rounded,
-            label: 'Scan QR',
-            isDark: isDark,
-            onTap: () => context.push('/join'),
-          ),
-        ),
+        Expanded(child: pills[2]),
         const SizedBox(width: 8),
-        Expanded(
-          child: _QuickActionPill(
-            pillKey: const Key('home_qa_payments'),
-            icon: Icons.payments_outlined,
-            label: 'Payments',
-            showBadgeDot: hasPendingPayments,
-            isDark: isDark,
-            onTap: () => context.push('/payment-verification'),
-          ),
-        ),
+        Expanded(child: pills[3]),
       ],
     );
   }
 
-  Widget _buildYourTripsHeader(BuildContext context, bool isDark) {
-    return Row(
-      children: [
-        Text(
-          'Your Trips',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w800,
-            color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A),
-          ),
+  Widget _buildActiveTripSpotlight({
+    required BuildContext context,
+    required Trip trip,
+    required int netPaise,
+    required int totalSpendPaise,
+    required bool isDark,
+  }) {
+    final cardBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFFFF);
+    final border = isDark ? Colors.white12 : const Color(0xFFE2E8F0);
+    final ink = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+
+    return Container(
+      key: Key('home_active_spotlight_${trip.id}'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: const Color(0xFF0D9488).withValues(alpha: 0.35),
         ),
-        const Spacer(),
-        GestureDetector(
-          onTap: () => context.push('/trips'),
-          child: const Text(
-            'Past & Deleted',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF0D9488),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x08000000),
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: const Text(
+                  'ACTIVE TRIP',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0D9488),
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${trip.members.length} members',
+                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          InkWell(
+            onTap: () => context.push('/trip/${trip.id}'),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    trip.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: ink,
+                    ),
+                  ),
+                ),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: Color(0xFF94A3B8),
+                ),
+              ],
             ),
           ),
+          const SizedBox(height: 4),
+          Text(
+            'Total spend ${CurrencyFormatter.formatPaise(totalSpendPaise)}',
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF64748B),
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Divider(height: 1, color: border),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _SpotlightMiniBtn(
+                icon: Icons.add_rounded,
+                label: 'Add Expense',
+                accent: const Color(0xFF0D9488),
+                onTap: () => context.push('/trip/${trip.id}/add-expense'),
+              ),
+              _SpotlightMiniBtn(
+                icon: Icons.account_balance_wallet_outlined,
+                label: 'Settle',
+                accent: const Color(0xFF0F172A),
+                onTap: () => context.push('/trip/${trip.id}'),
+              ),
+              _SpotlightMiniBtn(
+                icon: Icons.qr_code_scanner_rounded,
+                label: 'QR Sync',
+                accent: const Color(0xFF0D9488),
+                onTap: () => context.push('/trip/${trip.id}'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildResponsiveTripCollection({
+    required BuildContext context,
+    required List<Trip> trips,
+    required HomeViewModel homeVm,
+    required bool isDark,
+  }) {
+    if (context.isTabletOrFoldable) {
+      return GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          mainAxisExtent: 142,
         ),
-      ],
+        itemCount: trips.length,
+        itemBuilder: (context, idx) {
+          final trip = trips[idx];
+          return _buildTripSummaryCard(
+            context: context,
+            trip: trip,
+            netPaise:
+                homeVm.tripBalances[trip.id]?.currentUserNetBalanceInPaise ?? 0,
+            totalSpendPaise: homeVm.tripTotalsPaise[trip.id] ?? 0,
+            isDark: isDark,
+          );
+        },
+      );
+    }
+
+    return Column(
+      children: trips
+          .map(
+            (trip) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _buildTripSummaryCard(
+                context: context,
+                trip: trip,
+                netPaise: homeVm
+                        .tripBalances[trip.id]?.currentUserNetBalanceInPaise ??
+                    0,
+                totalSpendPaise: homeVm.tripTotalsPaise[trip.id] ?? 0,
+                isDark: isDark,
+              ),
+            ),
+          )
+          .toList(),
     );
   }
 
@@ -1146,6 +1564,71 @@ class _DashboardTabState extends State<DashboardTab> {
       ),
     );
   }
+
+  Widget _buildLoadingSkeleton() {
+    return const Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ShimmerSkeleton(
+          height: 152,
+          borderRadius: BorderRadius.all(Radius.circular(22)),
+        ),
+        SizedBox(height: 14),
+        ShimmerSkeleton(
+          height: 68,
+          borderRadius: BorderRadius.all(Radius.circular(16)),
+        ),
+        SizedBox(height: 18),
+        ShimmerSkeleton(
+          height: 124,
+          borderRadius: BorderRadius.all(Radius.circular(20)),
+        ),
+      ],
+    );
+  }
+}
+
+class _SpotlightMiniBtn extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _SpotlightMiniBtn({
+    required this.icon,
+    required this.label,
+    required this.accent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TactilePressable(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: accent),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: accent,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _CircleHeaderButton extends StatelessWidget {
@@ -1221,6 +1704,7 @@ class _QuickActionPill extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Container(
+            width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
             decoration: BoxDecoration(
               color: bg,
