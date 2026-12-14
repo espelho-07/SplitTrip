@@ -395,7 +395,9 @@ class AppRouter {
     navigatorKey: customNavigatorKey ?? navigatorKey,
     initialLocation: initialLocation,
     errorBuilder: (context, state) {
-      debugPrint('[AppRouter] Route error for ${state.uri}: ${state.error}');
+      debugPrint(
+        '[AppRouter] Route error for ${redactDeepLink(state.uri.toString())}: ${state.error}',
+      );
       return const HomeView();
     },
     redirect: (context, state) {
@@ -404,7 +406,7 @@ class AppRouter {
 
       // Handle 'kith://' custom scheme deep links sent directly to GoRouter by platform
       if (uri.scheme == 'kith' || uriString.startsWith('kith://')) {
-        return parseDeepLinkToRoute(uriString);
+        return parseDeepLinkToRoute(uriString) ?? '/home';
       }
 
       // Lock AppFlavor.main strictly to Trip & Expense routes — never allow /ipo paths
@@ -760,7 +762,11 @@ class AppRouter {
           GoRoute(
             path: 'members',
             pageBuilder: (context, state) {
-              final tripId = state.pathParameters['tripId']!;
+              final rawTripId = state.pathParameters['tripId']!;
+              final tripId = _resolveTripId(context, rawTripId);
+              if (tripId == null) {
+                return _smoothPage(state: state, child: const HomeView());
+              }
               return _smoothPage(
                 state: state,
                 child: TripMembersView(tripId: tripId),
@@ -770,7 +776,11 @@ class AppRouter {
               GoRoute(
                 path: 'manage',
                 pageBuilder: (context, state) {
-                  final tripId = state.pathParameters['tripId']!;
+                  final rawTripId = state.pathParameters['tripId']!;
+                  final tripId = _resolveTripId(context, rawTripId);
+                  if (tripId == null) {
+                    return _smoothPage(state: state, child: const HomeView());
+                  }
                   return _smoothPage(
                     state: state,
                     child: ManageMembersView(tripId: tripId),
@@ -782,7 +792,11 @@ class AppRouter {
           GoRoute(
             path: 'memories',
             pageBuilder: (context, state) {
-              final tripId = state.pathParameters['tripId']!;
+              final rawTripId = state.pathParameters['tripId']!;
+              final tripId = _resolveTripId(context, rawTripId);
+              if (tripId == null) {
+                return _smoothPage(state: state, child: const HomeView());
+              }
               return _smoothPage(
                 state: state,
                 child: TripMemoriesView(tripId: tripId),
@@ -847,6 +861,14 @@ class AppRouter {
         return '$prefix$key=$val';
       });
     }
+  }
+
+  static final RegExp _safeRouteIdPattern = RegExp(r'^[A-Za-z0-9_\-:.]{1,128}$');
+
+  static bool _isSafeRouteId(String? value) {
+    if (value == null || value.isEmpty) return false;
+    if (value == '.' || value == '..' || value.contains('..')) return false;
+    return _safeRouteIdPattern.hasMatch(value);
   }
 
   static String? _resolveTripId(BuildContext context, String rawTripId) {
@@ -920,7 +942,10 @@ class AppRouter {
       // 1. Trip Routes (e.g. /trip/123, /trip/123/members, /trip/123/add-expense)
       if (firstSegment == 'trip') {
         if (segments.length >= 2) {
-          final tripId = segments[1];
+          final tripId = segments[1].trim();
+          if (!_isSafeRouteId(tripId)) {
+            return '/home';
+          }
           if (segments.length >= 3) {
             final subroute = segments[2].toLowerCase();
             if (subroute == 'members') {
@@ -962,8 +987,8 @@ class AppRouter {
 
       // 3. Quick Expense Creation
       if (firstSegment == 'expense') {
-        final tripId = uri.queryParameters['tripId'];
-        if (tripId != null && tripId.isNotEmpty) {
+        final tripId = uri.queryParameters['tripId']?.trim();
+        if (_isSafeRouteId(tripId)) {
           return '/trip/$tripId/add-expense$query';
         }
         return '/home';

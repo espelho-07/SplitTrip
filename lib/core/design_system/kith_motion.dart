@@ -422,7 +422,8 @@ class KithSheetDragHandle extends StatelessWidget {
   }
 }
 
-/// Shows a Kith modal bottom sheet with a smooth 260ms spring-like entrance.
+/// Shows a Kith modal bottom sheet with a smooth 260ms spring-like entrance,
+/// automatically respecting system reduced-motion preferences.
 Future<T?> showKithModalBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -433,6 +434,7 @@ Future<T?> showKithModalBottomSheet<T>({
   Color? backgroundColor,
   ShapeBorder? shape,
 }) {
+  final reducedMotion = AppMotion.prefersReducedMotion(context);
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
@@ -441,12 +443,96 @@ Future<T?> showKithModalBottomSheet<T>({
     enableDrag: enableDrag,
     backgroundColor: backgroundColor ?? Colors.transparent,
     shape: shape,
-    sheetAnimationStyle: const AnimationStyle(
-      duration: KithMotionDurations.sheetEntrance,
-      reverseDuration: Duration(milliseconds: 210),
-      curve: kithEaseOut,
-      reverseCurve: Curves.easeInCubic,
-    ),
+    sheetAnimationStyle: reducedMotion
+        ? const AnimationStyle(
+            duration: Duration.zero,
+            reverseDuration: Duration.zero,
+          )
+        : const AnimationStyle(
+            duration: KithMotionDurations.sheetEntrance,
+            reverseDuration: Duration(milliseconds: 210),
+            curve: kithEaseOut,
+            reverseCurve: Curves.easeInCubic,
+          ),
     builder: builder,
   );
+}
+
+/// Preserves [IndexedStack] child state while adding a crisp GPU-composited
+/// fade + subtle upward micro-slide whenever [index] changes.
+class KithIndexedTabSwitcher extends StatefulWidget {
+  final int index;
+  final List<Widget> children;
+  final Duration duration;
+
+  const KithIndexedTabSwitcher({
+    super.key,
+    required this.index,
+    required this.children,
+    this.duration = const Duration(milliseconds: 190),
+  });
+
+  @override
+  State<KithIndexedTabSwitcher> createState() => _KithIndexedTabSwitcherState();
+}
+
+class _KithIndexedTabSwitcherState extends State<KithIndexedTabSwitcher>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _fade;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: widget.duration,
+      value: 1.0,
+    );
+    final curved = CurvedAnimation(parent: _controller, curve: kithEaseOut);
+    _fade = Tween<double>(begin: 0.72, end: 1.0).animate(curved);
+    _slide = Tween<Offset>(
+      begin: const Offset(0, 0.012),
+      end: Offset.zero,
+    ).animate(curved);
+  }
+
+  @override
+  void didUpdateWidget(covariant KithIndexedTabSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index) {
+      if (AppMotion.prefersReducedMotion(context)) {
+        _controller.value = 1.0;
+      } else {
+        _controller.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stack = IndexedStack(
+      index: widget.index,
+      children: widget.children,
+    );
+    if (AppMotion.prefersReducedMotion(context)) {
+      return RepaintBoundary(child: stack);
+    }
+    return RepaintBoundary(
+      child: FadeTransition(
+        opacity: _fade,
+        child: SlideTransition(
+          position: _slide,
+          child: stack,
+        ),
+      ),
+    );
+  }
 }

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/design_system/kith_responsive.dart';
 import '../../../../core/utils/currency_formatter.dart';
@@ -33,9 +32,8 @@ class DashboardTab extends StatefulWidget {
 
 class _DashboardTabState extends State<DashboardTab> {
   final Set<String> _busyIds = <String>{};
+  bool? _paymentsHistoryExpanded;
   bool _actionsExpanded = true;
-  bool _activeTripsExpanded = true;
-  bool _pastTripsExpanded = false;
 
   Future<void> _handleConfirmReceived(
     Map<String, dynamic> req,
@@ -244,18 +242,67 @@ class _DashboardTabState extends State<DashboardTab> {
                       if (homeVm.isLoading && trips.isEmpty) ...[
                         _buildLoadingSkeleton(),
                       ] else ...[
-                        // 2. Collapsible Priority "Action Needed" Stack
-                        if (pendingVerifications.isNotEmpty ||
-                            pendingReopenAlerts.isNotEmpty) ...[
+                        // 1. Current / Latest Trip Hero Card
+                        if (activeTrips.isNotEmpty || pastTrips.isNotEmpty) ...[
+                          Builder(
+                            builder: (context) {
+                              final latestTrip =
+                                  activeTrips.firstOrNull ?? pastTrips.first;
+                              return _buildActiveTripSpotlight(
+                                context: context,
+                                trip: latestTrip,
+                                isActiveTrip: activeTrips.isNotEmpty,
+                                netPaise: homeVm
+                                        .tripBalances[latestTrip.id]
+                                        ?.currentUserNetBalanceInPaise ??
+                                    0,
+                                totalSpendPaise:
+                                    homeVm.tripTotalsPaise[latestTrip.id] ?? 0,
+                                isDark: isDark,
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                        ] else ...[
+                          _buildEmptyTripsCard(context, isDark),
+                          const SizedBox(height: 12),
+                        ],
+
+                        // 2. Compact Overall Net Balance Strip (replaces bulky balance card)
+                        if (trips.isNotEmpty) ...[
+                          _buildCompactNetBalanceStrip(
+                            context: context,
+                            tripCount: trips.length,
+                            netBalanceInPaise: netBalanceInPaise,
+                            totalOwedToUser: totalOwedToUser,
+                            totalUserOwes: totalUserOwes,
+                            isDark: isDark,
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+
+                        // 3. Collapsible "Payments & History" Bar (inline confirmations + recent history)
+                        _buildCollapsiblePaymentsHistoryBar(
+                          context: context,
+                          trips: trips,
+                          pendingVerifications: pendingVerifications,
+                          storage: storage,
+                          userId: userId,
+                          isDark: isDark,
+                        ),
+                        const SizedBox(height: 14),
+
+                        // 4. Priority Reopen / Completion Alerts (only when present)
+                        if (pendingReopenAlerts.isNotEmpty) ...[
                           _buildCollapsibleActionNeeded(
                             context: context,
-                            pendingVerifications: pendingVerifications,
+                            pendingVerifications: const [],
                             reopenAlerts: pendingReopenAlerts,
                             storage: storage,
                             userId: userId,
                             isDark: isDark,
                           ),
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 12),
                         ],
 
                         if (!hasConfiguredPayment && !isPromptDismissed) ...[
@@ -263,105 +310,13 @@ class _DashboardTabState extends State<DashboardTab> {
                           const SizedBox(height: 14),
                         ],
 
-                        // 3. Editorial Unified Cross-Trip Net Balance Hero Card
-                        _buildUnifiedBalanceCard(
-                          context: context,
-                          netBalanceInPaise: netBalanceInPaise,
-                          totalOwedToUser: totalOwedToUser,
-                          totalUserOwes: totalUserOwes,
-                          isDark: isDark,
-                        ),
-
-                        const SizedBox(height: 14),
-
-                        // 4. Responsive Quick Actions (2x2 on <360dp, 4-up row on >=360dp)
-                        _buildResponsiveQuickActions(
+                        // 5. Bottom Quick Access Bar
+                        _buildQuickAccessSection(
                           context: context,
                           activeTrip: activeTrips.firstOrNull ?? trips.firstOrNull,
                           hasPendingPayments: pendingVerifications.isNotEmpty,
                           isDark: isDark,
                         ),
-
-                        const SizedBox(height: 20),
-
-                        // 5. Active Trip Spotlight (when an active trip exists)
-                        if (activeTrips.isNotEmpty) ...[
-                          _buildActiveTripSpotlight(
-                            context: context,
-                            trip: activeTrips.first,
-                            netPaise: homeVm.tripBalances[activeTrips.first.id]
-                                    ?.currentUserNetBalanceInPaise ??
-                                0,
-                            totalSpendPaise:
-                                homeVm.tripTotalsPaise[activeTrips.first.id] ??
-                                    0,
-                            isDark: isDark,
-                          ),
-                          const SizedBox(height: 20),
-                        ],
-
-                        // 6. Collapsible "Your Trips" Section (Responsive 1 or 2 columns)
-                        _buildCollapsibleSectionHeader(
-                          toggleKey: const Key('home_your_trips_toggle'),
-                          title: 'Your Trips',
-                          count: activeTrips.length,
-                          isExpanded: _activeTripsExpanded,
-                          trailingLabel: 'Past & Deleted',
-                          onTrailingTap: () => context.push('/trips'),
-                          onToggle: () => setState(
-                            () => _activeTripsExpanded = !_activeTripsExpanded,
-                          ),
-                          isDark: isDark,
-                        ),
-                        AnimatedSize(
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOutCubic,
-                          child: !_activeTripsExpanded
-                              ? const SizedBox.shrink()
-                              : Padding(
-                                  padding: const EdgeInsets.only(top: 10),
-                                  child: activeTrips.isEmpty && pastTrips.isEmpty
-                                      ? _buildEmptyTripsCard(context, isDark)
-                                      : _buildResponsiveTripCollection(
-                                          context: context,
-                                          trips: activeTrips.isNotEmpty
-                                              ? activeTrips
-                                              : pastTrips.take(4).toList(),
-                                          homeVm: homeVm,
-                                          isDark: isDark,
-                                        ),
-                                ),
-                        ),
-
-                        // 7. Collapsible "Past & Completed" Bar
-                        if (pastTrips.isNotEmpty && activeTrips.isNotEmpty) ...[
-                          const SizedBox(height: 18),
-                          _buildCollapsibleSectionHeader(
-                            toggleKey: const Key('home_past_trips_toggle'),
-                            title: 'Past & Completed',
-                            count: pastTrips.length,
-                            isExpanded: _pastTripsExpanded,
-                            onToggle: () => setState(
-                              () => _pastTripsExpanded = !_pastTripsExpanded,
-                            ),
-                            isDark: isDark,
-                          ),
-                          AnimatedSize(
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            child: !_pastTripsExpanded
-                                ? const SizedBox.shrink()
-                                : Padding(
-                                    padding: const EdgeInsets.only(top: 10),
-                                    child: _buildResponsiveTripCollection(
-                                      context: context,
-                                      trips: pastTrips.take(6).toList(),
-                                      homeVm: homeVm,
-                                      isDark: isDark,
-                                    ),
-                                  ),
-                          ),
-                        ],
                       ],
                     ]),
                   ),
@@ -949,180 +904,484 @@ class _DashboardTabState extends State<DashboardTab> {
     );
   }
 
-  Widget _buildUnifiedBalanceCard({
+  Widget _buildCompactNetBalanceStrip({
     required BuildContext context,
+    required int tripCount,
     required int netBalanceInPaise,
     required int totalOwedToUser,
     required int totalUserOwes,
     required bool isDark,
   }) {
-    final String heroLabel;
-    final Color heroColor;
+    final cardBg = isDark ? const Color(0xFF161E27) : const Color(0xFFFFFFFF);
+    final border = isDark ? Colors.white12 : const Color(0xFFE2E8F0);
+    final ink = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    final Color netColor;
+    final String netLabel;
     if (netBalanceInPaise > 0) {
-      heroLabel = '+${CurrencyFormatter.formatPaise(netBalanceInPaise)}';
-      heroColor = const Color(0xFF4ADE80);
+      netColor = const Color(0xFF16A34A);
+      netLabel = '+${CurrencyFormatter.formatPaise(netBalanceInPaise)}';
     } else if (netBalanceInPaise < 0) {
-      heroLabel = '-${CurrencyFormatter.formatPaise(netBalanceInPaise.abs())}';
-      heroColor = const Color(0xFFFCA5A5);
+      netColor = const Color(0xFFDC2626);
+      netLabel = '-${CurrencyFormatter.formatPaise(netBalanceInPaise.abs())}';
     } else {
-      heroLabel = '₹0 • All Settled';
-      heroColor = Colors.white;
+      netColor = const Color(0xFF0D9488);
+      netLabel = 'Settled';
     }
 
-    final totalFlow = totalOwedToUser + totalUserOwes;
-    final receiveRatio =
-        totalFlow > 0 ? (totalOwedToUser / totalFlow).clamp(0.08, 0.92) : 0.5;
-
     return Container(
-      key: const Key('home_overall_balance_card'),
-      padding: const EdgeInsets.all(20),
+      key: const Key('home_compact_net_strip'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF0F172A), Color(0xFF134E4A)],
-        ),
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x220F172A),
-            blurRadius: 18,
-            offset: Offset(0, 8),
-          ),
-        ],
+        color: cardBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: border),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              const Text(
-                'OVERALL NET BALANCE',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF94A3B8),
-                  letterSpacing: 0.9,
-                ),
-              ),
-              const Spacer(),
-              TactilePressable(
-                key: const Key('home_settle_up_pill'),
-                onTap: () => context.push('/balances'),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0D9488),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Text(
-                    'Settle Up ->',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
+          Icon(Icons.account_balance_wallet_outlined, size: 17, color: netColor),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Overall across $tripCount ${tripCount == 1 ? 'trip' : 'trips'}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: ink,
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 1),
+                Text(
+                  'Get ${CurrencyFormatter.formatPaise(totalOwedToUser)} • Owe ${CurrencyFormatter.formatPaise(totalUserOwes)}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: muted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              color: netColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(999),
+            ),
             child: Text(
-              heroLabel,
+              netLabel,
               style: TextStyle(
-                fontSize: 32,
+                fontSize: 12,
                 fontWeight: FontWeight.w800,
-                color: heroColor,
+                color: netColor,
                 fontFeatures: const [FontFeature.tabularFigures()],
-                letterSpacing: -0.8,
               ),
             ),
           ),
-          const SizedBox(height: 14),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: SizedBox(
-              height: 5,
-              child: totalFlow == 0
-                  ? Container(color: Colors.white.withValues(alpha: 0.18))
-                  : Row(
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCollapsiblePaymentsHistoryBar({
+    required BuildContext context,
+    required List<Trip> trips,
+    required List<Map<String, dynamic>> pendingVerifications,
+    required LocalStorageService storage,
+    required String userId,
+    required bool isDark,
+  }) {
+    final reducedMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final cardBg = isDark ? const Color(0xFF161E27) : const Color(0xFFFFFFFF);
+    final border = isDark ? Colors.white12 : const Color(0xFFE2E8F0);
+    final ink = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    final tripNames = <String, String>{
+      for (final t in trips) t.id: t.name,
+    };
+    final memberNamesByTrip = <String, Map<String, String>>{
+      for (final t in trips)
+        t.id: {
+          for (final m in t.members) ...{
+            m.id: m.displayName,
+            if (m.userId.isNotEmpty) m.userId: m.displayName,
+          },
+        },
+    };
+
+    final historyItems = <Map<String, dynamic>>[];
+    for (final trip in trips) {
+      final settlements = storage.getSavedTripSettlements(trip.id);
+      for (final s in settlements) {
+        historyItems.add({
+          ...s,
+          '_tripId': trip.id,
+          '_tripName': trip.name,
+        });
+      }
+    }
+    historyItems.sort((a, b) {
+      final aDate = DateTime.tryParse(
+            (a['confirmedAt'] ?? a['createdAt'] ?? '').toString(),
+          ) ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      final bDate = DateTime.tryParse(
+            (b['confirmedAt'] ?? b['createdAt'] ?? '').toString(),
+          ) ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      return bDate.compareTo(aDate);
+    });
+    final recentHistory = historyItems.take(5).toList();
+    final isExpanded =
+        _paymentsHistoryExpanded ?? pendingVerifications.isNotEmpty;
+    final pendingCount = pendingVerifications.length;
+    final totalBadgeCount = pendingCount + recentHistory.length;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: pendingCount > 0
+              ? const Color(0xFF0D9488).withValues(alpha: 0.45)
+              : border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: const Key('home_payments_history_toggle'),
+            borderRadius: BorderRadius.circular(16),
+            onTap: () {
+              HapticHelper.light();
+              setState(() {
+                _paymentsHistoryExpanded = !isExpanded;
+              });
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.receipt_long_rounded,
+                      size: 17,
+                      color: Color(0xFF0D9488),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
-                          flex: (receiveRatio * 100).round(),
-                          child: Container(color: const Color(0xFF22C55E)),
+                        Text(
+                          'Payments & History',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: ink,
+                          ),
                         ),
-                        Expanded(
-                          flex: ((1 - receiveRatio) * 100).round(),
-                          child: Container(color: const Color(0xFFEF4444)),
+                        Text(
+                          pendingCount > 0
+                              ? '$pendingCount payment${pendingCount == 1 ? '' : 's'} waiting for your confirmation'
+                              : (recentHistory.isEmpty
+                                  ? 'Confirmations & recent settlements'
+                                  : '${recentHistory.length} recent settlement${recentHistory.length == 1 ? '' : 's'}'),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: pendingCount > 0
+                                ? const Color(0xFFD97706)
+                                : muted,
+                          ),
                         ),
                       ],
                     ),
+                  ),
+                  if (pendingCount > 0)
+                    Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFD97706).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '$pendingCount to confirm',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFD97706),
+                        ),
+                      ),
+                    )
+                  else if (totalBadgeCount > 0)
+                    Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '$totalBadgeCount',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0D9488),
+                        ),
+                      ),
+                    ),
+                  AnimatedRotation(
+                    turns: isExpanded ? 0.5 : 0.0,
+                    duration: reducedMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 20,
+                      color: muted,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      "You'll receive",
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFFCBD5E1),
-                      ),
+          AnimatedSize(
+            duration: reducedMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: !isExpanded
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Divider(height: 1, color: border),
+                        const SizedBox(height: 10),
+                        if (pendingVerifications.isNotEmpty) ...[
+                          for (final v in pendingVerifications.take(3))
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: _buildPaymentConfirmationActionCard(
+                                context: context,
+                                v: v,
+                                userId: userId,
+                                isDark: isDark,
+                              ),
+                            ),
+                        ],
+                        if (recentHistory.isNotEmpty) ...[
+                          if (pendingVerifications.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2, bottom: 6),
+                              child: Text(
+                                'RECENT HISTORY',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: muted,
+                                  letterSpacing: 0.6,
+                                ),
+                              ),
+                            ),
+                          for (final s in recentHistory)
+                            _buildCompactHistoryRow(
+                              context: context,
+                              settlement: s,
+                              tripName: (s['_tripName'] ??
+                                      tripNames[s['tripId']] ??
+                                      'Trip')
+                                  .toString(),
+                              memberNames:
+                                  memberNamesByTrip[s['_tripId']] ?? const {},
+                              isDark: isDark,
+                            ),
+                        ] else if (pendingVerifications.isEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Text(
+                              'No pending confirmations or payment history yet.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: muted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      CurrencyFormatter.formatPaise(totalOwedToUser),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF4ADE80),
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'You owe',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFFCBD5E1),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      CurrencyFormatter.formatPaise(totalUserOwes),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFFFCA5A5),
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+                  ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildCompactHistoryRow({
+    required BuildContext context,
+    required Map<String, dynamic> settlement,
+    required String tripName,
+    required Map<String, String> memberNames,
+    required bool isDark,
+  }) {
+    final ink = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final fromId = (settlement['fromMemberId'] ?? '').toString();
+    final toId = (settlement['toMemberId'] ?? '').toString();
+    final fromName = (settlement['payerName'] ?? memberNames[fromId] ?? 'Member')
+        .toString();
+    final toName =
+        (settlement['receiverName'] ?? memberNames[toId] ?? 'Member')
+            .toString();
+    final amountPaise = (settlement['amountInPaise'] as num?)?.toInt() ?? 0;
+    final status = (settlement['status'] ?? '').toString().toLowerCase();
+    final tripId =
+        (settlement['_tripId'] ?? settlement['tripId'] ?? '').toString();
+    final settlementId = (settlement['id'] ?? '').toString();
+
+    final String statusLabel;
+    final Color statusColor;
+    if (status == 'confirmed' ||
+        status == 'confirmed_received' ||
+        settlement['isSettled'] == true) {
+      statusLabel = 'Confirmed';
+      statusColor = const Color(0xFF16A34A);
+    } else if (status == 'disputed' || status == 'not_received_disputed') {
+      statusLabel = 'Disputed';
+      statusColor = const Color(0xFFDC2626);
+    } else {
+      statusLabel = 'Pending';
+      statusColor = const Color(0xFFD97706);
+    }
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: tripId.isEmpty
+          ? null
+          : () => context.push(
+                '/trip/$tripId?tab=payments${settlementId.isNotEmpty ? '&settlementId=$settlementId' : ''}',
+              ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$fromName → $toName',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: ink,
+                    ),
+                  ),
+                  Text(
+                    tripName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: muted),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  CurrencyFormatter.formatPaise(amountPaise),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: ink,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    statusLabel,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: statusColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuickAccessSection({
+    required BuildContext context,
+    required Trip? activeTrip,
+    required bool hasPendingPayments,
+    required bool isDark,
+  }) {
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 2, bottom: 8),
+          child: Text(
+            'QUICK ACCESS',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: muted,
+              letterSpacing: 0.7,
+            ),
+          ),
+        ),
+        _buildResponsiveQuickActions(
+          context: context,
+          activeTrip: activeTrip,
+          hasPendingPayments: hasPendingPayments,
+          isDark: isDark,
+        ),
+      ],
     );
   }
 
@@ -1156,18 +1415,18 @@ class _DashboardTabState extends State<DashboardTab> {
       ),
       _QuickActionPill(
         pillKey: const Key('home_qa_scan_qr'),
-        icon: Icons.qr_code_scanner_rounded,
-        label: 'Scan QR',
+        icon: Icons.tag_rounded,
+        label: 'Join Code',
         isDark: isDark,
         onTap: () => context.push('/join'),
       ),
       _QuickActionPill(
         pillKey: const Key('home_qa_payments'),
-        icon: Icons.payments_outlined,
-        label: 'Payments',
+        icon: Icons.qr_code_scanner_rounded,
+        label: 'Scan QR',
         showBadgeDot: hasPendingPayments,
         isDark: isDark,
-        onTap: () => context.push('/payment-verification'),
+        onTap: () => context.push('/qr-scanner'),
       ),
     ];
 
@@ -1209,6 +1468,7 @@ class _DashboardTabState extends State<DashboardTab> {
   Widget _buildActiveTripSpotlight({
     required BuildContext context,
     required Trip trip,
+    bool isActiveTrip = true,
     required int netPaise,
     required int totalSpendPaise,
     required bool isDark,
@@ -1245,8 +1505,8 @@ class _DashboardTabState extends State<DashboardTab> {
                   color: const Color(0xFF0D9488).withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(999),
                 ),
-                child: const Text(
-                  'ACTIVE TRIP',
+                child: Text(
+                  isActiveTrip ? 'CURRENT TRIP' : 'LATEST TRIP',
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w800,
@@ -1324,206 +1584,6 @@ class _DashboardTabState extends State<DashboardTab> {
             ],
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildResponsiveTripCollection({
-    required BuildContext context,
-    required List<Trip> trips,
-    required HomeViewModel homeVm,
-    required bool isDark,
-  }) {
-    if (context.isTabletOrFoldable) {
-      return GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          crossAxisSpacing: 12,
-          mainAxisSpacing: 12,
-          mainAxisExtent: 142,
-        ),
-        itemCount: trips.length,
-        itemBuilder: (context, idx) {
-          final trip = trips[idx];
-          return _buildTripSummaryCard(
-            context: context,
-            trip: trip,
-            netPaise:
-                homeVm.tripBalances[trip.id]?.currentUserNetBalanceInPaise ?? 0,
-            totalSpendPaise: homeVm.tripTotalsPaise[trip.id] ?? 0,
-            isDark: isDark,
-          );
-        },
-      );
-    }
-
-    return Column(
-      children: trips
-          .map(
-            (trip) => Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: _buildTripSummaryCard(
-                context: context,
-                trip: trip,
-                netPaise: homeVm
-                        .tripBalances[trip.id]?.currentUserNetBalanceInPaise ??
-                    0,
-                totalSpendPaise: homeVm.tripTotalsPaise[trip.id] ?? 0,
-                isDark: isDark,
-              ),
-            ),
-          )
-          .toList(),
-    );
-  }
-
-  Widget _buildTripSummaryCard({
-    required BuildContext context,
-    required Trip trip,
-    required int netPaise,
-    required int totalSpendPaise,
-    required bool isDark,
-  }) {
-    final cardBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFFFF);
-    final border = isDark ? Colors.white12 : const Color(0xFFE2E8F0);
-    final ink = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
-    final dateStr = DateFormat('MMM d').format(trip.createdAt.toLocal());
-
-    final String pillText;
-    final Color pillBg;
-    final Color pillColor;
-    if (netPaise > 0) {
-      pillText = 'You get ${CurrencyFormatter.formatPaise(netPaise)}';
-      pillBg = const Color(0xFFDCFCE7);
-      pillColor = const Color(0xFF16A34A);
-    } else if (netPaise < 0) {
-      pillText = 'You owe ${CurrencyFormatter.formatPaise(netPaise.abs())}';
-      pillBg = const Color(0xFFFEE2E2);
-      pillColor = const Color(0xFFDC2626);
-    } else {
-      pillText = '✓ Settled';
-      pillBg = const Color(0xFFE2E8F0);
-      pillColor = const Color(0xFF0F172A);
-    }
-
-    return TactilePressable(
-      onTap: () => context.push('/trip/${trip.id}'),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: cardBg,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: border),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x06000000),
-              blurRadius: 10,
-              offset: Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0D9488).withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Icon(
-                    Icons.luggage_rounded,
-                    color: Color(0xFF0D9488),
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        trip.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: ink,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '$dateStr • ${trip.members.length} members',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: Color(0xFF64748B),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  color: Color(0xFF94A3B8),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? const Color(0xFF0F172A)
-                    : const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Total spend ${CurrencyFormatter.formatPaise(totalSpendPaise)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF475569),
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: pillBg,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      pillText,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: pillColor,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

@@ -1313,7 +1313,9 @@ class KithBottomNavigationBar extends StatelessWidget {
                 children: [
                   if (items.isNotEmpty)
                     AnimatedPositioned(
-                      duration: KithMotionDurations.navMorph,
+                      duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+                          ? Duration.zero
+                          : KithMotionDurations.navMorph,
                       curve: kithEaseOut,
                       left: (itemWidth * clampedIndex) + (itemWidth * 0.22),
                       top: 6,

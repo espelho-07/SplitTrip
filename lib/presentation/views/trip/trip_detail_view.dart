@@ -51,7 +51,6 @@ import 'dart:async';
 import '../../../core/localization/app_localizations.dart';
 import '../add_expense/add_expense_view.dart';
 import '../payment/payment_verification_view.dart';
-import 'trip_members_view.dart';
 import 'widgets/activity_log_sheet.dart';
 import 'widgets/add_journey_moment_sheet.dart';
 import 'widgets/add_journey_stop_sheet.dart';
@@ -2588,7 +2587,7 @@ class _TripDetailViewState extends State<TripDetailView> {
                     child: InkWell(
                       onTap: () {
                         HapticHelper.light();
-                        Navigator.push(context, TripMembersView.route(trip.id));
+                        context.push('/trip/${trip.id}/members');
                       },
                       borderRadius: BorderRadius.circular(8),
                       child: Padding(
@@ -2710,7 +2709,7 @@ class _TripDetailViewState extends State<TripDetailView> {
                     borderRadius: BorderRadius.circular(16),
                     onTap: () {
                       HapticHelper.light();
-                      Navigator.push(context, TripMembersView.route(trip.id));
+                      context.push('/trip/${trip.id}/members');
                     },
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

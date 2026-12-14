@@ -44,7 +44,7 @@ router.get('/deleted', (req, res, next) => {
 // POST /api/trips - Create new trip
 router.post('/', (req, res, next) => {
   try {
-    const { id, inviteCode, name, description, emoji, coverGradientIndex, currencyCode, initialFriendNames, tripMode, members } = req.body;
+    const { id, inviteCode, name, description, emoji, coverGradientIndex, currencyCode, initialFriendNames, tripMode, members } = req.body || {};
     const trip = tripService.createTrip(req.user, {
       id,
       inviteCode,
@@ -418,7 +418,7 @@ router.post('/:id/leave', (req, res, next) => {
 // PATCH /api/trips/:id/members/:memberId - Rename an unclaimed member
 router.patch('/:id/members/:memberId', (req, res, next) => {
   try {
-    const { displayName, clientMutationId, client_mutation_id } = req.body;
+    const { displayName, clientMutationId, client_mutation_id } = req.body || {};
     const effectiveClientMutationId = clientMutationId || client_mutation_id || req.headers['x-idempotency-key'] || null;
     const result = tripService.renameMember(
       req.params.id,
@@ -457,7 +457,7 @@ router.delete('/:id/members/:memberId', (req, res, next) => {
 // POST /api/trips/:id/members/merge - Merge two duplicate members into a canonical member
 router.post('/:id/members/merge', (req, res, next) => {
   try {
-    const { sourceMemberId, canonicalMemberId, targetMemberId, operationId } = req.body;
+    const { sourceMemberId, canonicalMemberId, targetMemberId, operationId } = req.body || {};
     const trip = tripService.mergeMembers(
       req.params.id,
       req.user.id,

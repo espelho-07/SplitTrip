@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../../core/config/feature_flags.dart';
+import '../../../core/design_system/kith_motion.dart';
 import '../../../core/design_system/kith_responsive.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/widgets/kith_components.dart';
@@ -474,11 +475,9 @@ class _HomeViewState extends State<HomeView> {
                       child: Stack(
                         children: [
                           KithResponsiveShell(
-                            child: RepaintBoundary(
-                              child: IndexedStack(
-                                index: activeIndex,
-                                children: pages,
-                              ),
+                            child: KithIndexedTabSwitcher(
+                              index: activeIndex,
+                              children: pages,
                             ),
                           ),
                           const Positioned(
